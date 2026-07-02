@@ -108,6 +108,7 @@ Renderer::Renderer(SDL_Window *window) : m_window(window), m_device(nullptr) {
 }
 
 Renderer::~Renderer() {
+  clearTextures();
   cleanupPipeline();
 
   if (m_device) {
@@ -517,6 +518,22 @@ void Renderer::drawBatched(std::shared_ptr<Texture> texture,
 
   m_frameBatches.push_back(batch);
   m_frameVertices.insert(m_frameVertices.end(), vertices, vertices + vertexCount);
+}
+
+void Renderer::registerTexture(const std::string& path, std::shared_ptr<Texture> texture) {
+  m_loadedTextures[path] = texture;
+}
+
+std::shared_ptr<Texture> Renderer::getTexture(const std::string& path) const {
+  auto it = m_loadedTextures.find(path);
+  if (it != m_loadedTextures.end()) {
+    return it->second;
+  }
+  return nullptr;
+}
+
+void Renderer::clearTextures() {
+  m_loadedTextures.clear();
 }
 
 } // namespace thengine

@@ -8,6 +8,7 @@
 #include "thengine/primitives/Rectangle.h"
 #include "thengine/graphics/Vertex.h"
 #include "thengine/math/Matrix4.h"
+#include "thengine/graphics/TextureRegion.h"
 
 namespace thengine {
 
@@ -50,6 +51,14 @@ public:
     void draw(std::shared_ptr<Texture> texture, 
               const Vector2& position, 
               const Rectangle& sourceRect,
+              const Vector2& scale = {1.0f, 1.0f}, 
+              float rotation = 0.0f, 
+              const Vector2& origin = {0.5f, 0.5f}, 
+              const Color& color = {255, 255, 255, 255}, 
+              float depth = 0.0f);
+              
+    void draw(const TextureRegion& region, 
+              const Vector2& position, 
               const Vector2& scale = {1.0f, 1.0f}, 
               float rotation = 0.0f, 
               const Vector2& origin = {0.5f, 0.5f}, 

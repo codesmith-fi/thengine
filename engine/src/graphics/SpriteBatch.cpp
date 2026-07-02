@@ -93,6 +93,25 @@ void SpriteBatch::draw(std::shared_ptr<Texture> texture,
     m_sprites.push_back({texture, position, scale, rotation, origin, color, depth, sourceRect, true});
 }
 
+void SpriteBatch::draw(const TextureRegion& region, 
+                       const Vector2& position, 
+                       const Vector2& scale, 
+                       float rotation, 
+                       const Vector2& origin, 
+                       const Color& color, 
+                       float depth) {
+    if (!m_isBegun) return;
+    auto texture = m_renderer.getTexture(region.texturePath);
+    if (!texture) {
+        return;
+    }
+    checkFlush();
+    Rectangle sourceRect(static_cast<float>(region.x), static_cast<float>(region.y), 
+                         static_cast<float>(region.width), static_cast<float>(region.height));
+    bool useSourceRect = (region.width > 0 && region.height > 0);
+    m_sprites.push_back({texture, position, scale, rotation, origin, color, depth, sourceRect, useSourceRect});
+}
+
 void SpriteBatch::drawString(const std::shared_ptr<SpriteFont>& font,
                              std::string_view text,
                              const Vector2& position,

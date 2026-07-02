@@ -17,10 +17,22 @@ constexpr int MAX_SPRITES = 100;
 constexpr int WINDOW_WIDTH = 1280;
 constexpr int WINDOW_HEIGHT = 768;
 
+#include "thengine/core/GameStateManager.h"
+
+class SandboxState;
+class SandboxWorldLayer;
+class SandboxHudLayer;
+
 class SandboxGame : public thengine::Game {
 public:
+  friend class SandboxState;
+  friend class SandboxWorldLayer;
+  friend class SandboxHudLayer;
+
   SandboxGame(const std::string &title, int width, int height);
   ~SandboxGame() override;
+
+  thengine::GameStateManager& getStateManager() { return m_stateManager; }
 
 protected:
   void onInitialize() override;
@@ -45,6 +57,7 @@ private:
   std::shared_ptr<thengine::Texture> m_playerTexture;
   std::shared_ptr<thengine::BasicEffect> m_basicEffect;
   std::shared_ptr<thengine::SpriteFont> m_debugFont;
+  thengine::GameStateManager m_stateManager;
   thengine::Camera2D m_camera;
   thengine::FpsCounter m_fpsCounter;
   float m_lightingTime = 0.0f;

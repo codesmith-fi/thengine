@@ -1,0 +1,39 @@
+sandbox/
+├── assets
+│   ├── cross.png
+│   ├── fonts
+│   │   └── DejaVuSansMono.ttf
+│   ├── player.png
+│   ├── shaders
+│   │   ├── basic.frag
+│   │   ├── basic.frag.spv
+│   │   ├── basic.vert
+│   │   └── basic.vert.spv
+│   ├── test1.png
+│   ├── test2.png
+│   ├── test3.png
+│   └── test.xcf
+├── CMakeFiles
+│   ├── CMakeDirectoryInformation.cmake
+│   ├── progress.marks
+│   └── thesandbox.dir
+│       ├── build.make
+│       ├── cmake_clean.cmake
+│       ├── compiler_depend.make
+│       ├── compiler_depend.ts
+│       ├── DependInfo.cmake
+│       ├── depend.make
+│       ├── flags.make
+│       ├── link.txt
+│       ├── progress.make
+│       └── src
+├── cmake_install.cmake
+├── CMakeLists.txt
+├── doc
+├── Makefile
+└── src
+    ├── main.cpp
+    ├── SandboxGame.cpp
+    └── SandboxGame.h
+
+9 directories, 28 files

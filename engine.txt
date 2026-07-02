@@ -1,0 +1,84 @@
+engine/
+├── assets
+│   └── shaders
+│       ├── basic.frag
+│       ├── basic.frag.spv
+│       ├── basic.vert
+│       └── basic.vert.spv
+├── CLAUDE.md
+├── CMakeFiles
+│   ├── CMakeDirectoryInformation.cmake
+│   ├── progress.marks
+│   └── thengine.dir
+│       ├── build.make
+│       ├── cmake_clean.cmake
+│       ├── compiler_depend.make
+│       ├── compiler_depend.ts
+│       ├── DependInfo.cmake
+│       ├── depend.make
+│       ├── flags.make
+│       ├── link.txt
+│       ├── progress.make
+│       └── src
+│           ├── core
+│           ├── graphics
+│           └── input
+├── cmake_install.cmake
+├── CMakeLists.txt
+├── doc
+│   └── Architecture.md
+├── include
+│   └── thengine
+│       ├── ContentManager.h
+│       ├── DebugLogger.h
+│       ├── Entity.h
+│       ├── FpsCounter.h
+│       ├── Game.h
+│       ├── graphics
+│       │   ├── BasicEffect.h
+│       │   ├── LightTypes.h
+│       │   ├── Shader.h
+│       │   ├── SpriteBatch.h
+│       │   ├── SpriteEffect.h
+│       │   ├── SpriteFont.h
+│       │   ├── Sprite.h
+│       │   ├── Texture.h
+│       │   └── Vertex.h
+│       ├── Input.h
+│       ├── math
+│       │   ├── Math.h
+│       │   └── Matrix4.h
+│       ├── primitives
+│       │   ├── Color.h
+│       │   ├── Rectangle.h
+│       │   └── Vector2.h
+│       ├── Renderer.h
+│       └── view
+│           ├── Camera2D.h
+│           ├── IObstacleProvider.h
+│           ├── LightSource.h
+│           ├── VisibilitySolver.h
+│           └── VisibilityTypes.h
+├── Makefile
+└── src
+    ├── core
+    │   ├── ContentManager.cpp
+    │   ├── Entity.cpp
+    │   ├── FpsCounter.cpp
+    │   └── Game.cpp
+    ├── graphics
+    │   ├── BasicEffect.cpp
+    │   ├── Renderer.cpp
+    │   ├── Shader.cpp
+    │   ├── SpriteBatch.cpp
+    │   ├── Sprite.cpp
+    │   ├── SpriteEffect.cpp
+    │   ├── SpriteFont.cpp
+    │   ├── stb_truetype.h
+    │   └── Texture.cpp
+    ├── input
+    │   └── Input.cpp
+    └── view
+        └── VisibilitySolver.cpp
+
+21 directories, 61 files

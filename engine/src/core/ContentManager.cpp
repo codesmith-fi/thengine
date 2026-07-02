@@ -128,6 +128,7 @@ std::shared_ptr<Texture> ContentManager::load<Texture>(const std::string& path) 
 
     auto texturePtr = std::shared_ptr<Texture>(new Texture(device, texture, width, height, path));
     m_cache[path] = texturePtr;
+    m_renderer.registerTexture(path, texturePtr);
     return texturePtr;
 }
 

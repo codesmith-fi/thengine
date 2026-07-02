@@ -7,7 +7,10 @@ target_sources(thengine PRIVATE
     src/core/Game.cpp
     src/core/Entity.cpp
     src/core/ContentManager.cpp
+    src/core/GameState.cpp
+    src/core/GameStateManager.cpp
     src/core/FpsCounter.cpp
+    src/core/utils/DiceRoller.cpp
     src/input/Input.cpp
     src/graphics/Renderer.cpp
     src/graphics/Sprite.cpp
@@ -18,6 +21,7 @@ target_sources(thengine PRIVATE
     src/graphics/BasicEffect.cpp
     src/graphics/SpriteFont.cpp
     src/view/VisibilitySolver.cpp
+    src/navigation/Pathfinder.cpp
 )
 
 # Export headers so the sandbox can #include them

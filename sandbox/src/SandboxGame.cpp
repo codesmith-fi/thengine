@@ -1,4 +1,5 @@
 #include "SandboxGame.h"
+#include "states/SandboxState.h"
 #include "thengine/DebugLogger.h"
 #include "thengine/graphics/Shader.h"
 #include "thengine/Input.h"
@@ -98,6 +99,10 @@ void SandboxGame::onLoadContent() {
   m_blueLight.color[1] = 0.2f;
   m_blueLight.color[2] = 1.0f;
   m_blueLight.color[3] = 1.0f;
+
+  // Initialize and register SandboxState
+  m_stateManager.addState(0, std::make_shared<SandboxState>(this));
+  m_stateManager.activateState(0);
 }
 
 bool SandboxGame::onUpdate(float deltaTime) {
@@ -106,149 +111,16 @@ bool SandboxGame::onUpdate(float deltaTime) {
     m_hasLoggedUpdate = true;
   }
 
-  m_fpsCounter.update(deltaTime);
-  m_lightingTime += deltaTime;
-
-  if (thengine::Input::isKeyPressed(thengine::Key::Escape)) {
-    LOG_INFO() << "ESCAPE pressed, exiting sandbox.";
-    return false;
-  }
-
-  thengine::Vector2 direction(0.0f, 0.0f);
-  if (thengine::Input::isKeyPressed(thengine::Key::W)) {
-    direction.y -= 1.0f;
-  }
-  if (thengine::Input::isKeyPressed(thengine::Key::S)) {
-    direction.y += 1.0f;
-  }
-  if (thengine::Input::isKeyPressed(thengine::Key::A)) {
-    direction.x -= 1.0f;
-  }
-  if (thengine::Input::isKeyPressed(thengine::Key::D)) {
-    direction.x += 1.0f;
-  }
-
-  direction = direction.normalized();
-  float speed = 200.0f;
-  thengine::Vector2 velocity = direction * (speed * deltaTime);
-  m_player.move(velocity);
-
-  // Rotate slowly over time
-  m_player.rotate(deltaTime * 2.0f);
-
-  // Camera follows player
-  m_camera.setPosition(m_player.getPosition());
-
-  // Zoom controls
-  if (thengine::Input::isKeyPressed(thengine::Key::Up)) {
-    m_camera.setZoom(m_camera.getZoom() + deltaTime * 1.0f);
-  }
-  if (thengine::Input::isKeyPressed(thengine::Key::Down)) {
-    m_camera.setZoom(m_camera.getZoom() - deltaTime * 1.0f);
-    if (m_camera.getZoom() < 0.1f) m_camera.setZoom(0.1f);
-  }
-
-  // Camera rotation controls
-  if (thengine::Input::isKeyPressed(thengine::Key::Left)) {
-    m_camera.setRotation(m_camera.getRotation() - deltaTime * 1.0f);
-  }
-  if (thengine::Input::isKeyPressed(thengine::Key::Right)) {
-    m_camera.setRotation(m_camera.getRotation() + deltaTime * 1.0f);
-  }
-
-  return true;
+  return m_stateManager.update(deltaTime);
 }
 
 void SandboxGame::onRender(float deltaTime) {
   if (!m_hasLoggedRender) {
-    LOG_INFO() << "SandboxGame rendering! First frame delta time: "
-               << deltaTime;
+    LOG_INFO() << "SandboxGame rendering! First frame delta time: " << deltaTime;
     m_hasLoggedRender = true;
   }
 
-  getRenderer().clear(100, 149, 237, 255);
-
-  // Set dark atmospheric ambient lighting for the world-space batch
-  m_basicEffect->setAmbientColor(thengine::Color(0x33, 0x33, 0x33, 255)); // Dark grey
-  m_basicEffect->setAmbientIntensity(0.25f);
-
-  // Clear previous frame lights
-  m_basicEffect->clearLights();
-
-  float centerWorldX = static_cast<float>(WINDOW_WIDTH) / 2.0f;
-  float centerWorldY = static_cast<float>(WINDOW_HEIGHT) / 2.0f;
-
-  // 1. Light 1 (Red / Torch): Medium radius, moderate speed
-  m_redLight.position[0] = centerWorldX + std::cos(m_lightingTime * 1.2f) * 200.0f;
-  m_redLight.position[1] = centerWorldY + std::sin(m_lightingTime * 1.2f) * 200.0f;
-  m_basicEffect->addPointLight(m_redLight);
-
-  // 2. Light 2 (Green / Chemical): Large radius, slower speed
-  m_greenLight.position[0] = centerWorldX + std::cos(m_lightingTime * 0.6f) * 350.0f;
-  m_greenLight.position[1] = centerWorldY + std::sin(m_lightingTime * 0.6f) * 350.0f;
-  m_basicEffect->addPointLight(m_greenLight);
-
-  // 3. Light 3 (Blue / Magic): Small radius, fast speed
-  m_blueLight.position[0] = centerWorldX + std::cos(m_lightingTime * 2.4f) * 100.0f;
-  m_blueLight.position[1] = centerWorldY + std::sin(m_lightingTime * 2.4f) * 100.0f;
-  m_basicEffect->addPointLight(m_blueLight);
-
-  thengine::Matrix4 cameraTransform = m_camera.getTransform(WINDOW_WIDTH, WINDOW_HEIGHT);
-  m_spriteBatch->begin(m_basicEffect, cameraTransform);
-
-  m_culledCount = 0;
-  for (int i = 0; i < MAX_SPRITES; i++) {
-    auto texture = m_sprites[i].getTexture();
-    if (texture) {
-      thengine::Vector2 size(
-        static_cast<float>(texture->getWidth()) * m_sprites[i].getScale().x,
-        static_cast<float>(texture->getHeight()) * m_sprites[i].getScale().y
-      );
-      if (m_camera.isVisible(m_sprites[i].getPosition(), size, m_sprites[i].getRotation(), m_sprites[i].getOrigin(), cameraTransform, WINDOW_WIDTH, WINDOW_HEIGHT)) {
-        m_sprites[i].render(*m_spriteBatch);
-      } else {
-        m_culledCount++;
-      }
-    } else {
-      m_sprites[i].render(*m_spriteBatch);
-    }
-  }
-  m_player.render(*m_spriteBatch);
-
-  // Draw text above player head in world space
-  if (m_debugFont) {
-    m_spriteBatch->drawString(m_debugFont, "Pelaaja", m_player.getPosition() - thengine::Vector2(40.0f, 60.0f), thengine::Color(0, 0, 0, 255));
-  }
-
-  m_spriteBatch->end();
-
-  // Reset to fully lit for the HUD overlay in screen space and clear lights
-  m_basicEffect->setAmbientColor(thengine::Color(255, 255, 255, 255));
-  m_basicEffect->setAmbientIntensity(1.0f);
-  m_basicEffect->clearLights();
-
-  // Draw HUD overlay in screen space
-  if (m_debugFont) {
-    m_spriteBatch->begin(m_basicEffect, thengine::Matrix4::identity());
-
-    std::string posStr = std::format("Pelaajan Sijainti: ({:.2f}, {:.2f})", m_player.getPosition().x, m_player.getPosition().y);
-    m_spriteBatch->drawString(m_debugFont, posStr, thengine::Vector2(20.0f, 20.0f), thengine::Color(255, 255, 0, 255));
-
-    std::string camStr = std::format("Kamera Zoomaus: {:.2f} | Kierto: {:.2f} | Karsitut: {}/{}", m_camera.getZoom(), m_camera.getRotation(), m_culledCount, MAX_SPRITES);
-    m_spriteBatch->drawString(m_debugFont, camStr, thengine::Vector2(20.0f, 50.0f), thengine::Color(255, 255, 255, 255));
-
-    m_spriteBatch->drawString(m_debugFont, "Ääkköstesti: Hyvää päivää! Åäö", thengine::Vector2(20.0f, 80.0f), thengine::Color(255, 100, 255, 255));
-
-    m_spriteBatch->drawString(m_debugFont, "Ohjaus: WASD=Liiku | Ylös/Alas=Zoomaus | Vasen/Oikea=Kierto | ESC=Poistu", 
-                              thengine::Vector2(20.0f, static_cast<float>(WINDOW_HEIGHT) - 40.0f), thengine::Color(0, 255, 0, 255));
-
-    // Draw FPS in the top right corner
-    std::string fpsStr = std::format("FPS: {:.1f}", m_fpsCounter.getFps());
-    thengine::Vector2 size = m_debugFont->measureString(fpsStr);
-    m_spriteBatch->drawString(m_debugFont, fpsStr, thengine::Vector2(static_cast<float>(WINDOW_WIDTH) - size.x - 20.0f, 20.0f), thengine::Color(0, 255, 255, 255));
-
-    m_spriteBatch->end();
-  }
+  m_stateManager.render();
 }
 
 void SandboxGame::onReleaseContent() {

@@ -61,6 +61,11 @@ public:
   // Effect registration (required for sprite effects)
   void registerEffect(int id, std::shared_ptr<SpriteEffect> effect);
 
+  // Texture registry for TextureRegion resolution
+  void registerTexture(const std::string& path, std::shared_ptr<Texture> texture);
+  std::shared_ptr<Texture> getTexture(const std::string& path) const;
+  void clearTextures();
+
   // Helper for compiling a graphics pipeline compatible with standard 2D sprite rendering
   SDL_GPUGraphicsPipeline* createGraphicsPipeline(SDL_GPUShader* vertShader, SDL_GPUShader* fragShader, BlendMode blendMode = BlendMode::Alpha);
 
@@ -106,6 +111,7 @@ private:
   std::vector<RenderBatch> m_frameBatches;
 
   std::unordered_map<int, std::shared_ptr<SpriteEffect>> m_Effects;
+  std::unordered_map<std::string, std::shared_ptr<Texture>> m_loadedTextures;
 
   float m_clearColor[4] = {0.39f, 0.58f, 0.93f, 1.0f};
   bool m_hasClearedThisFrame = false;
