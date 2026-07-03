@@ -2,6 +2,8 @@
 
 #include <string>
 #include <memory>
+#include "thengine/ui/UIWidget.h"
+#include "thengine/utils/Event.h"
 
 namespace thengine {
 
@@ -30,6 +32,11 @@ public:
     [[nodiscard]] float getDeltaTime() const noexcept;
     [[nodiscard]] float getTotalGameTime() const noexcept;
     [[nodiscard]] float getRealizedFPS() const noexcept;
+
+    static Event<MouseButtonEvent&>& getMouseButtonPressedEvent() {
+        static Event<MouseButtonEvent&> ev;
+        return ev;
+    }
 
 protected:
     virtual void onInitialize();

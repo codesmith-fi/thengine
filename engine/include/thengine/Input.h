@@ -14,12 +14,18 @@ enum class Key {
     Left,
     Right,
     Q,
-    E
+    E,
+    G,
+    Plus,
+    Minus
 };
 
 class Input {
 public:
     [[nodiscard]] static bool isKeyPressed(Key key) noexcept;
+    [[nodiscard]] static float getMouseWheelDelta() noexcept;
+    static void setMouseWheelDelta(float delta) noexcept;
+    static void clearMouseWheelDelta() noexcept;
 };
 
 } // namespace thengine

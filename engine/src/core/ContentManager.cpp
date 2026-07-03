@@ -4,6 +4,7 @@
 #include "thengine/Renderer.h"
 #include "thengine/DebugLogger.h"
 #include "thengine/graphics/SpriteFont.h"
+#include "thengine/Sound.h"
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "graphics/stb_truetype.h"
@@ -398,6 +399,27 @@ std::shared_ptr<SpriteFont> ContentManager::loadFont(const std::string& path, fl
     auto fontPtr = std::make_shared<SpriteFont>(texture, fontSize, glyphs);
     m_cache[cacheKey] = fontPtr;
     return fontPtr;
+}
+
+template<>
+std::shared_ptr<Sound> ContentManager::load<Sound>(const std::string& path) {
+    auto it = m_cache.find(path);
+    if (it != m_cache.end()) {
+        try {
+            return std::any_cast<std::shared_ptr<Sound>>(it->second);
+        } catch (const std::bad_any_cast& e) {
+            LOG_ERROR() << "Failed to cast cached resource for: " << path << " to Sound";
+        }
+    }
+
+    auto sound = std::make_shared<Sound>();
+    if (!sound->load(path)) {
+        LOG_ERROR() << "Failed to load Sound from path: " << path;
+        return nullptr;
+    }
+
+    m_cache[path] = sound;
+    return sound;
 }
 
 } // namespace thengine

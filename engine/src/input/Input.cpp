@@ -4,6 +4,8 @@
 
 namespace thengine {
 
+static float s_mouseWheelDelta = 0.0f;
+
 bool Input::isKeyPressed(Key key) noexcept {
     SDL_Scancode scancode = SDL_SCANCODE_UNKNOWN;
 
@@ -20,6 +22,15 @@ bool Input::isKeyPressed(Key key) noexcept {
         case Key::Right:  scancode = SDL_SCANCODE_RIGHT; break;
         case Key::Q:      scancode = SDL_SCANCODE_Q; break;
         case Key::E:      scancode = SDL_SCANCODE_E; break;
+        case Key::G:      scancode = SDL_SCANCODE_G; break;
+        case Key::Plus: {
+            const bool* state = SDL_GetKeyboardState(nullptr);
+            return state[SDL_SCANCODE_EQUALS] || state[SDL_SCANCODE_KP_PLUS] || state[SDL_SCANCODE_I];
+        }
+        case Key::Minus: {
+            const bool* state = SDL_GetKeyboardState(nullptr);
+            return state[SDL_SCANCODE_MINUS] || state[SDL_SCANCODE_KP_MINUS] || state[SDL_SCANCODE_O];
+        }
     }
 
     if (scancode != SDL_SCANCODE_UNKNOWN) {
@@ -28,6 +39,18 @@ bool Input::isKeyPressed(Key key) noexcept {
     }
 
     return false;
+}
+
+float Input::getMouseWheelDelta() noexcept {
+    return s_mouseWheelDelta;
+}
+
+void Input::setMouseWheelDelta(float delta) noexcept {
+    s_mouseWheelDelta = delta;
+}
+
+void Input::clearMouseWheelDelta() noexcept {
+    s_mouseWheelDelta = 0.0f;
 }
 
 } // namespace thengine

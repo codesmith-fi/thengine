@@ -10,8 +10,13 @@ target_sources(thengine PRIVATE
     src/core/GameState.cpp
     src/core/GameStateManager.cpp
     src/core/FpsCounter.cpp
+    src/core/Sound.cpp
+    src/core/AudioSystem.cpp
     src/core/utils/DiceRoller.cpp
     src/input/Input.cpp
+    src/ui/UIWindow.cpp
+    src/ui/UIButton.cpp
+    src/ui/UIManager.cpp
     src/graphics/Renderer.cpp
     src/graphics/Sprite.cpp
     src/graphics/Texture.cpp
@@ -20,7 +25,14 @@ target_sources(thengine PRIVATE
     src/graphics/SpriteEffect.cpp
     src/graphics/BasicEffect.cpp
     src/graphics/SpriteFont.cpp
+    src/graphics/ParticleSystem.cpp
+    src/graphics/ParticleEmitter.cpp
+    src/graphics/ParticleEffect.cpp
+    src/graphics/Renderer3D.cpp
     src/view/VisibilitySolver.cpp
+    src/view/Camera3D.cpp
+    src/math/Vector3.cpp
+    src/math/Matrix4x4.cpp
     src/navigation/Pathfinder.cpp
 )
 

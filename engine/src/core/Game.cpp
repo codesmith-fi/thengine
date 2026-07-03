@@ -1,5 +1,8 @@
 #include "thengine/Game.h"
 #include "thengine/Renderer.h"
+#include "thengine/Input.h"
+#include "thengine/ui/UIManager.h"
+#include "thengine/ui/UIWindow.h"
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
@@ -80,10 +83,27 @@ int Game::run() {
     m_deltaTime = dt;
     m_totalGameTime = static_cast<float>(currentTimeMs);
 
+    thengine::Input::clearMouseWheelDelta();
+
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
       if (event.type == SDL_EVENT_QUIT) {
         m_isRunning = false;
+      } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+        thengine::Input::setMouseWheelDelta(event.wheel.y);
+      } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        MouseButtonEvent mouseEvent{ static_cast<float>(event.button.x), static_cast<float>(event.button.y), false };
+        for (auto* window : UIManager::getInstance().getWindows()) {
+            if (window && window->isVisible()) {
+                if (window->onMouseButtonPressed(mouseEvent.x, mouseEvent.y)) {
+                    mouseEvent.handled = true;
+                    break;
+                }
+            }
+        }
+        if (!mouseEvent.handled) {
+            getMouseButtonPressedEvent().invoke(mouseEvent);
+        }
       }
     }
 
