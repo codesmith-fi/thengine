@@ -6,9 +6,27 @@
 #define M_PI 3.14159265358979323846f
 #endif
 
+#include "thengine/DebugLogger.h"
+#include <chrono>
+
 namespace thengine {
 
 VisibilityPolygon VisibilitySolver::calculateVisibility(
+    const Vector2& center,
+    float radius,
+    const IObstacleProvider& obstacleProvider
+) {
+    auto start = std::chrono::high_resolution_clock::now();
+    VisibilityPolygon poly = calculateVisibility_profiled(center, radius, obstacleProvider);
+    auto end = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
+    if (duration > 500) {
+        LOG_INFO() << "[VIS PROFILE] calculateVisibility took: " << duration << " us";
+    }
+    return poly;
+}
+
+VisibilityPolygon VisibilitySolver::calculateVisibility_profiled(
     const Vector2& center,
     float radius,
     const IObstacleProvider& obstacleProvider

@@ -484,39 +484,56 @@ void Renderer::drawBatched(std::shared_ptr<Texture> texture,
   if (!texture || vertexCount == 0)
     return;
 
+  bool canMerge = false;
+  if (!m_frameBatches.empty()) {
+    auto& last = m_frameBatches.back();
+    if (last.texture == texture && last.effect == effect && last.transform == transformMatrix) {
+      auto basicEffect = std::dynamic_pointer_cast<BasicEffect>(effect);
+      bool hasLighting = (basicEffect != nullptr);
+      if (last.hasLighting == hasLighting) {
+        canMerge = true;
+      }
+    }
+  }
+
   // If adding this batch would exceed the vertex limit per frame, flush current batches first
   if (m_frameVertices.size() + vertexCount > MAX_VERTICES_PER_FRAME) {
     renderCurrentBatches();
+    canMerge = false;
   }
 
-  RenderBatch batch;
-  batch.texture = texture;
-  batch.startVertex = m_frameVertices.size();
-  batch.vertexCount = vertexCount;
-  batch.effect = effect;
-  batch.transform = transformMatrix;
-
-  // Snapshot the BasicEffect lighting parameters
-  auto basicEffect = std::dynamic_pointer_cast<BasicEffect>(effect);
-  if (basicEffect) {
-    batch.hasLighting = true;
-    Color col = basicEffect->getAmbientColor();
-    batch.ambientColor[0] = static_cast<float>(col.r) / 255.0f;
-    batch.ambientColor[1] = static_cast<float>(col.g) / 255.0f;
-    batch.ambientColor[2] = static_cast<float>(col.b) / 255.0f;
-    batch.ambientColor[3] = static_cast<float>(col.a) / 255.0f;
-    batch.ambientIntensity = basicEffect->getAmbientIntensity();
-
-    const auto& effectLights = basicEffect->getPointLights();
-    batch.activeLightCount = static_cast<int>(effectLights.size());
-    for (size_t i = 0; i < effectLights.size() && i < 10; ++i) {
-      batch.lights[i] = effectLights[i];
-    }
+  if (canMerge) {
+    m_frameBatches.back().vertexCount += vertexCount;
   } else {
-    batch.hasLighting = false;
+    RenderBatch batch;
+    batch.texture = texture;
+    batch.startVertex = m_frameVertices.size();
+    batch.vertexCount = vertexCount;
+    batch.effect = effect;
+    batch.transform = transformMatrix;
+
+    // Snapshot the BasicEffect lighting parameters
+    auto basicEffect = std::dynamic_pointer_cast<BasicEffect>(effect);
+    if (basicEffect) {
+      batch.hasLighting = true;
+      Color col = basicEffect->getAmbientColor();
+      batch.ambientColor[0] = static_cast<float>(col.r) / 255.0f;
+      batch.ambientColor[1] = static_cast<float>(col.g) / 255.0f;
+      batch.ambientColor[2] = static_cast<float>(col.b) / 255.0f;
+      batch.ambientColor[3] = static_cast<float>(col.a) / 255.0f;
+      batch.ambientIntensity = basicEffect->getAmbientIntensity();
+
+      const auto& effectLights = basicEffect->getPointLights();
+      batch.activeLightCount = static_cast<int>(effectLights.size());
+      for (size_t i = 0; i < effectLights.size() && i < 10; ++i) {
+        batch.lights[i] = effectLights[i];
+      }
+    } else {
+      batch.hasLighting = false;
+    }
+    m_frameBatches.push_back(batch);
   }
 
-  m_frameBatches.push_back(batch);
   m_frameVertices.insert(m_frameVertices.end(), vertices, vertices + vertexCount);
 }
 

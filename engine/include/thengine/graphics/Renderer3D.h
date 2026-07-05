@@ -42,7 +42,9 @@ public:
                   const Vector3& p3, 
                   const Vector3& p4, 
                   std::shared_ptr<Texture> texture, 
-                  const Color& tint = Color(255, 255, 255, 255));
+                  const Color& tint = Color(255, 255, 255, 255),
+                  float offsetX = 0.0f,
+                  float offsetY = 0.0f);
 
     void drawQuad(const Vector3& p1, 
                   const Vector3& p2, 
@@ -51,7 +53,9 @@ public:
                   float u1, float v1,
                   float u2, float v2,
                   std::shared_ptr<Texture> texture, 
-                  const Color& tint = Color(255, 255, 255, 255));
+                  const Color& tint = Color(255, 255, 255, 255),
+                  float offsetX = 0.0f,
+                  float offsetY = 0.0f);
 
     void drawQuad(const Vector3& p1, 
                   const Vector3& p2, 
@@ -62,25 +66,33 @@ public:
                   float u3, float v3,
                   float u4, float v4,
                   std::shared_ptr<Texture> texture, 
-                  const Color& tint = Color(255, 255, 255, 255));
+                  const Color& tint = Color(255, 255, 255, 255),
+                  float offsetX = 0.0f,
+                  float offsetY = 0.0f);
 
     void drawBillboard(const Vector3& position, 
                        const Vector2& size, 
                        std::shared_ptr<Texture> texture, 
-                       const Color& tint = Color(255, 255, 255, 255));
+                       const Color& tint = Color(255, 255, 255, 255),
+                       float offsetX = 0.0f,
+                       float offsetY = 0.0f);
 
     void drawBillboard(const Vector3& position, 
                        const Vector2& size, 
                        const TextureRegion& region,
                        std::shared_ptr<Texture> texture, 
-                       const Color& tint = Color(255, 255, 255, 255));
+                       const Color& tint = Color(255, 255, 255, 255),
+                       float offsetX = 0.0f,
+                       float offsetY = 0.0f);
 
 private:
-    Vector2 project(const Vector3& point) const;
+    Vector2 project(const Vector3& point, float offsetX = 0.0f, float offsetY = 0.0f) const;
     ColorFloats calculateVertexColor(const Vector3& P, float tintR, float tintG, float tintB, float tintA) const;
 
     Renderer& m_renderer;
     Camera3D m_camera;
+    Matrix4x4 m_view;
+    Matrix4x4 m_viewProj;
     std::vector<Light3D> m_lights3D;
     bool m_isBegun = false;
 };

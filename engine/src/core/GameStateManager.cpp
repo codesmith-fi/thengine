@@ -25,6 +25,14 @@ void GameStateManager::activateState(int id) {
     }
 }
 
+void GameStateManager::clear() {
+    if (m_activeState) {
+        m_activeState->onExit();
+        m_activeState.reset();
+    }
+    m_states.clear();
+}
+
 bool GameStateManager::update(float deltaTime) {
     if (m_activeState) {
         return m_activeState->update(deltaTime);

@@ -24,6 +24,22 @@ public:
     
     void setPosition(const Vector2& pos);
     
+    void setRenderOffset(float x, float y) {
+        for (auto& emitter : m_emitters) {
+            if (emitter) {
+                emitter->setRenderOffset(x, y);
+            }
+        }
+    }
+ 
+    void setHeight(float h) {
+        for (auto& emitter : m_emitters) {
+            if (emitter) {
+                emitter->setHeight(h);
+            }
+        }
+    }
+
     bool isFinished() const;
 
 private:

@@ -10,37 +10,36 @@ int DiceRoller::roll(const std::string& formula) {
         return 0;
     }
 
-    // Match patterns:
-    // Option 1: XdY
-    // Option 2: XdY+Z
-    // Option 3: XdY-Z
-    // We can use a regex: ^([0-9]+)[dD]([0-9]+)(?:([+-])([0-9]+))?$
-    static const std::regex pattern(R"(^([0-9]+)[dD]([0-9]+)(?:([+-])([0-9]+))?$)");
-    std::smatch match;
+    int numDice = 0;
+    int numSides = 0;
+    int modifier = 0;
+    char d_char = '\0';
+    char sign_char = '\0';
 
-    if (!std::regex_match(formula, match, pattern)) {
+    int items = sscanf(formula.c_str(), "%d%c%d%c%d", &numDice, &d_char, &numSides, &sign_char, &modifier);
+    if (items < 3) {
+        return 0;
+    }
+    if (d_char != 'd' && d_char != 'D') {
         return 0;
     }
 
-    int numDice = std::stoi(match[1].str());
-    int numSides = std::stoi(match[2].str());
+    if (items == 5) {
+        if (sign_char == '-') {
+            modifier = -modifier;
+        } else if (sign_char != '+') {
+            return 0;
+        }
+    } else if (items == 4) {
+        return 0; // Matched sign but no modifier value
+    } else {
+        modifier = 0;
+    }
 
     if (numDice <= 0 || numSides <= 0) {
         return 0;
     }
 
-    int modifier = 0;
-    if (match[3].matched && match[4].matched) {
-        char sign = match[3].str()[0];
-        int modVal = std::stoi(match[4].str());
-        if (sign == '+') {
-            modifier = modVal;
-        } else if (sign == '-') {
-            modifier = -modVal;
-        }
-    }
-
-    // Roll the dice
     static std::random_device rd;
     static std::mt19937 gen(rd());
     std::uniform_int_distribution<int> distrib(1, numSides);

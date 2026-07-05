@@ -12,6 +12,11 @@ public:
         float radius,
         const IObstacleProvider& obstacleProvider
     );
+    static VisibilityPolygon calculateVisibility_profiled(
+        const Vector2& center,
+        float radius,
+        const IObstacleProvider& obstacleProvider
+    );
 };
 
 } // namespace thengine

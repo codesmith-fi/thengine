@@ -31,6 +31,13 @@ public:
     bool isActive() const { return m_isActive; }
     void setActive(bool active) { m_isActive = active; }
 
+    void setRenderOffset(float x, float y) { m_renderOffsetX = x; m_renderOffsetY = y; }
+    float getRenderOffsetX() const { return m_renderOffsetX; }
+    float getRenderOffsetY() const { return m_renderOffsetY; }
+
+    void setHeight(float h) { m_height = h; }
+    float getHeight() const { return m_height; }
+
     // Polymorphic duplication support (virtual copy constructor idiom)
     virtual std::unique_ptr<ParticleEmitter> clone() const = 0;
 
@@ -42,6 +49,9 @@ protected:
     Vector2 randomVelocity() const;
 
     Vector2 m_position = {0.0f, 0.0f};
+    float m_renderOffsetX = 0.0f;
+    float m_renderOffsetY = 0.0f;
+    float m_height = 12.0f;
 
     // Shared spawn ranges
     Vector2 m_minVelocity = {-50.0f, -50.0f};

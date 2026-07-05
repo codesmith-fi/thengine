@@ -44,6 +44,7 @@ std::shared_ptr<Texture> ContentManager::load<Texture>(const std::string& path) 
     SDL_Surface* originalSurface = IMG_Load(path.c_str());
     if (!originalSurface) {
         LOG_ERROR() << "Failed to load image: " << path << ", error: " << SDL_GetError();
+        m_cache[path] = std::shared_ptr<Texture>(nullptr);
         return nullptr;
     }
 
@@ -415,6 +416,7 @@ std::shared_ptr<Sound> ContentManager::load<Sound>(const std::string& path) {
     auto sound = std::make_shared<Sound>();
     if (!sound->load(path)) {
         LOG_ERROR() << "Failed to load Sound from path: " << path;
+        m_cache[path] = std::shared_ptr<Sound>(nullptr);
         return nullptr;
     }
 

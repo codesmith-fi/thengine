@@ -34,13 +34,13 @@ void UIButton::updateTextTexture(Renderer* renderer) {
     renderer->setRenderTarget(m_cachedTextTexture);
     renderer->clear(0, 0, 0, 0); // Transparent black
 
-    Vector2 textSize = m_font->measureString(m_label);
+    Vector2 textSize = m_font->measureString(m_label) * m_fontScale;
 
     SpriteBatch tempBatch(*renderer);
     tempBatch.begin();
     float textX = 15.0f + padX * 0.5f;
-    float textY = (m_h - textSize.y) * 0.5f + padY * 0.5f + m_font->getSize() * 0.78f;
-    tempBatch.drawString(m_font, m_label, Vector2(textX, textY), m_textColor);
+    float textY = (m_h - textSize.y) * 0.5f + padY * 0.5f + m_font->getSize() * m_fontScale * 0.78f;
+    tempBatch.drawString(m_font, m_label, Vector2(textX, textY), m_textColor, 0.0f, Vector2(0.0f, 0.0f), Vector2(m_fontScale, m_fontScale));
     tempBatch.end();
 
     renderer->setRenderTarget(nullptr);

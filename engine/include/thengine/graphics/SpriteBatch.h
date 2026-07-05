@@ -86,6 +86,9 @@ private:
     std::shared_ptr<SpriteEffect> m_currentEffect;
     Matrix4 m_currentTransform;
     bool m_isBegun;
+
+    std::vector<size_t> m_sortIndices;
+    std::vector<SpriteDrawCommand> m_sortedSprites;
 };
 
 } // namespace thengine

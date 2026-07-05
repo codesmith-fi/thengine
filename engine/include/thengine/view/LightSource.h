@@ -17,11 +17,13 @@ struct LightSource {
     int lightType = 0; // Ready for future magic types (0 = torch flicker, 1 = steady magic globe)
     bool hasCachedPolygon;
     VisibilityPolygon cachedPolygon;
-
+    int renderOffsetX = 0;
+    int renderOffsetY = 0;
+ 
     LightSource(const Vector2& pos, float r, const Color& col, float intens = 1.0f, bool isStat = false)
         : position(pos), baseRadius(r), currentRadius(r), color(col), flickerTime(0.0f),
           intensity(intens), active(true), isStatic(isStat), lightType(0),
-          hasCachedPolygon(false), cachedPolygon() {}
+          hasCachedPolygon(false), cachedPolygon(), renderOffsetX(0), renderOffsetY(0) {}
 };
 
 } // namespace thengine

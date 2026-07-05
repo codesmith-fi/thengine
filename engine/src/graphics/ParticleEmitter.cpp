@@ -91,7 +91,7 @@ void ParticleEmitter::update(float deltaTime, ParticleSystem& particleSystem) {
                 Color color = randomColor(m_minColor, m_maxColor);
                 float scale = randomFloat(m_minScale, m_maxScale);
                 float lifespan = randomFloat(m_minLifespan, m_maxLifespan);
-                particleSystem.emit(spawnPos, spawnVel, color, scale, lifespan);
+                particleSystem.emit(spawnPos, spawnVel, color, scale, lifespan, m_renderOffsetX, m_renderOffsetY, m_height);
             }
             m_hasBurst = true;
             if (!m_isTimed) {
@@ -110,7 +110,7 @@ void ParticleEmitter::update(float deltaTime, ParticleSystem& particleSystem) {
                 Color color = randomColor(m_minColor, m_maxColor);
                 float scale = randomFloat(m_minScale, m_maxScale);
                 float lifespan = randomFloat(m_minLifespan, m_maxLifespan);
-                particleSystem.emit(spawnPos, spawnVel, color, scale, lifespan);
+                particleSystem.emit(spawnPos, spawnVel, color, scale, lifespan, m_renderOffsetX, m_renderOffsetY, m_height);
 
                 m_accumulator -= timePerParticle;
             }

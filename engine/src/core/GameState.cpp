@@ -1,5 +1,6 @@
 #include "thengine/core/GameState.h"
 #include "thengine/core/GameStateLayer.h"
+#include "thengine/DebugLogger.h"
 
 namespace thengine {
 

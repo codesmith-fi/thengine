@@ -1,6 +1,7 @@
 #include "thengine/Input.h"
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_mouse.h>
 
 namespace thengine {
 
@@ -23,13 +24,18 @@ bool Input::isKeyPressed(Key key) noexcept {
         case Key::Q:      scancode = SDL_SCANCODE_Q; break;
         case Key::E:      scancode = SDL_SCANCODE_E; break;
         case Key::G:      scancode = SDL_SCANCODE_G; break;
+        case Key::I:      scancode = SDL_SCANCODE_I; break;
+        case Key::Tab:    scancode = SDL_SCANCODE_TAB; break;
+        case Key::O:      scancode = SDL_SCANCODE_O; break;
+        case Key::T:      scancode = SDL_SCANCODE_T; break;
+        case Key::L:      scancode = SDL_SCANCODE_L; break;
         case Key::Plus: {
             const bool* state = SDL_GetKeyboardState(nullptr);
-            return state[SDL_SCANCODE_EQUALS] || state[SDL_SCANCODE_KP_PLUS] || state[SDL_SCANCODE_I];
+            return state[SDL_SCANCODE_EQUALS] || state[SDL_SCANCODE_KP_PLUS];
         }
         case Key::Minus: {
             const bool* state = SDL_GetKeyboardState(nullptr);
-            return state[SDL_SCANCODE_MINUS] || state[SDL_SCANCODE_KP_MINUS] || state[SDL_SCANCODE_O];
+            return state[SDL_SCANCODE_MINUS] || state[SDL_SCANCODE_KP_MINUS];
         }
     }
 
@@ -51,6 +57,10 @@ void Input::setMouseWheelDelta(float delta) noexcept {
 
 void Input::clearMouseWheelDelta() noexcept {
     s_mouseWheelDelta = 0.0f;
+}
+
+void Input::getMousePosition(float* x, float* y) noexcept {
+    SDL_GetMouseState(x, y);
 }
 
 } // namespace thengine

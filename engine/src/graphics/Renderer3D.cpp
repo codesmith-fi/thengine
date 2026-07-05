@@ -14,6 +14,8 @@ Renderer3D::Renderer3D(Renderer& renderer)
 
 void Renderer3D::begin(const Camera3D& camera) {
     m_camera = camera;
+    m_view = camera.getViewMatrix();
+    m_viewProj = camera.getProjectionMatrix() * m_view;
     m_isBegun = true;
 }
 
@@ -21,20 +23,18 @@ void Renderer3D::end() {
     m_isBegun = false;
 }
 
-Vector2 Renderer3D::project(const Vector3& point) const {
-    Matrix4x4 viewProj = m_camera.getProjectionMatrix() * m_camera.getViewMatrix();
-
-    float x = viewProj.m[0] * point.x + viewProj.m[4] * point.y + viewProj.m[8] * point.z + viewProj.m[12];
-    float y = viewProj.m[1] * point.x + viewProj.m[5] * point.y + viewProj.m[9] * point.z + viewProj.m[13];
-    float w = viewProj.m[3] * point.x + viewProj.m[7] * point.y + viewProj.m[11] * point.z + viewProj.m[15];
+Vector2 Renderer3D::project(const Vector3& point, float offsetX, float offsetY) const {
+    float x = m_viewProj.m[0] * point.x + m_viewProj.m[4] * point.y + m_viewProj.m[8] * point.z + m_viewProj.m[12];
+    float y = m_viewProj.m[1] * point.x + m_viewProj.m[5] * point.y + m_viewProj.m[9] * point.z + m_viewProj.m[13];
+    float w = m_viewProj.m[3] * point.x + m_viewProj.m[7] * point.y + m_viewProj.m[11] * point.z + m_viewProj.m[15];
 
     if (w != 0.0f) {
         x /= w;
         y /= w;
     }
 
-    float screenX = (x + 1.0f) * 0.5f * 1280.0f;
-    float screenY = (1.0f - y) * 0.5f * 720.0f;
+    float screenX = (x + 1.0f) * 0.5f * 1280.0f + offsetX;
+    float screenY = (1.0f - y) * 0.5f * 720.0f + offsetY;
 
     return Vector2(screenX, screenY);
 }
@@ -58,16 +58,19 @@ void Renderer3D::addLight(const Vector3& position, float radius, const Color& co
 }
 
 Renderer3D::ColorFloats Renderer3D::calculateVertexColor(const Vector3& P, float tintR, float tintG, float tintB, float tintA) const {
-    float r_light = 0.08f;
-    float g_light = 0.08f;
-    float b_light = 0.08f;
+    float r_light = 0.0f;
+    float g_light = 0.0f;
+    float b_light = 0.0f;
 
     for (const auto& light : m_lights3D) {
-        float dx = P.x - light.position.x;
-        float dy = P.y - light.position.y;
-        float dz = P.z - light.position.z;
-        float distSq = dx * dx + dy * dy + dz * dz;
+        float dx = std::abs(P.x - light.position.x);
+        if (dx >= light.radius) continue;
+        float dz = std::abs(P.z - light.position.z);
+        if (dz >= light.radius) continue;
+        float dy = std::abs(P.y - light.position.y);
+        if (dy >= light.radius) continue;
 
+        float distSq = dx * dx + dy * dy + dz * dz;
         if (distSq < light.radiusSq) {
             // Epsilon guard on distance to prevent division by zero / NaN when light is exactly on vertex
             float dist = std::max(std::sqrt(distSq), 0.001f);
@@ -96,8 +99,10 @@ void Renderer3D::drawQuad(const Vector3& p1,
                           const Vector3& p3, 
                           const Vector3& p4, 
                           std::shared_ptr<Texture> texture, 
-                          const Color& tint) {
-    drawQuad(p1, p2, p3, p4, 0.0f, 0.0f, 1.0f, 1.0f, texture, tint);
+                          const Color& tint,
+                          float offsetX,
+                          float offsetY) {
+    drawQuad(p1, p2, p3, p4, 0.0f, 0.0f, 1.0f, 1.0f, texture, tint, offsetX, offsetY);
 }
 
 void Renderer3D::drawQuad(const Vector3& p1, 
@@ -107,13 +112,15 @@ void Renderer3D::drawQuad(const Vector3& p1,
                           float u1, float v1,
                           float u2, float v2,
                           std::shared_ptr<Texture> texture, 
-                          const Color& tint) {
+                          const Color& tint,
+                          float offsetX,
+                          float offsetY) {
     if (!m_isBegun) return;
 
-    Vector2 s1 = project(p1);
-    Vector2 s2 = project(p2);
-    Vector2 s3 = project(p3);
-    Vector2 s4 = project(p4);
+    Vector2 s1 = project(p1, offsetX, offsetY);
+    Vector2 s2 = project(p2, offsetX, offsetY);
+    Vector2 s3 = project(p3, offsetX, offsetY);
+    Vector2 s4 = project(p4, offsetX, offsetY);
 
     float tintR = tint.r / 255.0f;
     float tintG = tint.g / 255.0f;
@@ -146,13 +153,15 @@ void Renderer3D::drawQuad(const Vector3& p1,
                           float u3, float v3,
                           float u4, float v4,
                           std::shared_ptr<Texture> texture, 
-                          const Color& tint) {
+                          const Color& tint,
+                          float offsetX,
+                          float offsetY) {
     if (!m_isBegun) return;
 
-    Vector2 s1 = project(p1);
-    Vector2 s2 = project(p2);
-    Vector2 s3 = project(p3);
-    Vector2 s4 = project(p4);
+    Vector2 s1 = project(p1, offsetX, offsetY);
+    Vector2 s2 = project(p2, offsetX, offsetY);
+    Vector2 s3 = project(p3, offsetX, offsetY);
+    Vector2 s4 = project(p4, offsetX, offsetY);
 
     float tintR = tint.r / 255.0f;
     float tintG = tint.g / 255.0f;
@@ -179,20 +188,23 @@ void Renderer3D::drawQuad(const Vector3& p1,
 void Renderer3D::drawBillboard(const Vector3& position, 
                                const Vector2& size, 
                                std::shared_ptr<Texture> texture, 
-                               const Color& tint) {
-    drawBillboard(position, size, TextureRegion(), texture, tint);
+                               const Color& tint,
+                               float offsetX,
+                               float offsetY) {
+    drawBillboard(position, size, TextureRegion(), texture, tint, offsetX, offsetY);
 }
 
 void Renderer3D::drawBillboard(const Vector3& position, 
                                const Vector2& size, 
                                const TextureRegion& region,
                                std::shared_ptr<Texture> texture, 
-                               const Color& tint) {
+                               const Color& tint,
+                               float offsetX,
+                               float offsetY) {
     if (!m_isBegun) return;
 
-    Matrix4x4 view = m_camera.getViewMatrix();
-    Vector3 right(view.m[0], view.m[4], view.m[8]);
-    Vector3 up(view.m[1], view.m[5], view.m[9]);
+    Vector3 right(m_view.m[0], m_view.m[4], m_view.m[8]);
+    Vector3 up(m_view.m[1], m_view.m[5], m_view.m[9]);
 
     float halfW = size.x * 0.5f;
     float halfH = size.y * 0.5f;
@@ -217,7 +229,7 @@ void Renderer3D::drawBillboard(const Vector3& position,
         }
     }
 
-    drawQuad(p1, p2, p3, p4, u1, v1, u2, v2, texture, tint);
+    drawQuad(p1, p2, p3, p4, u1, v1, u2, v2, texture, tint, offsetX, offsetY);
 }
 
 } // namespace thengine

@@ -31,6 +31,10 @@ public:
         m_listeners.erase(token);
     }
 
+    void clear() {
+        m_listeners.clear();
+    }
+
     void invoke(Args... args) const {
         for (const auto& [token, listener] : m_listeners) {
             if (listener) {

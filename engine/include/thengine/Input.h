@@ -17,7 +17,12 @@ enum class Key {
     E,
     G,
     Plus,
-    Minus
+    Minus,
+    I,
+    Tab,
+    O,
+    T,
+    L
 };
 
 class Input {
@@ -26,6 +31,7 @@ public:
     [[nodiscard]] static float getMouseWheelDelta() noexcept;
     static void setMouseWheelDelta(float delta) noexcept;
     static void clearMouseWheelDelta() noexcept;
+    static void getMousePosition(float* x, float* y) noexcept;
 };
 
 } // namespace thengine

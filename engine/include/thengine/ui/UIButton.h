@@ -2,6 +2,7 @@
 #include "thengine/ui/UIWidget.h"
 #include "thengine/primitives/Color.h"
 #include "thengine/graphics/TextureRegion.h"
+#include "thengine/primitives/Vector2.h"
 #include <string>
 #include <memory>
 
@@ -14,11 +15,13 @@ class UIButton : public UIWidget {
 public:
     UIButton(float x, float y, float w, float h, const std::string& label, const std::string& commandId)
         : UIWidget(x, y, w, h), m_label(label), m_commandId(commandId),
-          m_bgColor(80, 80, 80, 255), m_textColor(255, 255, 255, 255), m_hasTexture(false) {}
+          m_bgColor(80, 80, 80, 255), m_textColor(255, 255, 255, 255), m_hasTexture(false),
+          m_fontScale(1.0f) {}
 
     UIButton(float x, float y, float w, float h, const TextureRegion& region, const std::string& commandId)
         : UIWidget(x, y, w, h), m_region(region), m_commandId(commandId),
-          m_bgColor(255, 255, 255, 255), m_textColor(255, 255, 255, 255), m_hasTexture(true) {}
+          m_bgColor(255, 255, 255, 255), m_textColor(255, 255, 255, 255), m_hasTexture(true),
+          m_fontScale(1.0f) {}
 
     ~UIButton() override = default;
 
@@ -42,6 +45,13 @@ public:
         }
     }
 
+    void setFontScale(float scale) {
+        if (m_fontScale != scale) {
+            m_fontScale = scale;
+            m_isTextureDirty = true;
+        }
+    }
+
     const std::string& getLabel() const { return m_label; }
     const std::string& getCommandId() const { return m_commandId; }
 
@@ -53,6 +63,7 @@ private:
     std::shared_ptr<SpriteFont> m_font;
     TextureRegion m_region;
     bool m_hasTexture;
+    float m_fontScale;
 
     std::shared_ptr<Texture> m_cachedTextTexture;
     bool m_isTextureDirty = true;

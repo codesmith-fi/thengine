@@ -177,10 +177,10 @@ void SpriteBatch::end() {
         
         if (needsSorting) {
             // Sort indices to avoid costly copies of the large SpriteDrawCommand struct
-            std::vector<size_t> indices(m_sprites.size());
-            std::iota(indices.begin(), indices.end(), 0);
+            m_sortIndices.resize(m_sprites.size());
+            std::iota(m_sortIndices.begin(), m_sortIndices.end(), 0);
             
-            std::sort(indices.begin(), indices.end(), [this](size_t a, size_t b) {
+            std::sort(m_sortIndices.begin(), m_sortIndices.end(), [this](size_t a, size_t b) {
                 const auto& sa = m_sprites[a];
                 const auto& sb = m_sprites[b];
                 if (sa.depth != sb.depth) {
@@ -189,12 +189,13 @@ void SpriteBatch::end() {
                 return sa.texture.get() < sb.texture.get();
             });
             
-            std::vector<SpriteDrawCommand> sortedSprites;
-            sortedSprites.reserve(m_sprites.size());
-            for (size_t idx : indices) {
-                sortedSprites.push_back(std::move(m_sprites[idx]));
+            m_sortedSprites.clear();
+            m_sortedSprites.reserve(m_sprites.size());
+            for (size_t idx : m_sortIndices) {
+                m_sortedSprites.push_back(std::move(m_sprites[idx]));
             }
-            m_sprites = std::move(sortedSprites);
+            std::swap(m_sprites, m_sortedSprites);
+            m_sortedSprites.clear();
         }
         
         flush();
@@ -218,10 +219,10 @@ void SpriteBatch::checkFlush() {
         }
         
         if (needsSorting) {
-            std::vector<size_t> indices(m_sprites.size());
-            std::iota(indices.begin(), indices.end(), 0);
+            m_sortIndices.resize(m_sprites.size());
+            std::iota(m_sortIndices.begin(), m_sortIndices.end(), 0);
             
-            std::sort(indices.begin(), indices.end(), [this](size_t a, size_t b) {
+            std::sort(m_sortIndices.begin(), m_sortIndices.end(), [this](size_t a, size_t b) {
                 const auto& sa = m_sprites[a];
                 const auto& sb = m_sprites[b];
                 if (sa.depth != sb.depth) {
@@ -230,12 +231,13 @@ void SpriteBatch::checkFlush() {
                 return sa.texture.get() < sb.texture.get();
             });
             
-            std::vector<SpriteDrawCommand> sortedSprites;
-            sortedSprites.reserve(m_sprites.size());
-            for (size_t idx : indices) {
-                sortedSprites.push_back(std::move(m_sprites[idx]));
+            m_sortedSprites.clear();
+            m_sortedSprites.reserve(m_sprites.size());
+            for (size_t idx : m_sortIndices) {
+                m_sortedSprites.push_back(std::move(m_sprites[idx]));
             }
-            m_sprites = std::move(sortedSprites);
+            std::swap(m_sprites, m_sortedSprites);
+            m_sortedSprites.clear();
         }
         
         flush();

@@ -12,6 +12,9 @@ struct Particle {
     float lifetime = 0.0f;
     float maxLifetime = 0.0f;
     bool isAlive = false;
+    float renderOffsetX = 0.0f;
+    float renderOffsetY = 0.0f;
+    float height = 12.0f;
 };
 
 } // namespace thengine

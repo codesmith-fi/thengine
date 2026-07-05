@@ -18,6 +18,7 @@ public:
 
     void addState(int id, std::shared_ptr<GameState> state);
     void activateState(int id);
+    void clear();
 
     bool update(float deltaTime);
     void render();

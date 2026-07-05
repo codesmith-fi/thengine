@@ -4,6 +4,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
+#include "thengine/DebugLogger.h"
+#include <chrono>
 
 namespace thengine {
 
@@ -122,6 +124,17 @@ struct AStarNode {
 Pathfinder::Pathfinder(const INavigableMap& map) : m_map(map) {}
 
 std::vector<Vector2> Pathfinder::findPath(const Vector2& start, const Vector2& target, PathfindingMethod method) const {
+    auto tStart = std::chrono::high_resolution_clock::now();
+    std::vector<Vector2> path = findPath_profiled(start, target, method);
+    auto tEnd = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(tEnd - tStart).count();
+    if (duration > 200) {
+        LOG_INFO() << "[PATH PROFILE] findPath took: " << duration << " us for method " << static_cast<int>(method);
+    }
+    return path;
+}
+
+std::vector<Vector2> Pathfinder::findPath_profiled(const Vector2& start, const Vector2& target, PathfindingMethod method) const {
     if (method == PathfindingMethod::AStar) {
         std::priority_queue<AStarNode, std::vector<AStarNode>, std::greater<AStarNode>> openSet;
         std::unordered_map<Vector2, Vector2, Vector2Hash, Vector2Equal> cameFrom;

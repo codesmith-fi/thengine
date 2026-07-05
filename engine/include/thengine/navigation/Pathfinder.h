@@ -40,6 +40,7 @@ public:
 
 private:
     const INavigableMap& m_map;
+    std::vector<Vector2> findPath_profiled(const Vector2& start, const Vector2& target, PathfindingMethod method) const;
 };
 
 } // namespace thengine

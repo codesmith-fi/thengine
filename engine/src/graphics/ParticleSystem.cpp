@@ -42,7 +42,7 @@ void ParticleSystem::render(SpriteBatch& spriteBatch, std::shared_ptr<Texture> p
     }
 }
 
-void ParticleSystem::emit(const Vector2& position, const Vector2& velocity, const Color& color, float scale, float lifetime) {
+void ParticleSystem::emit(const Vector2& position, const Vector2& velocity, const Color& color, float scale, float lifetime, float renderOffsetX, float renderOffsetY, float height) {
     size_t count = m_particles.size();
     for (size_t i = 0; i < count; ++i) {
         size_t idx = (m_poolIndex + i) % count;
@@ -54,6 +54,9 @@ void ParticleSystem::emit(const Vector2& position, const Vector2& velocity, cons
             m_particles[idx].lifetime = lifetime;
             m_particles[idx].maxLifetime = lifetime;
             m_particles[idx].isAlive = true;
+            m_particles[idx].renderOffsetX = renderOffsetX;
+            m_particles[idx].renderOffsetY = renderOffsetY;
+            m_particles[idx].height = height;
 
             m_poolIndex = (idx + 1) % count;
             return;
@@ -83,9 +86,9 @@ void ParticleSystem::render3D(Renderer3D& renderer, std::shared_ptr<Texture> par
 
     for (const auto& p : m_particles) {
         if (p.isAlive) {
-            Vector3 pos(p.position.x, 12.0f, p.position.y);
+            Vector3 pos(p.position.x, p.height, p.position.y);
             Vector2 size(p.scale, p.scale);
-            renderer.drawBillboard(pos, size, particleTexture, p.color);
+            renderer.drawBillboard(pos, size, particleTexture, p.color, p.renderOffsetX, p.renderOffsetY);
         }
     }
 }

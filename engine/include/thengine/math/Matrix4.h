@@ -66,6 +66,14 @@ struct Matrix4 {
         }
         return result;
     }
+
+    bool operator==(const Matrix4& other) const {
+        return std::memcmp(m, other.m, sizeof(float) * 16) == 0;
+    }
+
+    bool operator!=(const Matrix4& other) const {
+        return !(*this == other);
+    }
 };
 
 } // namespace thengine
