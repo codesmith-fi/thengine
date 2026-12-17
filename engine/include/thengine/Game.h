@@ -60,8 +60,8 @@ public:
      * Writable per-user directory (SDL_GetPrefPath). Empty on failure.
      * Trailing separator included when non-empty.
      */
-    [[nodiscard]] std::string getWritablePrefPath(const std::string &org,
-                                                  const std::string &app) const;
+    [[nodiscard]] static std::string getWritablePrefPath(const std::string &org,
+                                                         const std::string &app);
 
     /**
      * Enable/disable SDL text input (IME / TEXT_INPUT events).
@@ -80,9 +80,9 @@ public:
      * UTF-8 clipboard read (SDL_GetClipboardText). Empty on failure.
      * SDL buffer is freed inside the engine — callers never see the raw pointer.
      */
-    [[nodiscard]] std::string getClipboardText() const;
+    [[nodiscard]] static std::string getClipboardText();
     /** Put UTF-8 text on the system clipboard (SDL_SetClipboardText). */
-    bool setClipboardText(const std::string &text);
+    static bool setClipboardText(const std::string &text);
 
     // State getters
     [[nodiscard]] float getDeltaTime() const noexcept;

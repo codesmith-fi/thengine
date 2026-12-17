@@ -108,18 +108,15 @@ target_include_directories(thengine
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-# PRIVATE: compile thengine against SDL. INTERFACE (not LINK_ONLY): dependents also
-# get SDL include dirs — needed when game .cpp files include <SDL3/...> and the
-# headers are not on the system path (typical for MinGW cross-prefixes).
+# Keep SDL3 backend details private: dependents link against SDL3 transitively
+# without inheriting SDL3 include directories, preventing direct #include <SDL3/...>.
 target_link_libraries(thengine
     PRIVATE
         ${_THENGINE_SDL3_TARGET}
         ${_THENGINE_SDL3_IMAGE_TARGET}
-)
-target_link_libraries(thengine
     INTERFACE
-        ${_THENGINE_SDL3_TARGET}
-        ${_THENGINE_SDL3_IMAGE_TARGET}
+        $<LINK_ONLY:${_THENGINE_SDL3_TARGET}>
+        $<LINK_ONLY:${_THENGINE_SDL3_IMAGE_TARGET}>
 )
 
 target_compile_features(thengine PUBLIC cxx_std_20)

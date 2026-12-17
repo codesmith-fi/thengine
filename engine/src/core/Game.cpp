@@ -306,7 +306,7 @@ bool Game::getDisplayNativeSize(int &width, int &height) const {
 }
 
 std::string Game::getWritablePrefPath(const std::string &org,
-                                      const std::string &app) const {
+                                      const std::string &app) {
   char *path = SDL_GetPrefPath(org.c_str(), app.c_str());
   if (!path) {
     LOG_WARN() << "SDL_GetPrefPath failed: " << SDL_GetError();
@@ -361,7 +361,7 @@ bool Game::isRelativeMouseMode() const noexcept {
   return SDL_GetWindowRelativeMouseMode(m_windowContext->window);
 }
 
-std::string Game::getClipboardText() const {
+std::string Game::getClipboardText() {
   char *text = SDL_GetClipboardText();
   if (!text) {
     LOG_WARN() << "SDL_GetClipboardText failed: " << SDL_GetError();
