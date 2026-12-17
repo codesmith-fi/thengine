@@ -20,7 +20,16 @@ VisibilityPolygon VisibilitySolver::calculateVisibility(
     VisibilityPolygon poly = calculateVisibility_profiled(center, radius, obstacleProvider);
     auto end = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
-    if (duration > 500) {
+
+    static auto lastLogTime = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    bool shouldLog = false;
+    if (std::chrono::duration_cast<std::chrono::seconds>(now - lastLogTime).count() >= 1) {
+        shouldLog = true;
+        lastLogTime = now;
+    }
+
+    if (shouldLog && duration > 500) {
         LOG_INFO() << "[VIS PROFILE] calculateVisibility took: " << duration << " us";
     }
     return poly;

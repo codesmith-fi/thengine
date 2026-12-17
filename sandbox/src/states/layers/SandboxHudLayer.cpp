@@ -36,7 +36,7 @@ void SandboxHudLayer::render() {
 
         m_game->m_spriteBatch->drawString(m_game->m_debugFont, "Ääkköstesti: Hyvää päivää! Åäö", thengine::Vector2(20.0f, 80.0f), thengine::Color(255, 100, 255, 255));
 
-        m_game->m_spriteBatch->drawString(m_game->m_debugFont, "Ohjaus: WASD=Liiku | Ylös/Alas=Zoomaus | Vasen/Oikea=Kierto | ESC=Poistu", 
+        m_game->m_spriteBatch->drawString(m_game->m_debugFont, "Ohjaus: WASD=Liiku | Ylös/Alas=Zoomaus | Vasen/Oikea=Kierto | ESC=Poistu",
                                          thengine::Vector2(20.0f, static_cast<float>(WINDOW_HEIGHT) - 40.0f), thengine::Color(0, 255, 0, 255));
 
         // Draw FPS in the top right corner

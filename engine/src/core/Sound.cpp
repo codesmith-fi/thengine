@@ -1,32 +1,99 @@
 #include "thengine/Sound.h"
+#include "core/SoundImpl.h"
 #include "thengine/DebugLogger.h"
 #include <SDL3/SDL.h>
+#include <cctype>
+#include <cstdlib>
+#include <cstdint>
+#include <string>
+
+#define STB_VORBIS_HEADER_ONLY
+#include "audio/vendored/stb_vorbis.c"
 
 namespace thengine {
+namespace {
 
-Sound::Sound() {
-    SDL_zero(m_spec);
+[[nodiscard]] bool hasExtensionIgnoreCase(const std::string &path,
+                                          const char *ext) {
+  const std::size_t extLen = std::char_traits<char>::length(ext);
+  if (path.size() < extLen) {
+    return false;
+  }
+  for (std::size_t i = 0; i < extLen; ++i) {
+    const unsigned char a =
+        static_cast<unsigned char>(path[path.size() - extLen + i]);
+    const unsigned char b = static_cast<unsigned char>(ext[i]);
+    if (std::tolower(a) != std::tolower(b)) {
+      return false;
+    }
+  }
+  return true;
 }
 
-Sound::~Sound() {
-    // std::vector cleans up automatically
+} // namespace
+
+Sound::Sound() : m_impl(std::make_unique<Impl>()) {
+  SDL_zero(m_impl->spec);
 }
 
-bool Sound::load(const std::string& path) {
-    Uint8* audioBuf = nullptr;
-    Uint32 audioLen = 0;
+Sound::~Sound() = default;
 
-    if (!SDL_LoadWAV(path.c_str(), &m_spec, &audioBuf, &audioLen)) {
-        LOG_ERROR() << "SDL_LoadWAV failed for: " << path << ", error: " << SDL_GetError();
-        return false;
+bool Sound::isValid() const noexcept {
+  return m_impl && !m_impl->buffer.empty();
+}
+
+bool Sound::load(const std::string &path) {
+  if (hasExtensionIgnoreCase(path, ".ogg")) {
+    int channels = 0;
+    int sampleRate = 0;
+    short *decoded = nullptr;
+    const int samplesPerChannel = stb_vorbis_decode_filename(
+        path.c_str(), &channels, &sampleRate, &decoded);
+    if (samplesPerChannel < 0 || !decoded || channels <= 0 ||
+        sampleRate <= 0) {
+      LOG_ERROR() << "stb_vorbis_decode_filename failed for: " << path
+                  << " (code=" << samplesPerChannel << ")";
+      if (decoded) {
+        std::free(decoded);
+      }
+      return false;
     }
 
-    m_buffer.assign(audioBuf, audioBuf + audioLen);
-    SDL_free(audioBuf);
+    const std::size_t byteCount = static_cast<std::size_t>(samplesPerChannel) *
+                                  static_cast<std::size_t>(channels) *
+                                  sizeof(short);
+    const auto *bytes = reinterpret_cast<const std::uint8_t *>(decoded);
+    m_impl->buffer.assign(bytes, bytes + byteCount);
+    std::free(decoded);
 
-    LOG_INFO() << "Loaded WAV: " << path << " (" << audioLen << " bytes, spec: format=" 
-               << m_spec.format << ", channels=" << (int)m_spec.channels << ", freq=" << m_spec.freq << ")";
+    SDL_zero(m_impl->spec);
+    m_impl->spec.format = SDL_AUDIO_S16LE;
+    m_impl->spec.channels = static_cast<Uint8>(channels);
+    m_impl->spec.freq = sampleRate;
+
+    LOG_INFO() << "Loaded OGG: " << path << " (" << byteCount
+               << " bytes PCM, channels=" << channels
+               << ", freq=" << sampleRate << ")";
     return true;
+  }
+
+  Uint8 *audioBuf = nullptr;
+  Uint32 audioLen = 0;
+
+  if (!SDL_LoadWAV(path.c_str(), &m_impl->spec, &audioBuf, &audioLen)) {
+    LOG_ERROR() << "SDL_LoadWAV failed for: " << path
+                << ", error: " << SDL_GetError();
+    return false;
+  }
+
+  m_impl->buffer.assign(audioBuf, audioBuf + audioLen);
+  SDL_free(audioBuf);
+
+  LOG_INFO() << "Loaded WAV: " << path << " (" << audioLen
+             << " bytes, spec: format=" << m_impl->spec.format
+             << ", channels=" << static_cast<int>(m_impl->spec.channels)
+             << ", freq=" << m_impl->spec.freq << ")";
+  return true;
 }
 
 } // namespace thengine

@@ -3,9 +3,12 @@
 namespace thengine {
 
 enum class BlendMode {
-    Alpha,
-    Additive,
-    Multiplicative
+    None,                  // Replace / opaque write (no blending)
+    Alpha,                 // Standard translucent (SRC_ALPHA, ONE_MINUS_SRC_ALPHA)
+    Additive,              // Alpha-weighted additive (SRC_ALPHA, ONE)
+    Multiplicative,        // Modulate destination (DST_COLOR, ZERO)
+    AdditivePremultiplied, // Linear HDR energy-conserving glow (ONE, ONE)
+    SoftAdditive           // Highlight-preserving screen/HDR glow (ONE, ONE_MINUS_SRC_COLOR)
 };
 
 struct PointLight {

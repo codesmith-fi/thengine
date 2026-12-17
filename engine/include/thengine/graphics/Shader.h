@@ -1,14 +1,23 @@
 #pragma once
 
-struct SDL_GPUDevice;
-struct SDL_GPUShader;
+#include <memory>
+#include <string>
 
 namespace thengine {
+
+class Renderer;
+class ContentManager;
+class SpriteEffect;
+
+namespace g3d {
+class MeshRenderer3D;
+} // namespace g3d
 
 class Shader {
     friend class Renderer;
     friend class ContentManager;
     friend class SpriteEffect;
+    friend class g3d::MeshRenderer3D;
 
 public:
     ~Shader();
@@ -18,11 +27,22 @@ public:
     Shader(Shader&&) = delete;
     Shader& operator=(Shader&&) = delete;
 
-private:
-    explicit Shader(SDL_GPUDevice* device, SDL_GPUShader* shader);
+    /**
+     * Load a compiled shader (.spv / .dxil / .msl) from disk.
+     * When numSamplers or numUniformBuffers is negative, stage defaults are used
+     * (.vert: 0 samplers, 1 UBO; .frag: 1 sampler, 1 UBO).
+     */
+    static std::shared_ptr<Shader> loadFromFile(Renderer& renderer,
+                                                const std::string& path,
+                                                int numSamplers = -1,
+                                                int numUniformBuffers = -1);
 
-    SDL_GPUDevice* m_device;
-    SDL_GPUShader* m_shader;
+private:
+    struct Impl;
+
+    explicit Shader(std::unique_ptr<Impl> impl);
+
+    std::unique_ptr<Impl> m_impl;
 };
 
 } // namespace thengine

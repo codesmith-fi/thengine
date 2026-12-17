@@ -1,0 +1,213 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+
+namespace thengine::audio {
+
+/**
+ * Procedural laser / impact SFX synthesizer (Voidroid-style).
+ *
+ * Coexists with thengine::AudioSystem + Sound, which load/play WAV assets.
+ * Prefer AudioManager for synthesized arcade SFX; use AudioSystem for files.
+ *
+ * Public header is intentionally SDL-free (PIMPL keeps SDL in the .cpp).
+ */
+enum class LaserType : uint8_t {
+  PulseLaser = 1,
+  TwinBlaster = 2,
+  ScatterCannon = 3,
+  HeavyPlasma = 4,
+  EmpShockwave = 5,
+  NovaBurst = 6,
+  PerimeterField = 7,
+  RicochetLaser = 8,
+  SeekerMissile = 9,
+  HeavyBeam = 10,
+  RefractorBeam = 11,
+};
+
+/** Hull size class for procedural ship engine hum profiles. */
+enum class EngineSoundClass : uint8_t {
+  Small = 0,  // Fighters / interceptors (~90–130 Hz turbine hum)
+  Medium = 1, // Corvettes / cruisers (~65–95 Hz warm detuned growl)
+  Large = 2,  // Capitals / dreadnoughts (~38–58 Hz deep sub-bass rumble)
+};
+
+class AudioManager {
+public:
+  AudioManager();
+  ~AudioManager();
+
+  AudioManager(const AudioManager &) = delete;
+  AudioManager &operator=(const AudioManager &) = delete;
+  AudioManager(AudioManager &&) = delete;
+  AudioManager &operator=(AudioManager &&) = delete;
+
+  /** Open the default playback device (S16LE stereo @ 48 kHz). Safe if no device. */
+  bool initialize();
+  void shutdown() noexcept;
+  [[nodiscard]] bool isInitialized() const noexcept;
+
+  void playLaser(LaserType type = LaserType::PulseLaser,
+                 float pan = 0.0f) noexcept;
+  void playExplosion(float scale = 1.0f, float pan = 0.0f) noexcept;
+  void playCollision(float intensity = 1.0f, float pan = 0.0f) noexcept;
+  /** Sharp metallic snap for structural link breaks. */
+  void playMetalSnap(float pan = 0.0f) noexcept;
+  /**
+   * Short bubble-pop blip. `pitch` scales base frequency (1 = default;
+   * larger cluster pops typically use ~1.1–1.8).
+   */
+  void playPop(float pitch = 1.0f, float pan = 0.0f) noexcept;
+  void playShieldHit(float pan = 0.0f) noexcept;
+  void playShieldBreak(float pan = 0.0f) noexcept;
+  void playTransferPulse(float pan = 0.0f) noexcept;
+  void playTransferSuccess() noexcept;
+  void playTransferFail() noexcept;
+  void playNemesisPulse(float pan = 0.0f) noexcept;
+  /**
+   * Short radiation / heat-alarm beep-hum. `intensity` in [0, 1] raises
+   * pitch and loudness — call on a cooldown while inside a star corona.
+   */
+  void playRadiationAlarm(float intensity = 0.5f,
+                          float pan = 0.0f) noexcept;
+
+  /**
+   * HUDAlert SFX bus (dedicated stream). `stopHudAlert()` clears it so a
+   * new alert can replace a lingering lower-priority tone without stopAll().
+   * Wrappers map to transfer-fail / radiation-alarm / klaxon character.
+   */
+  void stopHudAlert() noexcept;
+  /** ActionDenied — low double-buzz (fuel / cargo / invalid). */
+  void playHudAlertActionDenied() noexcept;
+  /** Warning — sharp high-pitch proximity beep. */
+  void playHudAlertWarning() noexcept;
+  /** Critical — urgent dual-tone klaxon (hull / overload). */
+  void playHudAlertCritical() noexcept;
+  /**
+   * Domain rank-up milestone fanfare on the HUD-alert bus (not muffled by
+   * combat SFX streams). Bright ascending procedural stinger.
+   */
+  void playDomainLevelUpFanfare() noexcept;
+
+  /**
+   * Continuous mining / drilling SFX while the mining laser is held.
+   * Queues a short procedural loop chunk on a dedicated stream; call each
+   * frame while active. `pan` follows the beam hit position.
+   */
+  void playMiningDrillLoopSegment(float pan = 0.0f) noexcept;
+  /** Stop the mining drill loop (call when the mining button is released). */
+  void stopMiningDrillLoop() noexcept;
+
+  /**
+   * Sustained hyperdrive / warp transition hum. Call each frame while
+   * `intensity` > 0 (e.g. sector jump in progress); stops when
+   * stopWarpDriveLoop() is called. `intensity` in [0, 1] scales loudness and
+   * brightness — match gameplay warp blend so the hum ramps with the jump.
+   */
+  void playWarpDriveLoopSegment(float intensity = 1.0f) noexcept;
+  void stopWarpDriveLoop() noexcept;
+
+  /**
+   * Subtle hull-class-scaled ship reactor/engine hum.
+   * Call each frame while active; `thrustIntensity` in [0, 1] smoothly raises
+   * pitch and presence from a near-silent idle to active thrust.
+   */
+  void playEngineHumLoopSegment(
+      float thrustIntensity = 0.0f,
+      EngineSoundClass soundClass = EngineSoundClass::Small) noexcept;
+  void stopEngineHumLoop() noexcept;
+
+  static constexpr size_t kNpcEngineSlotCount = 2;
+
+  /**
+   * Spatial procedural engine hum for nearby NPC ships (slots 0..1).
+   * `intensity` in [0, 1] scales distance loudness, `throttle` in [0, 1]
+   * raises pitch from low idle to full thrust, `pan` in [-1, 1] applies
+   * constant-power stereo panning.
+   */
+  void playNpcEngineLoopSegment(
+      size_t slot, float intensity, float throttle, float pan = 0.0f,
+      EngineSoundClass soundClass = EngineSoundClass::Small) noexcept;
+  void stopNpcEngineLoop(size_t slot) noexcept;
+  void stopAllNpcEngineLoops() noexcept;
+
+  /**
+   * Spatial low-frequency space-station reactor hum.
+   * Call each frame while a station is within audible range; `intensity` in
+   * [0, 1] scales loudness/presence, `pan` in [-1, 1] applies constant-power
+   * stereo panning, `pitchMultiplier` shifts fundamental pitch by station
+   * archetype (e.g. 0.85–1.15), and `interiorBlend` in [0, 1] crossfades from
+   * exterior reactor drone (0) to a slower pulsing docked interior sine hum (1).
+   */
+  void playStationHumLoopSegment(float intensity, float pan = 0.0f,
+                                 float pitchMultiplier = 1.0f,
+                                 float interiorBlend = 0.0f) noexcept;
+  void stopStationHumLoop() noexcept;
+
+  /**
+   * Soft echoed radar ping / telemetry beacon from a nearby space station.
+   * `intensity` in [0, 1] scales loudness; `pan` in [-1, 1] places the ping
+   * in the stereo field; `pitchMultiplier` varies beacon tone by archetype.
+   */
+  void playStationBeaconPing(float intensity = 1.0f, float pan = 0.0f,
+                             float pitchMultiplier = 1.0f) noexcept;
+
+  /**
+   * Spatial low-frequency gravitational wormhole anomaly hum.
+   * Call each frame while a wormhole is within audible range; `intensity` in
+   * [0, 1] scales loudness, `pan` in [-1, 1] applies constant-power stereo
+   * panning, and `proximity` in [0, 1] applies gravitational redshift as the
+   * player nears the anomaly core.
+   */
+  void playWormholeHumLoopSegment(float intensity, float pan = 0.0f,
+                                  float proximity = 0.0f) noexcept;
+  void stopWormholeHumLoop() noexcept;
+
+  /**
+   * Ethereal rising harmonic spacetime-anomaly pulse (glass-harmonica chord +
+   * subtle filtered sensor crackle) from a nearby wormhole.
+   */
+  void playWormholeAnomalyPulse(float intensity = 1.0f,
+                                float pan = 0.0f) noexcept;
+
+  /**
+   * Push mono 16-bit PCM @ 48 kHz. Expanded to interleaved stereo with
+   * constant-power pan in [-1, 1] (left … right).
+   */
+  void playBuffer(const int16_t *monoData, size_t sampleCount,
+                  float pan = 0.0f, bool clearStreams = false) noexcept;
+
+  void stopAll() noexcept;
+
+  /** SFX volume 0–100. */
+  void setSfxVolume(int volume) noexcept;
+  [[nodiscard]] int getSfxVolume() const noexcept;
+
+  /** Alias for setSfxVolume — master bus for procedural SFX. */
+  void setMasterVolume(int volume) noexcept { setSfxVolume(volume); }
+  [[nodiscard]] int getMasterVolume() const noexcept { return getSfxVolume(); }
+
+  /**
+   * Gravitational time dilation in [0.25, 1.0].
+   * Scales pitch/speed ratio and applies dynamic low-pass filter cutoff.
+   */
+  void setTimeDilation(float dilation) noexcept;
+  [[nodiscard]] float getTimeDilation() const noexcept;
+
+  /** Hotplug recovery / per-frame maintenance. */
+  void update(float dt = 0.016f) noexcept;
+
+  /**
+   * Map world X into constant-power pan [-1, 1] across [arenaMinX, arenaMaxX].
+   */
+  [[nodiscard]] static float worldToPan(float worldX, float arenaMinX,
+                                       float arenaMaxX) noexcept;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace thengine::audio

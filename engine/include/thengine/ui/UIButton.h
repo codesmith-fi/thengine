@@ -57,11 +57,11 @@ public:
 
 private:
     std::string m_label;
+    TextureRegion m_region;
     std::string m_commandId;
     Color m_bgColor;
     Color m_textColor;
     std::shared_ptr<SpriteFont> m_font;
-    TextureRegion m_region;
     bool m_hasTexture;
     float m_fontScale;
 

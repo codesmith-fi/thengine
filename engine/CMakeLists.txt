@@ -1,48 +1,199 @@
-# Create the shared library target
-find_package(SDL3_image REQUIRED)
-add_library(thengine SHARED "")
+# Prefer SDL3/SDL3_image static libraries when available (e.g. MinGW release preset sets this ON).
+option(THENGINE_PREFER_SDL_STATIC "Link against SDL3::SDL3-static and SDL3_image::SDL3_image-static if targets exist" OFF)
 
-# Define your subsystems folders
-target_sources(thengine PRIVATE
-    src/core/Game.cpp
-    src/core/Entity.cpp
+# Discover a system / CMAKE_PREFIX_PATH SDL3 + SDL3_image install when targets
+# are not already provided by a parent project.
+if(NOT TARGET SDL3::SDL3 AND NOT TARGET SDL3::SDL3-static)
+    find_package(SDL3 REQUIRED)
+endif()
+if(NOT TARGET SDL3_image::SDL3_image AND NOT TARGET SDL3_image::SDL3_image-static)
+    find_package(SDL3_image REQUIRED)
+endif()
+
+set(_THENGINE_SDL3_TARGET SDL3::SDL3)
+set(_THENGINE_SDL3_IMAGE_TARGET SDL3_image::SDL3_image)
+if(THENGINE_PREFER_SDL_STATIC)
+    # Must use a matching pair — mixing SDL3-static with SDL3_image-shared
+    # fails generate with INTERFACE_SDL3_SHARED disagreement.
+    if(TARGET SDL3::SDL3-static AND TARGET SDL3_image::SDL3_image-static)
+        set(_THENGINE_SDL3_TARGET SDL3::SDL3-static)
+        set(_THENGINE_SDL3_IMAGE_TARGET SDL3_image::SDL3_image-static)
+    else()
+        message(WARNING
+            "THENGINE_PREFER_SDL_STATIC is ON but a static SDL3+SDL3_image pair "
+            "is unavailable; linking shared SDL3::SDL3 / SDL3_image::SDL3_image")
+    endif()
+endif()
+
+set(THENGINE_SOURCES
+    src/audio/AudioManager.cpp
+    src/audio/StbVorbis.cpp
+    src/core/AudioSystem.cpp
     src/core/ContentManager.cpp
+    src/core/Entity.cpp
+    src/core/FpsCounter.cpp
+    src/core/Game.cpp
     src/core/GameState.cpp
     src/core/GameStateManager.cpp
-    src/core/FpsCounter.cpp
     src/core/Sound.cpp
-    src/core/AudioSystem.cpp
     src/core/utils/DiceRoller.cpp
-    src/input/Input.cpp
-    src/ui/UIWindow.cpp
-    src/ui/UIButton.cpp
-    src/ui/UIManager.cpp
+    src/graphics/BasicEffect.cpp
+    src/graphics/ParticleEffect.cpp
+    src/graphics/ParticleEmitter.cpp
+    src/graphics/ParticleSystem.cpp
+    src/graphics/PostProcessBloom.cpp
     src/graphics/Renderer.cpp
-    src/graphics/Sprite.cpp
-    src/graphics/Texture.cpp
+    src/graphics/Renderer3D.cpp
+    src/graphics/RenderTarget.cpp
     src/graphics/Shader.cpp
+    src/graphics/Sprite.cpp
     src/graphics/SpriteBatch.cpp
     src/graphics/SpriteEffect.cpp
-    src/graphics/BasicEffect.cpp
     src/graphics/SpriteFont.cpp
-    src/graphics/ParticleSystem.cpp
-    src/graphics/ParticleEmitter.cpp
-    src/graphics/ParticleEffect.cpp
-    src/graphics/Renderer3D.cpp
-    src/view/VisibilitySolver.cpp
-    src/view/Camera3D.cpp
-    src/math/Vector3.cpp
+    src/graphics/Texture.cpp
+    src/graphics/VectorBatch.cpp
+    src/graphics/WireframeProjector3D.cpp
+    src/graphics3d/Camera3D.cpp
+    src/graphics3d/CubeSphereQuadtree.cpp
+    src/graphics3d/Mesh3D.cpp
+    src/graphics3d/MeshRenderer3D.cpp
+    src/graphics3d/ParticleSystem3D.cpp
+    src/graphics3d/Primitives3D.cpp
+    src/graphics3d/Starfield3D.cpp
+    src/input/Input.cpp
     src/math/Matrix4x4.cpp
+    src/math/Quaternion.cpp
+    src/math/Vector3.cpp
     src/navigation/Pathfinder.cpp
+    src/physics/Collision2D.cpp
+    src/physics/ParticleFluid2D.cpp
+    src/physics/PhysicsBody2D.cpp
+    src/physics/SoftBody2D.cpp
+    src/physics/WarpGrid.cpp
+    src/physics3d/Collision3D.cpp
+    src/physics3d/PhysicsWorld3D.cpp
+    src/physics3d/RigidBody3D.cpp
+    src/ui/NavigableMenu.cpp
+    src/ui/UINonModalDialog.cpp
+    src/ui/UIToastNotification.cpp
+    src/ui/UIRollingNotification.cpp
+    src/ui/UIModalTimedNotification.cpp
+    src/ui/UIHUDAlert.cpp
+    src/ui/UIVectorFrame.cpp
+    src/ui/UITextLayout.cpp
+    src/ui/UIStatusBanner.cpp
+    src/ui/UIComponent.cpp
+    src/ui/UIProgressBar.cpp
+    src/ui/UIFloatingCallout.cpp
+    src/ui/UIAnchoredCallout.cpp
+    src/ui/UIButton.cpp
+    src/ui/UIManager.cpp
+    src/ui/UIWindow.cpp
+    src/view/Camera3D.cpp
+    src/view/VisibilitySolver.cpp
+    src/net/NetStream.cpp
+    src/net/NetPacket.cpp
+    src/net/UdpSocket.cpp
+    src/net/SessionManager.cpp
 )
 
-# Export headers so the sandbox can #include them
-target_include_directories(thengine 
-    PUBLIC 
+add_library(thengine STATIC ${THENGINE_SOURCES})
+add_library(thengine::thengine ALIAS thengine)
+
+target_include_directories(thengine
+    PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
-    PRIVATE 
-        src  # Allows engine files to #include "core/InternalHelper.hpp"
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
-# Link SDL3 to the engine
-target_link_libraries(thengine PRIVATE SDL3::SDL3 SDL3_image::SDL3_image-shared)
+
+# PRIVATE: compile thengine against SDL. INTERFACE (not LINK_ONLY): dependents also
+# get SDL include dirs — needed when game .cpp files include <SDL3/...> and the
+# headers are not on the system path (typical for MinGW cross-prefixes).
+target_link_libraries(thengine
+    PRIVATE
+        ${_THENGINE_SDL3_TARGET}
+        ${_THENGINE_SDL3_IMAGE_TARGET}
+)
+target_link_libraries(thengine
+    INTERFACE
+        ${_THENGINE_SDL3_TARGET}
+        ${_THENGINE_SDL3_IMAGE_TARGET}
+)
+
+target_compile_features(thengine PUBLIC cxx_std_20)
+
+if(WIN32)
+    target_link_libraries(thengine PRIVATE ws2_32)
+endif()
+
+if(MSVC)
+    target_compile_options(thengine PRIVATE /W4)
+else()
+    target_compile_options(thengine PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# Headless 3D math / camera / procedural geometry test suite
+if(BUILD_TESTING)
+    add_executable(thengine_3d_tests
+        tests/Graphics3DTests.cpp
+        tests/Physics3DTests.cpp
+    )
+    target_link_libraries(thengine_3d_tests PRIVATE thengine)
+    target_compile_features(thengine_3d_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(thengine_3d_tests PRIVATE /W4)
+    else()
+        target_compile_options(thengine_3d_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(
+        NAME thengine_3d_tests
+        COMMAND thengine_3d_tests
+    )
+
+    add_executable(thengine_planetary_terrain_lod_tests
+        tests/PlanetaryTerrainLodTests.cpp
+    )
+    target_link_libraries(thengine_planetary_terrain_lod_tests PRIVATE thengine)
+    target_compile_features(thengine_planetary_terrain_lod_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(thengine_planetary_terrain_lod_tests PRIVATE /W4)
+    else()
+        target_compile_options(thengine_planetary_terrain_lod_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(
+        NAME thengine_planetary_terrain_lod_tests
+        COMMAND thengine_planetary_terrain_lod_tests
+    )
+
+    add_executable(thengine_ui_layout_tests
+        tests/UITextLayoutTests.cpp
+    )
+    target_link_libraries(thengine_ui_layout_tests PRIVATE thengine)
+    target_compile_features(thengine_ui_layout_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(thengine_ui_layout_tests PRIVATE /W4)
+    else()
+        target_compile_options(thengine_ui_layout_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(
+        NAME thengine_ui_layout_tests
+        COMMAND thengine_ui_layout_tests
+    )
+
+    add_executable(thengine_net_tests
+        tests/NetLayerTests.cpp
+    )
+    target_link_libraries(thengine_net_tests PRIVATE thengine)
+    target_compile_features(thengine_net_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(thengine_net_tests PRIVATE /W4)
+    else()
+        target_compile_options(thengine_net_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(
+        NAME thengine_net_tests
+        COMMAND thengine_net_tests
+    )
+endif()

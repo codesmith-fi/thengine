@@ -9,4 +9,8 @@ constexpr float degToRad(float degrees) noexcept {
     return degrees * (PI / 180.0f);
 }
 
+constexpr float radToDeg(float radians) noexcept {
+    return radians * (180.0f / PI);
+}
+
 } // namespace thengine::math

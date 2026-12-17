@@ -1,16 +1,25 @@
 #pragma once
 #include <memory>
-#include <vector>
-#include <SDL3/SDL_audio.h>
 
 namespace thengine {
 
 class Sound;
 
+/**
+ * WAV / sample-based mixer (SDL audio streams).
+ *
+ * Coexists with thengine::audio::AudioManager, which synthesizes procedural
+ * SFX in-process. Games may use either or both; they open separate devices.
+ */
 class AudioSystem {
 public:
     AudioSystem();
     ~AudioSystem();
+
+    AudioSystem(const AudioSystem&) = delete;
+    AudioSystem& operator=(const AudioSystem&) = delete;
+    AudioSystem(AudioSystem&&) = delete;
+    AudioSystem& operator=(AudioSystem&&) = delete;
 
     bool initialize();
     void update(float deltaTime);
@@ -22,32 +31,22 @@ public:
     // Music playback
     void playMusic(std::shared_ptr<Sound> music, bool loop = true, float volume = 0.5f);
     void stopMusic();
+    [[nodiscard]] bool isMusicPlaying() const;
 
     // Volume controls
     void setMusicVolume(float volume);
-    float getMusicVolume() const { return m_musicVolume; }
+    [[nodiscard]] float getMusicVolume() const;
 
     void setSfxVolume(float volume);
-    float getSfxVolume() const { return m_sfxVolume; }
+    [[nodiscard]] float getSfxVolume() const;
+
+    // Gravitational time dilation in [0.25, 1.0]
+    void setTimeDilation(float dilation);
+    [[nodiscard]] float getTimeDilation() const;
 
 private:
-    SDL_AudioDeviceID m_deviceId;
-    SDL_AudioSpec m_deviceSpec;
-
-    // Music playback state
-    std::shared_ptr<Sound> m_currentMusic;
-    SDL_AudioStream* m_musicStream;
-    bool m_loopMusic;
-    float m_musicVolume;
-
-    // Active SFX streams
-    struct ActiveSfx {
-        SDL_AudioStream* stream;
-        float baseVolume;
-    };
-    std::vector<ActiveSfx> m_activeSfx;
-    float m_sfxVolume;
-    float m_timeAccumulator = 0.0f;
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
 };
 
 } // namespace thengine

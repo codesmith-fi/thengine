@@ -1,18 +1,25 @@
 #pragma once
 
-#include <string>
+#include <cstdint>
 #include <memory>
-
-struct SDL_GPUDevice;
-struct SDL_GPUTexture;
+#include <string>
+#include <vector>
 
 namespace thengine {
 
 class Renderer;
+class ContentManager;
+
+namespace g3d {
+class MeshRenderer3D;
+}
 
 class Texture {
   friend class Renderer;
   friend class ContentManager;
+  friend class RenderTarget;
+  friend class PostProcessBloom;
+  friend class g3d::MeshRenderer3D;
 
 public:
   ~Texture();
@@ -22,21 +29,33 @@ public:
   Texture(Texture &&) = delete;
   Texture &operator=(Texture &&) = delete;
 
-  [[nodiscard]] int getWidth() const noexcept { return m_width; }
-  [[nodiscard]] int getHeight() const noexcept { return m_height; }
-  [[nodiscard]] const std::string &getPath() const noexcept { return m_path; }
+  [[nodiscard]] int getWidth() const noexcept;
+  [[nodiscard]] int getHeight() const noexcept;
+  [[nodiscard]] const std::string &getPath() const noexcept;
+
+  void setLinearFilter(bool enabled) noexcept;
+  [[nodiscard]] bool isLinearFiltered() const noexcept;
 
   static std::shared_ptr<Texture> createRenderTarget(Renderer& renderer, int width, int height);
 
-private:
-  explicit Texture(SDL_GPUDevice *device, SDL_GPUTexture *texture, int width,
-                   int height, const std::string &path);
+  /**
+   * Upload a CPU RGBA8 atlas once (procedural / generated). Safe for View-layer
+   * caching — not for per-frame recreation.
+   */
+  static std::shared_ptr<Texture> createFromRGBA(Renderer& renderer,
+                                                 const std::uint8_t* pixels,
+                                                 int width,
+                                                 int height,
+                                                 const std::string& path = "procedural");
 
-  SDL_GPUDevice *m_device;
-  SDL_GPUTexture *m_texture;
-  int m_width;
-  int m_height;
-  std::string m_path;
+private:
+  struct Impl;
+
+  explicit Texture(std::unique_ptr<Impl> impl);
+
+  static std::shared_ptr<Texture> loadFromFile(Renderer& renderer, const std::string& path);
+
+  std::unique_ptr<Impl> m_impl;
 };
 
 } // namespace thengine

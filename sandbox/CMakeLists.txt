@@ -1,22 +1,37 @@
-# Create the executable
-add_executable(thesandbox 
-    src/main.cpp 
+set(SANDBOX_SOURCES
+    src/main.cpp
     src/SandboxGame.cpp
     src/states/SandboxState.cpp
     src/states/layers/SandboxWorldLayer.cpp
     src/states/layers/SandboxHudLayer.cpp
 )
 
-# Link to your custom engine
-target_link_libraries(thesandbox PRIVATE thengine)
+add_executable(sandbox ${SANDBOX_SOURCES})
 
-# Add include directory
-target_include_directories(thesandbox PRIVATE src)
-
-# Copy assets to build directory on every build (runs on every build invocation)
-add_custom_target(copy_sandbox_assets ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_CURRENT_SOURCE_DIR}/assets
-    ${CMAKE_BINARY_DIR}/bin/assets
+target_include_directories(sandbox
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
-add_dependencies(thesandbox copy_sandbox_assets)
+
+target_link_libraries(sandbox
+    PRIVATE
+        thengine::thengine
+)
+
+target_compile_features(sandbox PRIVATE cxx_std_20)
+
+if(MSVC)
+    target_compile_options(sandbox PRIVATE /W4)
+else()
+    target_compile_options(sandbox PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# Sandbox loads assets relative to the process working directory
+# ("assets/..."). Copy them next to the binary so running from the
+# build tree works without changing CWD.
+add_custom_command(TARGET sandbox POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/assets
+        $<TARGET_FILE_DIR:sandbox>/assets
+    COMMENT "Copying sandbox assets next to executable"
+)

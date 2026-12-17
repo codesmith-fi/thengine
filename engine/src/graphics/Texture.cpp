@@ -1,23 +1,57 @@
 #include "thengine/graphics/Texture.h"
+#include "graphics/GpuPimpl.h"
 #include "thengine/Renderer.h"
 #include "thengine/DebugLogger.h"
+
+#include <SDL3/SDL_error.h>
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_surface.h>
+#include <SDL3_image/SDL_image.h>
+
+#include <cstring>
 
 namespace thengine {
 
-Texture::Texture(SDL_GPUDevice* device, SDL_GPUTexture* texture, int width, int height, const std::string& path)
-    : m_device(device), m_texture(texture), m_width(width), m_height(height), m_path(path) {
-}
+Texture::Texture(std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
 
 Texture::~Texture() {
-    if (m_device && m_texture) {
-        SDL_ReleaseGPUTexture(m_device, m_texture);
+    if (m_impl && m_impl->device && m_impl->texture) {
+        SDL_ReleaseGPUTexture(m_impl->device, m_impl->texture);
+        m_impl->texture = nullptr;
     }
 }
 
+int Texture::getWidth() const noexcept {
+    return m_impl ? m_impl->width : 0;
+}
+
+int Texture::getHeight() const noexcept {
+    return m_impl ? m_impl->height : 0;
+}
+
+const std::string& Texture::getPath() const noexcept {
+    static const std::string empty;
+    return m_impl ? m_impl->path : empty;
+}
+
+void Texture::setLinearFilter(bool enabled) noexcept {
+    if (m_impl) {
+        m_impl->linearFilter = enabled;
+    }
+}
+
+bool Texture::isLinearFiltered() const noexcept {
+    return m_impl && m_impl->linearFilter;
+}
+
 std::shared_ptr<Texture> Texture::createRenderTarget(Renderer& renderer, int width, int height) {
-    SDL_GPUDevice* device = renderer.m_device;
-    SDL_Window* window = renderer.m_window;
+    if (!renderer.m_impl || !renderer.m_impl->device) {
+        LOG_ERROR() << "GPU Device is null in Renderer.";
+        return nullptr;
+    }
+
+    SDL_GPUDevice* device = renderer.m_impl->device;
+    SDL_Window* window = renderer.m_impl->window;
 
     SDL_GPUTextureCreateInfo createInfo = {};
     createInfo.type = SDL_GPU_TEXTURETYPE_2D;
@@ -35,7 +69,205 @@ std::shared_ptr<Texture> Texture::createRenderTarget(Renderer& renderer, int wid
         return nullptr;
     }
 
-    return std::shared_ptr<Texture>(new Texture(device, tex, width, height, "RenderTarget"));
+    auto impl = std::make_unique<Impl>();
+    impl->device = device;
+    impl->texture = tex;
+    impl->width = width;
+    impl->height = height;
+    impl->path = "RenderTarget";
+    return std::shared_ptr<Texture>(new Texture(std::move(impl)));
+}
+
+std::shared_ptr<Texture> Texture::loadFromFile(Renderer& renderer, const std::string& path) {
+    if (!renderer.m_impl || !renderer.m_impl->device) {
+        LOG_ERROR() << "GPU Device is null in Renderer.";
+        return nullptr;
+    }
+
+    SDL_GPUDevice* device = renderer.m_impl->device;
+
+    SDL_Surface* originalSurface = IMG_Load(path.c_str());
+    if (!originalSurface) {
+        LOG_ERROR() << "Failed to load image: " << path << ", error: " << SDL_GetError();
+        return nullptr;
+    }
+
+    // Convert surface to RGBA32 which maps to R8G8B8A8 byte order in memory
+    SDL_Surface* surface = SDL_ConvertSurface(originalSurface, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(originalSurface);
+    if (!surface) {
+        LOG_ERROR() << "Failed to convert surface to RGBA32: " << SDL_GetError();
+        return nullptr;
+    }
+
+    SDL_GPUTextureCreateInfo textureInfo = {};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    textureInfo.width = surface->w;
+    textureInfo.height = surface->h;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = 1;
+
+    SDL_GPUTexture* gpuTexture = SDL_CreateGPUTexture(device, &textureInfo);
+    if (!gpuTexture) {
+        LOG_ERROR() << "Failed to create GPU Texture: " << SDL_GetError();
+        SDL_DestroySurface(surface);
+        return nullptr;
+    }
+
+    SDL_GPUTransferBufferCreateInfo transferBufferInfo = {};
+    transferBufferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferBufferInfo.size = surface->pitch * surface->h;
+
+    SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(device, &transferBufferInfo);
+    if (!transferBuffer) {
+        LOG_ERROR() << "Failed to create GPU Transfer Buffer: " << SDL_GetError();
+        SDL_ReleaseGPUTexture(device, gpuTexture);
+        SDL_DestroySurface(surface);
+        return nullptr;
+    }
+
+    void* map = SDL_MapGPUTransferBuffer(device, transferBuffer, false);
+    if (map) {
+        std::memcpy(map, surface->pixels, surface->pitch * surface->h);
+        SDL_UnmapGPUTransferBuffer(device, transferBuffer);
+    } else {
+        LOG_ERROR() << "Failed to map GPU Transfer Buffer: " << SDL_GetError();
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        SDL_ReleaseGPUTexture(device, gpuTexture);
+        SDL_DestroySurface(surface);
+        return nullptr;
+    }
+
+    SDL_GPUCommandBuffer* cmdBuf = SDL_AcquireGPUCommandBuffer(device);
+    if (!cmdBuf) {
+        LOG_ERROR() << "Failed to acquire command buffer: " << SDL_GetError();
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        SDL_ReleaseGPUTexture(device, gpuTexture);
+        SDL_DestroySurface(surface);
+        return nullptr;
+    }
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmdBuf);
+
+    SDL_GPUTextureTransferInfo transferInfo = {};
+    transferInfo.transfer_buffer = transferBuffer;
+    transferInfo.offset = 0;
+
+    SDL_GPUTextureRegion region = {};
+    region.texture = gpuTexture;
+    region.w = surface->w;
+    region.h = surface->h;
+    region.d = 1;
+
+    SDL_UploadToGPUTexture(copyPass, &transferInfo, &region, false);
+
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_SubmitGPUCommandBuffer(cmdBuf);
+
+    int width = surface->w;
+    int height = surface->h;
+
+    SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+    SDL_DestroySurface(surface);
+
+    auto impl = std::make_unique<Impl>();
+    impl->device = device;
+    impl->texture = gpuTexture;
+    impl->width = width;
+    impl->height = height;
+    impl->path = path;
+    return std::shared_ptr<Texture>(new Texture(std::move(impl)));
+}
+
+std::shared_ptr<Texture> Texture::createFromRGBA(Renderer& renderer,
+                                                 const std::uint8_t* pixels,
+                                                 int width,
+                                                 int height,
+                                                 const std::string& path) {
+    if (!renderer.m_impl || !renderer.m_impl->device) {
+        LOG_ERROR() << "GPU Device is null in Renderer.";
+        return nullptr;
+    }
+    if (!pixels || width <= 0 || height <= 0) {
+        return nullptr;
+    }
+
+    SDL_GPUDevice* device = renderer.m_impl->device;
+
+    SDL_GPUTextureCreateInfo textureInfo = {};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    textureInfo.width = width;
+    textureInfo.height = height;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = 1;
+
+    SDL_GPUTexture* gpuTexture = SDL_CreateGPUTexture(device, &textureInfo);
+    if (!gpuTexture) {
+        LOG_ERROR() << "Failed to create GPU Texture for: " << path << ", error: " << SDL_GetError();
+        return nullptr;
+    }
+
+    const Uint32 byteSize = static_cast<Uint32>(width * height * 4);
+
+    SDL_GPUTransferBufferCreateInfo transferBufferInfo = {};
+    transferBufferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferBufferInfo.size = byteSize;
+
+    SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(device, &transferBufferInfo);
+    if (!transferBuffer) {
+        LOG_ERROR() << "Failed to create GPU Transfer Buffer: " << SDL_GetError();
+        SDL_ReleaseGPUTexture(device, gpuTexture);
+        return nullptr;
+    }
+
+    void* map = SDL_MapGPUTransferBuffer(device, transferBuffer, false);
+    if (map) {
+        std::memcpy(map, pixels, byteSize);
+        SDL_UnmapGPUTransferBuffer(device, transferBuffer);
+    } else {
+        LOG_ERROR() << "Failed to map GPU Transfer Buffer: " << SDL_GetError();
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        SDL_ReleaseGPUTexture(device, gpuTexture);
+        return nullptr;
+    }
+
+    SDL_GPUCommandBuffer* cmdBuf = SDL_AcquireGPUCommandBuffer(device);
+    if (!cmdBuf) {
+        LOG_ERROR() << "Failed to acquire command buffer: " << SDL_GetError();
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        SDL_ReleaseGPUTexture(device, gpuTexture);
+        return nullptr;
+    }
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmdBuf);
+
+    SDL_GPUTextureTransferInfo transferInfo = {};
+    transferInfo.transfer_buffer = transferBuffer;
+    transferInfo.offset = 0;
+
+    SDL_GPUTextureRegion region = {};
+    region.texture = gpuTexture;
+    region.w = width;
+    region.h = height;
+    region.d = 1;
+
+    SDL_UploadToGPUTexture(copyPass, &transferInfo, &region, false);
+
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_SubmitGPUCommandBuffer(cmdBuf);
+    SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+
+    auto impl = std::make_unique<Impl>();
+    impl->device = device;
+    impl->texture = gpuTexture;
+    impl->width = width;
+    impl->height = height;
+    impl->path = path;
+    return std::shared_ptr<Texture>(new Texture(std::move(impl)));
 }
 
 } // namespace thengine

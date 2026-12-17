@@ -19,7 +19,7 @@ public:
         : m_x(x), m_y(y), m_w(w), m_h(h), m_isVisible(true) {}
     virtual ~UIWidget() = default;
 
-    virtual void prepare(Renderer* renderer) {}
+    virtual void prepare([[maybe_unused]]Renderer*  renderer) {}
     virtual void render(Renderer* renderer, SpriteBatch* spriteBatch = nullptr) = 0;
     virtual bool onMouseButtonPressed(float mx, float my) = 0;
 

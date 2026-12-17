@@ -1,30 +1,42 @@
-cmake_minimum_required(VERSION 3.17)
-project(TheProjectWorkspace LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.24)
 
-# Global Modern C++ standards
+project(thengine
+    VERSION 0.1.0
+    DESCRIPTION "thengine — SDL3 GPU 2D/3D game engine and sandbox"
+    LANGUAGES CXX C
+)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Ensure executable can find shared library at runtime (Linux/macOS)
-set(CMAKE_RPATH_USE_LINK_PATH TRUE)
+# Keep build artifacts tidy when generating in-tree helpers.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Redirect all library files (thengine.dll / .so)
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+option(THENGINE_BUILD_TESTS "Build CTest unit test suites" ON)
+option(BUILD_ENGINE "Build thengine static library" ON)
+option(BUILD_SANDBOX "Build sandbox executable" ON)
+option(BUILD_VECTORBOX "Build vectorbox executable" ON)
 
-# Redirect all executable files (thesandbox.exe)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+# Propagate THENGINE_BUILD_TESTS into CTest's BUILD_TESTING variable.
+set(BUILD_TESTING ${THENGINE_BUILD_TESTS})
 
-# Redirect archive files (static libs)
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+# Enable CTest at the top level so `ctest` from the build root discovers
+# subdirectory tests for all enabled targets.
+include(CTest)
 
-# 1. Find SDL3 (Required by your rules)
-find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3-shared)
+if((BUILD_SANDBOX OR BUILD_VECTORBOX) AND NOT BUILD_ENGINE)
+    message(FATAL_ERROR
+        "BUILD_ENGINE=OFF but a target is ON: link requires thengine. "
+        "Set BUILD_ENGINE=ON or disable dependent targets.")
+endif()
 
-# 2. Add the engine library
-add_subdirectory(engine)
-
-# 3. Add the sandbox application
-add_subdirectory(sandbox)
-
-# 4. Add the emberborn application
-add_subdirectory(emberborn)
+if(BUILD_ENGINE)
+    add_subdirectory(engine)
+endif()
+if(BUILD_SANDBOX)
+    add_subdirectory(sandbox)
+endif()
+if(BUILD_VECTORBOX)
+    add_subdirectory(vectorbox)
+endif()

@@ -60,7 +60,9 @@ SpriteBatch::SpriteBatch(Renderer& renderer) : m_renderer(renderer), m_isBegun(f
 SpriteBatch::~SpriteBatch() {}
 
 void SpriteBatch::begin(std::shared_ptr<SpriteEffect> effect, const Matrix4& transformMatrix) {
-    if (m_isBegun) return;
+    if (m_isBegun) {
+        end();
+    }
     
     m_currentEffect = effect;
     m_currentTransform = transformMatrix;
@@ -207,7 +209,12 @@ void SpriteBatch::end() {
 }
 
 void SpriteBatch::checkFlush() {
-    if ((m_sprites.size() + 1) * 6 > Renderer::MAX_VERTICES_PER_FRAME) {
+    if (m_sprites.empty()) {
+        return;
+    }
+    const size_t room = std::min(Renderer::MAX_VERTICES_PER_FRAME,
+                                 m_renderer.remainingVertexCapacity());
+    if ((m_sprites.size() + 1) * 6 > room) {
         bool needsSorting = false;
         std::shared_ptr<Texture> firstTex = m_sprites[0].texture;
         float firstDepth = m_sprites[0].depth;

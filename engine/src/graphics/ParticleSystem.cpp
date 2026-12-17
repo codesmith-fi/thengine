@@ -81,11 +81,14 @@ size_t ParticleSystem::getActiveParticleCount() const {
     return count;
 }
 
-void ParticleSystem::render3D(Renderer3D& renderer, std::shared_ptr<Texture> particleTexture) {
+void ParticleSystem::render3D(Renderer3D& renderer, std::shared_ptr<Texture> particleTexture, std::function<bool(float x, float y)> isVisiblePred) {
     if (!particleTexture) return;
 
     for (const auto& p : m_particles) {
         if (p.isAlive) {
+            if (isVisiblePred && !isVisiblePred(p.position.x, p.position.y)) {
+                continue;
+            }
             Vector3 pos(p.position.x, p.height, p.position.y);
             Vector2 size(p.scale, p.scale);
             renderer.drawBillboard(pos, size, particleTexture, p.color, p.renderOffsetX, p.renderOffsetY);

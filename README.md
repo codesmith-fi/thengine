@@ -1,55 +1,127 @@
 # thengine
 
-`thengine` is a modern cross-platform C++ 2D game engine built on top of the **SDL3** library. 
+A modern, cross-platform **C++20** 2D/3D game engine built on top of **SDL3** (`SDL_GPU`), designed for high-frame-rate rendering, clean architecture, and minimal external dependencies.
 
-This repository serves as a practical, highly-constrained experiment in **agentic software engineering**. The entire engine and its test sandbox have been implemented utilizing **Google Antigravity**, driven by architectural patterns inspired by Microsoft XNA and MonoGame.
-
-> [!IMPORTANT]
-> **Project Status:** Up to this point, exactly **zero manual code edits** have been made to the core engine files. Every single line is orchestrate-designed by AI under strict architectural guidelines.
-
-**Supports Raycast lighting and shadows**
-![Real time raycast lighting](https://i.imgur.com/J0CYK1A.png)
-
-**Prototype realtime Roguelike - Emberborn skeleton**
-![Prototype Realtime Roguelike Skeleton](https://i.imgur.com/FTRYvbX.png)
-
-**Without lighting**
-![thengine in action, sandbox without lights](https://i.imgur.com/rJbme2n.png)
-
-**With ambient and 3 point lights (RGB)**
-![thengine in action, dark grey ambient and 3 moving point lights](https://i.imgur.com/23f7hjz.png)
-
+The only external dependencies are **SDL3** and **SDL3_image** — audio decoding (`stb_vorbis`), font rasterization (`stb_truetype`), and JSON (`nlohmann/json`) are self-contained.
 
 ---
 
-## Strategic Goals & Key Drivers
+## Features
 
-The development of `thengine` is steered by three major pillars:
+### 2D Graphics & Effects
+- **SDL3 GPU Backend** — hardware-accelerated rendering with compiled SPIR-V (`.spv`) and DXIL (`.dxil`) shaders (Vulkan / D3D12).
+- **Batched Rendering** — `SpriteBatch` for textured quads and `VectorBatch` for crisp neon/vector primitives.
+- **Post-Processing** — offscreen `RenderTarget` support and multi-pass `PostProcessBloom`.
+- **Fonts & Particles** — TrueType font rendering (`SpriteFont`), 2D `ParticleSystem` with emitters and effects.
+- **2D Visibility & Lighting** — `Camera2D`, 2D light sources, and `VisibilitySolver` for line-of-sight / shadow casting.
 
-1. **Explore Agentic Software Development:** To deeply understand and push the limits of AI-driven coding by executing a concrete, large-scale, and tightly constrained software project.
-2. **Maintain Architectural Rigor:** Keep the engine subsystem design clean, modular, highly reusable, and extendable without relying on "vibe-coding".
-3. **Familiar & Clean API:** Ensure the public interface remains elegant, type-safe (C++20), intuitive, and easy to grasp for anyone with XNA/MonoGame background.
+### 3D Graphics (`graphics3d`)
+- **Mesh Renderer** — `MeshRenderer3D` with draw-queue sorting (pipeline → mesh), GPU instancing (`InstanceBatch3D`), and CPU frustum culling (`Frustum3D`).
+- **Large-Scale Precision** — Reversed-Z depth buffer and camera-relative floating origin support for astronomical distances.
+- **Procedural Geometry & LOD** — `Primitives3D`, planetary `CubeSphereQuadtree` LOD, `Starfield3D`, `ParticleSystem3D`, and `WireframeProjector3D`.
+- See [docs/Architecture.md](docs/Architecture.md) for the 3D performance and zero-allocation frame-loop guidelines.
+
+### Physics (2D & 3D)
+- **2D Physics** — rigid bodies (`PhysicsBody2D`), collision detection (`Collision2D`), soft bodies (`SoftBody2D`), fluid particles (`ParticleFluid2D`), and interactive spring-grid distortion (`WarpGrid`).
+- **3D Physics** — `PhysicsWorld3D`, `RigidBody3D`, and `Collision3D`.
+
+### Audio, Input, UI & Networking
+- **Audio** — `AudioManager` / `AudioSystem` with Ogg Vorbis and WAV support.
+- **Input** — unified keyboard, mouse (including relative mouse mode), gamepad, clipboard, and IME text input.
+- **Core & Navigation** — `Game` lifecycle, layered `GameStateManager` / `GameState`, `ContentManager`, `FpsCounter`, `DebugLogger`, and A* `Pathfinder`.
+- **UI Toolkit** — `UIManager`, windows, buttons, progress bars, `NavigableMenu`, vector frames (`UIVectorFrame`), word-wrap text layout, floating/anchored callouts, and HUD notifications (alerts, toasts, rolling feeds, status banners, dialogs).
+- **Networking** — lightweight cross-platform UDP layer (`UdpSocket`, `NetPacket`, `NetStream`, `SessionManager`) for POSIX and Windows (Winsock2).
 
 ---
 
-## Core Features
+## Included Applications
 
-* **Sprite Batching & Rendering:** Full 2D transformations supported (position, rotation, zoom). Powered by an optimized, thread-safe **Asynchronous Dynamic Ring-Buffer (Triple-Buffering)** pipeline that eliminates GPU race conditions while maintaining high-throughput rendering.
-* **Deferred Batch Architecture:** Features a robust state-snapshotting system within `Renderer::drawBatched`. This ensures independent lighting and material contexts (e.g., world-space elements vs. screen-space HUD) can be queued sequentially without state-overwrite side effects.
-* **Dynamic 2D Lighting MVP:** Built-in ambient light model (color and master intensity controls) alongside support for up to **10 independent dynamic 2D point lights** per scene, complete with smooth distance attenuation math calculated directly in SPIR-V fragment shaders. Supports Raycast lighting and shadows.
-* **Decoupled Input System:** Features a custom hardware-agnostic Input Handling layer that abstracts raw SDL3 key events into independent engine commands, allowing clean gameplay code decoupled from the underlying platform.
-* **Engine-Level Abstraction API:** Strictly isolates native SDL3 and Vulkan/GPU driver structures behind clean, engine-managed interfaces, protecting core game logic from backend library changes.
-* **Modern Text System:** True UTF-8 Unicode rendering with full support for Finnish vowels (ä, ö, å) and text scaling/rotation/positioning via `std::string_view` and `std::format`.
-* **Dynamic 2D Camera:** Fully transformable view space supporting independent translation, scaling, and rotation.
-* **View Frustum Culling:** An optimized inverse-matrix culling system that automatically skips rendering objects that fall outside the camera's viewport bounds.
-* **Resource Management:** A centralized `ContentManager` API for robust, automated loading of bitmaps, textures, fonts, and custom shaders.
+- **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers.
+- **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
 
 ---
 
-## Quick Start (Linux)
+## Repository Layout
 
-To generate build files and compile the engine along with the sandbox test application, run:
+```text
+thengine/
+├── engine/         # Core static library (libthengine.a), shaders, and unit tests
+├── sandbox/        # 2D sandbox test application
+├── vectorbox/      # Vector graphics & physics playground
+├── cmake/          # Cross-compilation toolchain files (MinGW-w64)
+├── docs/           # Architecture and performance guidelines
+├── build_linux.sh  # Linux build helper script
+└── build_windows.sh# Windows (MinGW-w64) cross-compile helper script
+```
+
+---
+
+## Prerequisites
+
+- **C++20** compiler (GCC, Clang, or MSVC)
+- **CMake** >= 3.24
+- **Ninja** (optional, used automatically by the build scripts when available)
+- **SDL3** and **SDL3_image** discoverable via `find_package` (`CMAKE_PREFIX_PATH` or system install)
+- **Windows cross-compile from Linux:** `x86_64-w64-mingw32-g++` (`mingw-w64`) and MinGW-w64 builds of SDL3 + SDL3_image
+
+---
+
+## Building
+
+### Using the Build Scripts (Recommended)
+
+Both scripts default to **Release** and accept `--DEBUG`, `-DEBUG`, `--RELEASE`, or `-RELEASE`:
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build
+# Linux
+./build_linux.sh             # Release -> build-linux-release/
+./build_linux.sh --DEBUG     # Debug   -> build-linux-debug/
+
+# Windows (x86_64 MinGW-w64 cross-compile from Linux)
+./build_windows.sh           # Release -> build-windows-release/
+./build_windows.sh --DEBUG   # Debug   -> build-windows-debug/
+```
+
+If your MinGW SDL3 + SDL3_image prefix is not installed in a standard location (`/usr/x86_64-w64-mingw32`, `/usr/local/x86_64-w64-mingw32`, `/opt/mingw-sdl3`, `~/.local/mingw-sdl3`, or `~/mingw-sdl3`), pass it via `MINGW_SDL_PREFIX`:
+
+```bash
+MINGW_SDL_PREFIX=/path/to/mingw-sdl3 ./build_windows.sh
+```
+
+### Using CMake Directly
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+#### CMake Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `BUILD_ENGINE` | `ON` | Build the `thengine` static library |
+| `BUILD_SANDBOX` | `ON` | Build the `sandbox` executable |
+| `BUILD_VECTORBOX` | `ON` | Build the `vectorbox` executable |
+| `THENGINE_BUILD_TESTS` | `ON` | Build CTest unit test suites |
+| `THENGINE_PREFER_SDL_STATIC` | `OFF` | Link `SDL3::SDL3-static` and `SDL3_image::SDL3_image-static` when available |
+
+---
+
+## Running & Testing
+
+Assets (shaders, fonts, textures) are automatically copied next to each executable by CMake.
+
+```bash
+# Run applications (e.g. from build-linux-release/)
+./build-linux-release/sandbox/sandbox
+./build-linux-release/vectorbox/vectorbox
+
+# Run unit tests
+ctest --test-dir build-linux-release --output-on-failure
+```
+
+---
+
+## License
+
+MIT License — see [LICENSE.md](LICENSE.md).

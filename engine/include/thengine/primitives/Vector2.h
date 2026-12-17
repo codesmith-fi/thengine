@@ -10,7 +10,6 @@ struct Vector2 {
 
   Vector2() : x(0.0f), y(0.0f) {}
   Vector2(float x_, float y_) : x(x_), y(y_) {}
-  Vector2(const Vector2 &size) : x(size.x), y(size.y) {}
 
   Vector2 operator+(const Vector2 &rhs) const noexcept {
     return Vector2(x + rhs.x, y + rhs.y);
@@ -56,6 +55,12 @@ struct Vector2 {
       return {x / len, y / len};
     }
     return {0.0f, 0.0f};
+  }
+
+  /** Linear interpolate: a + (b - a) * t. Does not clamp t. */
+  [[nodiscard]] static Vector2 lerp(const Vector2 &a, const Vector2 &b,
+                                    float t) noexcept {
+    return Vector2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
   }
 };
 
