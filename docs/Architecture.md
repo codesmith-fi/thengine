@@ -30,3 +30,10 @@
   2. **Skybox / Procedural Starfield:** Rendered *after* all opaque geometry with `depthTest = true`, `depthWrite = false`, and `LESS_OR_EQUAL` (or `GREATER_OR_EQUAL` with Reversed-Z) at the far plane so the fragment shader runs only on uncovered background pixels.
   3. **Transparent / Additive 3D Effects:** Atmosphere Fresnel shells, star corona, and thruster plumes rendered *last* with `depthTest = true`, `depthWrite = false` (alpha-blended effects sorted **back-to-front**).
 - **FBM Octave Budgeting:** Keep 3D noise octaves in fragment shaders bounded (typically 3–5) and attenuate higher octaves with distance to preserve both frame rate and visual stability (preventing aliasing/shimmering).
+
+### 6. Frozen Public API & Backward Compatibility
+- **No Breaking Changes:** Existing public method signatures, struct fields, and behavioral contracts in the engine **must not be modified or removed**. Older/paused game projects depend on strict backward compatibility.
+- **Additive Extensions Only:** When new parameters or capabilities are needed, add a **new method** alongside the existing one (e.g., an overload or a distinct name such as `*Ex(...)`) rather than altering the existing signature.
+- **Options Structs for New APIs:** Prefer passing a `struct` with default member initializers (e.g., `DrawOptions opts = {}`) for newly introduced methods that may grow additional parameters over time.
+- **Soft Deprecation:** If an older method should be phased out for new code, mark it `[[deprecated("Use <newMethod> instead")]]` without removing it or breaking existing builds.
+- **Keep Backend Details Private:** Game code must never include or call `SDL3` headers/APIs directly. Link backend dependencies as `PRIVATE` in CMake so API leaks are caught at compile time.

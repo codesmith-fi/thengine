@@ -38,15 +38,17 @@ while [[ $# -gt 0 ]]; do
 done
 
 BUILD_DIR="build-linux-${BUILD_TYPE,,}"
+FETCH_SDL="${THENGINE_FETCH_SDL:-ON}"
 GENERATOR_ARGS=()
 if command -v ninja >/dev/null 2>&1; then
     GENERATOR_ARGS=(-G Ninja)
 fi
 
-echo "==> Configuring Linux (${BUILD_TYPE}) in ${BUILD_DIR}"
+echo "==> Configuring Linux (${BUILD_TYPE}, THENGINE_FETCH_SDL=${FETCH_SDL}) in ${BUILD_DIR}"
 cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" \
     "${GENERATOR_ARGS[@]}" \
-    -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
+    -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+    -DTHENGINE_FETCH_SDL="$FETCH_SDL"
 
 echo "==> Building Linux (${BUILD_TYPE})"
 cmake --build "$BUILD_DIR" --parallel "$(nproc)"

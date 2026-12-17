@@ -61,8 +61,8 @@ thengine/
 - **C++20** compiler (GCC, Clang, or MSVC)
 - **CMake** >= 3.24
 - **Ninja** (optional, used automatically by the build scripts when available)
-- **SDL3** and **SDL3_image** discoverable via `find_package` (`CMAKE_PREFIX_PATH` or system install)
-- **Windows cross-compile from Linux:** `x86_64-w64-mingw32-g++` (`mingw-w64`) and MinGW-w64 builds of SDL3 + SDL3_image
+- **SDL3** and **SDL3_image** — fetched and built automatically via CMake `FetchContent` by default (`THENGINE_FETCH_SDL=ON`, pinned to `SDL3 release-3.4.22` and `SDL3_image release-3.4.10`; requires internet on first configure). Set `-DTHENGINE_FETCH_SDL=OFF` to use a system/prefix install instead.
+- **Windows cross-compile from Linux:** `x86_64-w64-mingw32-g++` (`mingw-w64`) — no prebuilt MinGW SDL3 package needed when `THENGINE_FETCH_SDL=ON`
 
 ---
 
@@ -82,10 +82,11 @@ Both scripts default to **Release** and accept `--DEBUG`, `-DEBUG`, `--RELEASE`,
 ./build_windows.sh --DEBUG   # Debug   -> build-windows-debug/
 ```
 
-If your MinGW SDL3 + SDL3_image prefix is not installed in a standard location (`/usr/x86_64-w64-mingw32`, `/usr/local/x86_64-w64-mingw32`, `/opt/mingw-sdl3`, `~/.local/mingw-sdl3`, or `~/mingw-sdl3`), pass it via `MINGW_SDL_PREFIX`:
+To use a pre-installed system/prefix SDL3 instead of `FetchContent`:
 
 ```bash
-MINGW_SDL_PREFIX=/path/to/mingw-sdl3 ./build_windows.sh
+THENGINE_FETCH_SDL=OFF ./build_linux.sh
+THENGINE_FETCH_SDL=OFF MINGW_SDL_PREFIX=/path/to/mingw-sdl3 ./build_windows.sh
 ```
 
 ### Using CMake Directly
@@ -103,6 +104,7 @@ cmake --build build -j
 | `BUILD_SANDBOX` | `ON` | Build the `sandbox` executable |
 | `BUILD_VECTORBOX` | `ON` | Build the `vectorbox` executable |
 | `THENGINE_BUILD_TESTS` | `ON` | Build CTest unit test suites |
+| `THENGINE_FETCH_SDL` | `ON` | Fetch and build SDL3 + SDL3_image via `FetchContent` |
 | `THENGINE_PREFER_SDL_STATIC` | `OFF` | Link `SDL3::SDL3-static` and `SDL3_image::SDL3_image-static` when available |
 
 ---

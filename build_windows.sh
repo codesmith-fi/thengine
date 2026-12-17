@@ -14,8 +14,9 @@ Cross-compile thengine, sandbox, and vectorbox for Windows (x86_64 MinGW-w64).
 Defaults to Release if no build type flag is provided.
 
 Environment variables:
-  MINGW_SDL_PREFIX   Path to MinGW SDL3 + SDL3_image prefix (containing lib/cmake/SDL3)
-                     (falls back to CMAKE_PREFIX_PATH or standard MinGW paths)
+  THENGINE_FETCH_SDL  ON (default) to fetch and build SDL3 + SDL3_image via FetchContent,
+                      or OFF to use a prebuilt MinGW SDL3 prefix.
+  MINGW_SDL_PREFIX    Path to prebuilt MinGW SDL3 + SDL3_image prefix (used when THENGINE_FETCH_SDL=OFF)
 EOF
 }
 
@@ -47,23 +48,27 @@ if ! command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
     exit 1
 fi
 
-# Auto-detect MinGW SDL3 prefix if not explicitly provided
+FETCH_SDL="${THENGINE_FETCH_SDL:-ON}"
+
+# Auto-detect MinGW SDL3 prefix when using prebuilt SDL (THENGINE_FETCH_SDL=OFF)
 SDL_PREFIX="${MINGW_SDL_PREFIX:-}"
-if [[ -z "$SDL_PREFIX" && -n "${CMAKE_PREFIX_PATH:-}" ]]; then
-    SDL_PREFIX="$CMAKE_PREFIX_PATH"
-fi
-if [[ -z "$SDL_PREFIX" ]]; then
-    for candidate in \
-        "/usr/x86_64-w64-mingw32" \
-        "/usr/local/x86_64-w64-mingw32" \
-        "/opt/mingw-sdl3" \
-        "${HOME}/.local/mingw-sdl3" \
-        "${HOME}/mingw-sdl3"; do
-        if [[ -f "${candidate}/lib/cmake/SDL3/SDL3Config.cmake" ]]; then
-            SDL_PREFIX="$candidate"
-            break
-        fi
-    done
+if [[ "${FETCH_SDL^^}" == "OFF" || "${FETCH_SDL}" == "0" ]]; then
+    if [[ -z "$SDL_PREFIX" && -n "${CMAKE_PREFIX_PATH:-}" ]]; then
+        SDL_PREFIX="$CMAKE_PREFIX_PATH"
+    fi
+    if [[ -z "$SDL_PREFIX" ]]; then
+        for candidate in \
+            "/usr/x86_64-w64-mingw32" \
+            "/usr/local/x86_64-w64-mingw32" \
+            "/opt/mingw-sdl3" \
+            "${HOME}/.local/mingw-sdl3" \
+            "${HOME}/mingw-sdl3"; do
+            if [[ -f "${candidate}/lib/cmake/SDL3/SDL3Config.cmake" ]]; then
+                SDL_PREFIX="$candidate"
+                break
+            fi
+        done
+    fi
 fi
 
 BUILD_DIR="build-windows-${BUILD_TYPE,,}"
@@ -77,20 +82,15 @@ if [[ -n "$SDL_PREFIX" ]]; then
     PREFIX_ARGS=(-DMINGW_SDL_PREFIX="$SDL_PREFIX" -DCMAKE_PREFIX_PATH="$SDL_PREFIX")
 fi
 
-echo "==> Configuring Windows MinGW (${BUILD_TYPE}) in ${BUILD_DIR}"
-if ! cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" \
+echo "==> Configuring Windows MinGW (${BUILD_TYPE}, THENGINE_FETCH_SDL=${FETCH_SDL}) in ${BUILD_DIR}"
+cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" \
     "${GENERATOR_ARGS[@]}" \
     -DCMAKE_TOOLCHAIN_FILE="$SCRIPT_DIR/cmake/mingw-w64-x86_64.cmake" \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+    -DTHENGINE_FETCH_SDL="$FETCH_SDL" \
     -DTHENGINE_PREFER_SDL_STATIC=ON \
     -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic" \
-    "${PREFIX_ARGS[@]}"; then
-    echo "" >&2
-    echo "CMake configure failed. Make sure MinGW-w64 builds of SDL3 and SDL3_image are installed," >&2
-    echo "and pass their prefix via MINGW_SDL_PREFIX, e.g.:" >&2
-    echo "  MINGW_SDL_PREFIX=/path/to/mingw-sdl3 ./build_windows.sh" >&2
-    exit 1
-fi
+    "${PREFIX_ARGS[@]}"
 
 echo "==> Building Windows MinGW (${BUILD_TYPE})"
 cmake --build "$BUILD_DIR" --parallel "$(nproc)"
