@@ -157,6 +157,7 @@ public:
   void setGlow(bool glow) noexcept { m_glow = glow; }
   [[nodiscard]] bool glow() const noexcept { return m_glow; }
 
+  using UIComponent::drawBackground;
   void setDrawBackground(bool draw) noexcept { m_drawBackground = draw; }
   [[nodiscard]] bool drawBackground() const noexcept { return m_drawBackground; }
 

@@ -584,7 +584,9 @@ void SpaceRogueLayer::drawSinkWater(thengine::VectorBatch &batch) const {
   }
 
   for (const thengine::Particle &p : sink.floor.particles) {
-    float wx, wy, wz;
+    float wx = 0.0f;
+    float wy = 0.0f;
+    float wz = 0.0f;
     sinkFloorLocalToWorld(sink.placement, p.position.x, p.position.y,
                           SinkFixture::kFloorWidth, SinkFixture::kFloorHeight, wx,
                           wy, wz);
