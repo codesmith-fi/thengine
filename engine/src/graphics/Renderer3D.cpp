@@ -1,3 +1,9 @@
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#pragma warning(disable : 4996)
+#endif
+
 #include "thengine/graphics/Renderer3D.h"
 #include "thengine/Renderer.h"
 #include "thengine/graphics/Texture.h"

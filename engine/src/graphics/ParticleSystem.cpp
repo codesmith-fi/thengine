@@ -81,6 +81,14 @@ size_t ParticleSystem::getActiveParticleCount() const {
     return count;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+
 void ParticleSystem::render3D(Renderer3D& renderer, std::shared_ptr<Texture> particleTexture, std::function<bool(float x, float y)> isVisiblePred) {
     if (!particleTexture) return;
 
@@ -95,5 +103,11 @@ void ParticleSystem::render3D(Renderer3D& renderer, std::shared_ptr<Texture> par
         }
     }
 }
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace thengine

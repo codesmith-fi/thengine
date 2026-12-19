@@ -12,6 +12,14 @@ namespace thengine {
 class Texture;
 class Renderer;
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+
 class [[deprecated("Use thengine::g3d::MeshRenderer3D instead")]] Renderer3D {
 public:
     struct Light3D {
@@ -96,5 +104,11 @@ private:
     std::vector<Light3D> m_lights3D;
     bool m_isBegun = false;
 };
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace thengine

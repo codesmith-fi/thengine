@@ -1,3 +1,9 @@
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#pragma warning(disable : 4996)
+#endif
+
 #include "thengine/ui/UIWindow.h"
 #include "thengine/ui/UIManager.h"
 #include "thengine/Renderer.h"

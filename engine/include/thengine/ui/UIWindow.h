@@ -6,6 +6,14 @@
 
 namespace thengine {
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+
 class UIWindow : public UIWidget {
 public:
     UIWindow(float x, float y, float w, float h, const Color& bgColor = Color(40, 40, 40, 220));
@@ -24,5 +32,11 @@ private:
     Color m_bgColor;
     std::vector<std::unique_ptr<UIWidget>> m_widgets;
 };
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace thengine

@@ -142,7 +142,7 @@ void testSessionSeqAndTimeout() {
     host.update(1.0 + 0.01 * i);
     uint32_t recvSid = 0;
     NetStreamReader payload;
-    if (host.takeLastData(recvSid, payload)) {
+    if (host.takeNextData(recvSid, payload)) {
       uint32_t magic = 0;
       float fv = 0.0f;
       payload >> magic >> fv;

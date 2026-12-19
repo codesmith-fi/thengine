@@ -11,6 +11,14 @@ namespace thengine {
 class SpriteFont;
 class Texture;
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+
 class UIButton : public UIWidget {
 public:
     UIButton(float x, float y, float w, float h, const std::string& label, const std::string& commandId)
@@ -69,5 +77,11 @@ private:
     bool m_isTextureDirty = true;
     void updateTextTexture(Renderer* renderer);
 };
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace thengine
