@@ -12,6 +12,10 @@ namespace thengine::audio {
  * Prefer AudioManager for synthesized arcade SFX; use AudioSystem for files.
  *
  * Public header is intentionally SDL-free (PIMPL keeps SDL in the .cpp).
+ *
+ * API boundary note (Architecture.md §6): The sci-fi procedural synthesizer
+ * methods below are frozen legacy APIs kept for existing dependent games. Do
+ * not add new game-specific SFX synthesizers to AudioManager.
  */
 enum class LaserType : uint8_t {
   PulseLaser = 1,

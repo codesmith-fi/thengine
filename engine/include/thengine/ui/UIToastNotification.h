@@ -23,6 +23,16 @@ inline constexpr float DEFAULT_AUTO_DURATION = -1.0f;
 /** Same formula as toast auto hold: clamp(1.2 + 0.35 * wordCount, 1.5, 8). */
 [[nodiscard]] float computeAutoHoldDuration(std::string_view text) noexcept;
 
+enum class ToastCategory : uint8_t {
+  Auto = 0, ///< Legacy: infer tag & pulse from border/text colors.
+  Info,
+  Warning,
+  Hazard,
+  Reward,
+  Success,
+  Milestone,
+};
+
 struct ToastItem {
   std::string text;
   /** Default bright white (struct Color has no named constants). */
@@ -30,6 +40,10 @@ struct ToastItem {
   Color borderColor{0, 255, 255, 255};
   /** >0 = explicit seconds; ≤0 = use UIToastNotification auto reading time. */
   float holdDuration = DEFAULT_AUTO_DURATION;
+  /** Explicit semantic category (Auto preserves legacy color-based inference). */
+  ToastCategory category = ToastCategory::Auto;
+  /** Optional custom header tag (empty = derive from category / legacy auto). */
+  std::string headerTag;
 };
 
 enum class ToastState { INACTIVE, FADE_IN, HOLD, FADE_OUT };
@@ -73,6 +87,9 @@ public:
                   Color borderColor = Color{0, 255, 255, 255},
                   float holdDuration = DEFAULT_AUTO_DURATION);
 
+  /** Additive overload supporting explicit ToastCategory and custom headerTag. */
+  void queueToastEx(ToastItem item);
+
   /**
    * Jump ahead of queued toasts (prepends `m_queue`; does not clear it).
    * @param interruptCurrent If true and a toast is visible (FADE_IN/HOLD), begin
@@ -84,6 +101,9 @@ public:
                           Color textColor = Color{255, 0, 0, 255},
                           Color borderColor = Color{255, 0, 0, 255},
                           float holdDuration = 3.0f, bool interruptCurrent = true);
+
+  /** Additive priority overload supporting explicit ToastCategory and headerTag. */
+  void queuePriorityToastEx(ToastItem item, bool interruptCurrent = true);
 
   void clearQueue();
   void dismissCurrent();

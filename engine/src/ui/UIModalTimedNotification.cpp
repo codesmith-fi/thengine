@@ -3,6 +3,7 @@
 #include "thengine/graphics/VectorBatch.h"
 #include "thengine/primitives/Vector2.h"
 #include "thengine/ui/NavigableMenu.h"
+#include "thengine/ui/UIVectorFrame.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,8 +29,14 @@ UIModalTimedNotification::UIModalTimedNotification() {
 
 void UIModalTimedNotification::setScreenSize(float width,
                                              float height) noexcept {
-  m_screenW = std::max(0.0f, width);
-  m_screenH = std::max(0.0f, height);
+  const float w = std::max(0.0f, width);
+  const float h = std::max(0.0f, height);
+  if (w == m_screenW && h == m_screenH) {
+    return;
+  }
+  m_screenW = w;
+  m_screenH = h;
+  m_layoutDirty = true;
   if (m_phase != Phase::Inactive) {
     layout();
   }
@@ -117,6 +124,7 @@ void UIModalTimedNotification::layout() {
   m_h = bodyH + m_paddingY * 2.0f;
   m_x = (m_screenW - m_w) * 0.5f;
   m_y = (m_screenH - m_h) * 0.5f;
+  m_layoutDirty = false;
 }
 
 void UIModalTimedNotification::show(std::string text, float duration,
@@ -190,7 +198,9 @@ void UIModalTimedNotification::draw(VectorBatch &batch) {
     return;
   }
 
-  layout();
+  if (m_layoutDirty) {
+    layout();
+  }
   if (m_lines.empty()) {
     return;
   }
@@ -199,41 +209,22 @@ void UIModalTimedNotification::draw(VectorBatch &batch) {
   const float C = std::min(kChamferPx, std::min(m_w, m_h) * 0.25f);
   const float x0 = m_x;
   const float y0 = m_y;
-  const float x1 = m_x + m_w;
-  const float y1 = m_y + m_h;
 
-  std::vector<Vector2> outline;
-  outline.reserve(6);
-  outline.emplace_back(x0 + C, y0);
-  outline.emplace_back(x1, y0);
-  outline.emplace_back(x1, y1 - C);
-  outline.emplace_back(x1 - C, y1);
-  outline.emplace_back(x0, y1);
-  outline.emplace_back(x0, y0 + C);
-
-  batch.fillPolygon(outline, scaleAlpha(kPanelFill, a));
-  const Color border = scaleAlpha(m_borderColor, a);
-  batch.drawPolyline(outline, kBorderThickness, border, true);
-
-  const Color bracket = scaleAlpha(Color(200, 240, 255, 255), a);
-  const float inset = std::max(4.0f, m_paddingY * 0.4f + C * 0.15f);
-  const float b = kBracketSize;
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset + b, y0 + inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset, y0 + inset + b), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x1 - inset - b, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x1 - inset, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset + b), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset - b),
-                 Vector2(x0 + inset, y1 - inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset),
-                 Vector2(x0 + inset + b, y1 - inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x1 - inset, y1 - inset - b),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x1 - inset - b, y1 - inset),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness, bracket);
+  UIVectorFrame frame{};
+  frame.x = m_x;
+  frame.y = m_y;
+  frame.w = m_w;
+  frame.h = m_h;
+  frame.chamfer = kChamferPx;
+  frame.borderThickness = kBorderThickness;
+  frame.bracketSize = kBracketSize;
+  frame.bracketThickness = kBracketThickness;
+  frame.bracketInset = std::max(4.0f, m_paddingY * 0.4f + C * 0.15f);
+  frame.drawBrackets = true;
+  frame.fill = scaleAlpha(kPanelFill, a);
+  frame.border = scaleAlpha(m_borderColor, a);
+  frame.bracket = scaleAlpha(Color(200, 240, 255, 255), a);
+  frame.draw(batch);
 
   const float lineH = std::max(m_textScale * kLineHeightFactor, 16.0f);
   const Color tc = scaleAlpha(m_textColor, a);

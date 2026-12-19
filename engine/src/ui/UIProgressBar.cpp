@@ -75,8 +75,8 @@ float UIProgressBar::getPreferredHeight() const noexcept {
     }
     return h;
   case LabelLayout::Stacked:
-    if (!m_title.empty()) h += m_titleScale + 3.0f;
-    if (m_valueDisplay != ValueDisplay::None) h += m_valueScale + 3.0f;
+    if (!m_title.empty()) h += m_titleScale + 4.0f;
+    if (m_valueDisplay != ValueDisplay::None) h += m_valueScale + 4.0f;
     if (m_showBar) h += m_barThickness;
     return h;
   case LabelLayout::BarWithValue:

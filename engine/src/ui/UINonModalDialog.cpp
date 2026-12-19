@@ -3,6 +3,7 @@
 #include "thengine/Input.h"
 #include "thengine/graphics/VectorBatch.h"
 #include "thengine/ui/NavigableMenu.h"
+#include "thengine/ui/UIVectorFrame.h"
 
 #include <algorithm>
 #include <cmath>
@@ -287,79 +288,42 @@ void UINonModalDialog::drawBackground(VectorBatch &batch) {
     return;
   }
 
-  const float C = std::min(kChamferPx, std::min(m_w, m_h) * 0.25f);
-  const float x0 = m_x;
-  const float y0 = m_y;
-  const float x1 = m_x + m_w;
-  const float y1 = m_y + m_h;
-
-  std::vector<Vector2> outline;
-  outline.reserve(6);
-  outline.emplace_back(x0 + C, y0);
-  outline.emplace_back(x1, y0);
-  outline.emplace_back(x1, y1 - C);
-  outline.emplace_back(x1 - C, y1);
-  outline.emplace_back(x0, y1);
-  outline.emplace_back(x0, y0 + C);
+  UIVectorFrame frame{};
+  frame.x = m_x;
+  frame.y = m_y;
+  frame.w = m_w;
+  frame.h = m_h;
+  frame.chamfer = kChamferPx;
+  std::array<Vector2, 6> outline{};
+  frame.buildOutline(outline);
 
   // Guarantee 100% opaque chamfered panel fill so underlying stars/scene never bleed through
-  batch.fillPolygon(outline, Color(fill.r, fill.g, fill.b, 255));
+  batch.fillPolygon(outline.data(), outline.size(), Color(fill.r, fill.g, fill.b, 255));
 }
 
 void UINonModalDialog::drawChrome(VectorBatch &batch) {
   const float C = std::min(kChamferPx, std::min(m_w, m_h) * 0.25f);
-  const float x0 = m_x;
-  const float y0 = m_y;
-  const float x1 = m_x + m_w;
-  const float y1 = m_y + m_h;
 
   drawBackground(batch);
 
-  std::vector<Vector2> outline;
-  outline.reserve(6);
-  outline.emplace_back(x0 + C, y0);
-  outline.emplace_back(x1, y0);
-  outline.emplace_back(x1, y1 - C);
-  outline.emplace_back(x1 - C, y1);
-  outline.emplace_back(x0, y1);
-  outline.emplace_back(x0, y0 + C);
-
-  std::vector<Vector2> glowOutline;
-  glowOutline.reserve(6);
-  const float g = kOuterGlowPx;
-  glowOutline.emplace_back(x0 + C - g, y0 - g);
-  glowOutline.emplace_back(x1 + g, y0 - g);
-  glowOutline.emplace_back(x1 + g, y1 - C + g);
-  glowOutline.emplace_back(x1 - C + g, y1 + g);
-  glowOutline.emplace_back(x0 - g, y1 + g);
-  glowOutline.emplace_back(x0 - g, y0 + C - g);
-  batch.drawPolyline(glowOutline, kOuterBorderThickness,
-                     scaleColorAlpha(m_borderColor, 0.25f), true);
-  batch.drawPolyline(outline, kInnerBorderThickness, m_borderColor, true);
-
-  const Color bracketCol = scaleColorAlpha(m_accentColor, 0.9f);
-  const float bracket = kBracketSize;
-  const float inset = std::max(4.0f, C * 0.55f + 3.0f);
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset + bracket, y0 + inset), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset, y0 + inset + bracket), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x1 - inset - bracket, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset), kBracketThickness, bracketCol);
-  batch.drawLine(Vector2(x1 - inset, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset + bracket), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset - bracket),
-                 Vector2(x0 + inset, y1 - inset), kBracketThickness, bracketCol);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset),
-                 Vector2(x0 + inset + bracket, y1 - inset), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x1 - inset, y1 - inset - bracket),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness, bracketCol);
-  batch.drawLine(Vector2(x1 - inset - bracket, y1 - inset),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness, bracketCol);
+  UIVectorFrame frame{};
+  frame.x = m_x;
+  frame.y = m_y;
+  frame.w = m_w;
+  frame.h = m_h;
+  frame.chamfer = kChamferPx;
+  frame.borderThickness = kInnerBorderThickness;
+  frame.outerGlowPx = kOuterGlowPx;
+  frame.outerGlowThickness = kOuterBorderThickness;
+  frame.outerGlowColor = scaleColorAlpha(m_borderColor, 0.25f);
+  frame.bracketSize = kBracketSize;
+  frame.bracketThickness = kBracketThickness;
+  frame.bracketInset = std::max(4.0f, C * 0.55f + 3.0f);
+  frame.drawFill = false;
+  frame.drawBrackets = true;
+  frame.border = m_borderColor;
+  frame.bracket = scaleColorAlpha(m_accentColor, 0.9f);
+  frame.draw(batch);
 }
 
 void UINonModalDialog::drawContent(VectorBatch &batch, float contentLeft,

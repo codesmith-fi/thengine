@@ -20,6 +20,7 @@ public:
 
     // Batch draw active particles using spriteBatch
     void render(SpriteBatch& spriteBatch, std::shared_ptr<Texture> particleTexture = nullptr);
+    [[deprecated("Use thengine::g3d::ParticleSystem3D instead")]]
     void render3D(Renderer3D& renderer, std::shared_ptr<Texture> particleTexture = nullptr, std::function<bool(float x, float y)> isVisiblePred = nullptr);
 
     // Spawn a particle into the pool

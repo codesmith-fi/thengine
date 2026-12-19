@@ -80,6 +80,7 @@ void SessionManager::close() noexcept {
   m_pendingHead = 0;
   m_pendingCount = 0;
   m_localSessionId = 0;
+  m_pendingServer = {};
 }
 
 void SessionManager::update(double nowSec) noexcept {
@@ -239,6 +240,9 @@ void SessionManager::handleWelcome(NetStreamReader &reader, const NetPacketHeade
   if (m_role != SessionRole::Client) {
     return;
   }
+  if (m_pendingServer.port != 0 && from != m_pendingServer) {
+    return;
+  }
   uint32_t assigned = 0;
   reader >> assigned;
   if (!reader || assigned == 0) {
@@ -280,9 +284,11 @@ void SessionManager::handleReject(NetStreamReader &reader, const UdpEndpoint &fr
   if (m_role != SessionRole::Client) {
     return;
   }
+  if (m_pendingServer.port != 0 && from != m_pendingServer) {
+    return;
+  }
   for (NetSession &s : m_sessions) {
     if (s.endpoint == from || s.state == SessionState::Connecting) {
-      s.state = SessionState::Disconnected;
       s.reset();
     }
   }
@@ -349,7 +355,6 @@ void SessionManager::expireSessions(double nowSec) noexcept {
   for (NetSession &s : m_sessions) {
     if (s.state == SessionState::Connecting) {
       if ((nowSec - s.connectStartTimeSec) > m_connectTimeoutSec) {
-        s.state = SessionState::TimedOut;
         s.reset();
         if (m_role == SessionRole::Client) {
           m_localSessionId = 0;
@@ -359,7 +364,6 @@ void SessionManager::expireSessions(double nowSec) noexcept {
     }
     if (s.state == SessionState::Connected) {
       if ((nowSec - s.lastRecvTimeSec) > m_timeoutSec) {
-        s.state = SessionState::TimedOut;
         if (m_localSessionId == s.sessionId) {
           m_localSessionId = 0;
         }

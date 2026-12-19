@@ -54,10 +54,20 @@ public:
   using UIComponent::draw;
   void draw(VectorBatch &batch);
 
-  void setTextScale(float scale) noexcept { m_textScale = scale; }
+  void setTextScale(float scale) noexcept {
+    if (m_textScale != scale) {
+      m_textScale = scale;
+      m_layoutDirty = true;
+    }
+  }
   [[nodiscard]] float textScale() const noexcept { return m_textScale; }
 
-  void setMaxContentWidth(float width) noexcept { m_maxContentWidth = width; }
+  void setMaxContentWidth(float width) noexcept {
+    if (m_maxContentWidth != width) {
+      m_maxContentWidth = width;
+      m_layoutDirty = true;
+    }
+  }
   [[nodiscard]] float maxContentWidth() const noexcept {
     return m_maxContentWidth;
   }
@@ -83,6 +93,7 @@ private:
   float m_screenH = 0.0f;
   float m_textScale = 12.0f;
   float m_letterSpacing = 1.28f;
+  bool m_layoutDirty = true;
   float m_lineSpacing = 4.0f;
   float m_paddingX = 28.0f;
   float m_paddingY = 20.0f;

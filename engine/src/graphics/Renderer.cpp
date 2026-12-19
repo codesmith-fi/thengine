@@ -181,47 +181,7 @@ SDL_GPUGraphicsPipeline* Renderer::Impl::createGraphicsPipeline(SDL_GPUShader* v
 
   SDL_GPUColorTargetDescription colorTargetDesc = {};
   colorTargetDesc.format = SDL_GetGPUSwapchainTextureFormat(device, window);
-  if (blendMode == BlendMode::None) {
-    colorTargetDesc.blend_state.enable_blend = false;
-  } else {
-    colorTargetDesc.blend_state.enable_blend = true;
-    if (blendMode == BlendMode::Alpha) {
-      colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-      colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-      colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-      colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-      colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    } else if (blendMode == BlendMode::Additive) {
-      colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-      colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-      colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    } else if (blendMode == BlendMode::AdditivePremultiplied) {
-      colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-      colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    } else if (blendMode == BlendMode::SoftAdditive) {
-      colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
-      colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-      colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-      colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-      colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    } else if (blendMode == BlendMode::Multiplicative) {
-      colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
-      colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-      colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-      colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_DST_ALPHA;
-      colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-      colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    }
-  }
+  fillBlendState(blendMode, colorTargetDesc.blend_state);
 
   pipelineInfo.target_info.color_target_descriptions = &colorTargetDesc;
   pipelineInfo.target_info.num_color_targets = 1;
@@ -254,41 +214,7 @@ SDL_GPUGraphicsPipeline* Renderer::Impl::createFullscreenPipeline(SDL_GPUShader*
 
   SDL_GPUColorTargetDescription colorTargetDesc = {};
   colorTargetDesc.format = SDL_GetGPUSwapchainTextureFormat(device, window);
-  if (blendMode == BlendMode::None) {
-    colorTargetDesc.blend_state.enable_blend = false;
-  } else if (blendMode == BlendMode::Additive || blendMode == BlendMode::AdditivePremultiplied) {
-    colorTargetDesc.blend_state.enable_blend = true;
-    colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-    colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-  } else if (blendMode == BlendMode::SoftAdditive) {
-    colorTargetDesc.blend_state.enable_blend = true;
-    colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
-    colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-    colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-  } else if (blendMode == BlendMode::Multiplicative) {
-    colorTargetDesc.blend_state.enable_blend = true;
-    colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
-    colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-    colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-    colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_DST_ALPHA;
-    colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-    colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-  } else {
-    colorTargetDesc.blend_state.enable_blend = true;
-    colorTargetDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-    colorTargetDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    colorTargetDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-    colorTargetDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTargetDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    colorTargetDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-  }
+  fillBlendState(blendMode, colorTargetDesc.blend_state);
 
   pipelineInfo.target_info.color_target_descriptions = &colorTargetDesc;
   pipelineInfo.target_info.num_color_targets = 1;
@@ -520,6 +446,10 @@ void Renderer::initPipeline() {
   linearInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
   linearInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
   m_impl->linearSampler = SDL_CreateGPUSampler(m_impl->device, &linearInfo);
+
+  // Pre-allocate frame containers to avoid per-frame reallocations (Architecture.md §1).
+  m_frameVertices.reserve(MAX_VERTICES_PER_FRAME);
+  m_frameBatches.reserve(256);
 }
 
 void Renderer::cleanupPipeline() {
@@ -790,6 +720,10 @@ void Renderer::renderCurrentBatches() {
 
   Matrix4 ortho = Matrix4::createOrthographic(W_screen, H_screen);
 
+  SDL_GPUGraphicsPipeline* boundPipeline = nullptr;
+  SDL_GPUTexture* boundTexture = nullptr;
+  SDL_GPUSampler* boundSampler = nullptr;
+
   for (const auto& batch : m_frameBatches) {
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
     if (batch.isVector) {
@@ -809,7 +743,12 @@ void Renderer::renderCurrentBatches() {
       }
       continue;
     }
-    SDL_BindGPUGraphicsPipeline(m_impl->renderPass, pipeline);
+    if (pipeline != boundPipeline) {
+      SDL_BindGPUGraphicsPipeline(m_impl->renderPass, pipeline);
+      boundPipeline = pipeline;
+      boundTexture = nullptr;
+      boundSampler = nullptr;
+    }
 
     SDL_GPUBufferBinding vertexBinding = {};
     vertexBinding.buffer = m_impl->vertexBuffer;
@@ -817,12 +756,18 @@ void Renderer::renderCurrentBatches() {
     SDL_BindGPUVertexBuffers(m_impl->renderPass, 0, &vertexBinding, 1);
 
     if (!batch.isVector) {
-      SDL_GPUTextureSamplerBinding samplerBinding = {};
-      samplerBinding.texture = batch.texture->m_impl->texture;
-      samplerBinding.sampler = (batch.texture->m_impl->linearFilter && m_impl->linearSampler)
-                                   ? m_impl->linearSampler
-                                   : m_impl->sampler;
-      SDL_BindGPUFragmentSamplers(m_impl->renderPass, 0, &samplerBinding, 1);
+      SDL_GPUTexture* tex = batch.texture->m_impl->texture;
+      SDL_GPUSampler* smp = (batch.texture->m_impl->linearFilter && m_impl->linearSampler)
+                                ? m_impl->linearSampler
+                                : m_impl->sampler;
+      if (tex != boundTexture || smp != boundSampler) {
+        SDL_GPUTextureSamplerBinding samplerBinding = {};
+        samplerBinding.texture = tex;
+        samplerBinding.sampler = smp;
+        SDL_BindGPUFragmentSamplers(m_impl->renderPass, 0, &samplerBinding, 1);
+        boundTexture = tex;
+        boundSampler = smp;
+      }
 
       // Push fragment lighting constants to slot 0
       struct LightingConstants {
@@ -983,12 +928,14 @@ void Renderer::drawBatched(std::shared_ptr<Texture> texture,
   if (!texture || vertexCount == 0)
     return;
 
+  const BasicEffect* basicEffect =
+      effect ? dynamic_cast<const BasicEffect*>(effect.get()) : nullptr;
+
   bool canMerge = false;
   if (!m_frameBatches.empty()) {
     auto& last = m_frameBatches.back();
     if (!last.isVector && last.texture == texture && last.effect == effect &&
         last.transform == transformMatrix) {
-      auto basicEffect = std::dynamic_pointer_cast<BasicEffect>(effect);
       bool hasLighting = (basicEffect != nullptr);
       if (last.hasLighting == hasLighting) {
         canMerge = true;
@@ -1046,7 +993,6 @@ void Renderer::drawBatched(std::shared_ptr<Texture> texture,
     batch.isVector = false;
 
     // Snapshot the BasicEffect lighting parameters
-    auto basicEffect = std::dynamic_pointer_cast<BasicEffect>(effect);
     if (basicEffect) {
       batch.hasLighting = true;
       Color col = basicEffect->getAmbientColor();

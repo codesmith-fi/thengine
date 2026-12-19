@@ -32,7 +32,11 @@ struct PhysicsBody2D {
   int submergedParticleCount = 0;
   Vector2 submergedCenterSum;
 
-  /** Hit points; shatter when health drops to <= 0. */
+  /**
+   * Legacy game-specific destructibility fields (Frozen API — kept for
+   * backward compatibility with existing games; new games should store
+   * health/tier in a game-side component outside PhysicsBody2D).
+   */
   float health = 100.0f;
   float maxHealth = 100.0f;
   /** Fragment generation: 0 = large … maxTier then particle death. */

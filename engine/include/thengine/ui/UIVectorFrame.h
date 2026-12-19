@@ -30,10 +30,15 @@ struct UIVectorFrame {
   float borderThickness = kDefaultBorder;
   float bracketSize = kDefaultBracket;
   float bracketThickness = kDefaultBracketThickness;
+  float bracketInset = -1.0f; ///< <0 uses default max(4, chamfer * 0.35).
+  float outerGlowPx = 0.0f;   ///< >0 draws an expanded outer glow polyline.
+  float outerGlowThickness = 0.0f;
+  bool drawFill = true;
   bool drawBrackets = true;
 
   Color fill{10, 16, 28, 210};
   Color border{0, 255, 255, 230};
+  Color outerGlowColor{0, 0, 0, 0};
   Color bracket{255, 230, 200, 220};
 
   /** Build the 6-point chamfered outline into `out` (exactly 6 verts). */

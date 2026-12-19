@@ -1,10 +1,17 @@
 #pragma once
 
+#include "thengine/math/Matrix4x4.h"
+
 #include <cmath>
 #include <cstring>
 
 namespace thengine {
 
+/**
+ * Legacy 2D column-major 4x4 matrix (frozen API for Renderer / SpriteBatch /
+ * VectorBatch / Camera2D). Prefer thengine::Matrix4x4 for new math & 3D code;
+ * use toMatrix4x4() / fromMatrix4x4() to interoperate without copies of math.
+ */
 struct Matrix4 {
     float m[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
@@ -73,6 +80,18 @@ struct Matrix4 {
 
     bool operator!=(const Matrix4& other) const {
         return !(*this == other);
+    }
+
+    [[nodiscard]] Matrix4x4 toMatrix4x4() const noexcept {
+        Matrix4x4 out;
+        std::memcpy(out.m, m, sizeof(m));
+        return out;
+    }
+
+    [[nodiscard]] static Matrix4 fromMatrix4x4(const Matrix4x4& mat) noexcept {
+        Matrix4 out;
+        std::memcpy(out.m, mat.m, sizeof(out.m));
+        return out;
     }
 };
 

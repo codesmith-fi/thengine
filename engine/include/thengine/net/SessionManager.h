@@ -83,6 +83,7 @@ public:
   [[nodiscard]] bool takeNextData(uint32_t &outSessionId, NetStreamReader &outReader) noexcept;
 
   /** @deprecated Prefer takeNextData — kept as an alias. */
+  [[deprecated("Use takeNextData instead")]]
   [[nodiscard]] bool takeLastData(uint32_t &outSessionId, NetStreamReader &outReader) noexcept {
     return takeNextData(outSessionId, outReader);
   }

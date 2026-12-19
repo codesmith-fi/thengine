@@ -3,6 +3,7 @@
 #include "thengine/audio/AudioManager.h"
 #include "thengine/graphics/VectorBatch.h"
 #include "thengine/primitives/Vector2.h"
+#include "thengine/ui/UIVectorFrame.h"
 
 #include <algorithm>
 #include <cmath>
@@ -220,8 +221,6 @@ void UIHUDAlert::draw(VectorBatch &batch) {
   const float C = std::min(kChamferPx, std::min(m_w, m_h) * 0.25f);
   const float x0 = m_x;
   const float y0 = m_y;
-  const float x1 = m_x + m_w;
-  const float y1 = m_y + m_h;
 
   const float pulse =
       (m_severity == HUDAlertSeverity::Critical)
@@ -230,39 +229,21 @@ void UIHUDAlert::draw(VectorBatch &batch) {
                 ? (0.85f + 0.15f * std::sin(m_timer * 10.0f))
                 : 1.0f;
 
-  std::vector<Vector2> outline;
-  outline.reserve(6);
-  outline.emplace_back(x0 + C, y0);
-  outline.emplace_back(x1, y0);
-  outline.emplace_back(x1, y1 - C);
-  outline.emplace_back(x1 - C, y1);
-  outline.emplace_back(x0, y1);
-  outline.emplace_back(x0, y0 + C);
-
-  batch.fillPolygon(outline, scaleAlpha(kPanelFill, a));
-
-  const Color border = scaleAlpha(borderColorFor(m_severity), a * pulse);
-  batch.drawPolyline(outline, kBorderThickness, border, true);
-
-  const Color bracket = scaleAlpha(Color(255, 230, 200, 255), a * pulse);
-  const float inset = std::max(4.0f, m_paddingY * 0.45f + C * 0.15f);
-  const float b = kBracketSize;
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset + b, y0 + inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset, y0 + inset + b), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x1 - inset - b, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x1 - inset, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset + b), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset - b),
-                 Vector2(x0 + inset, y1 - inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset),
-                 Vector2(x0 + inset + b, y1 - inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x1 - inset, y1 - inset - b),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness, bracket);
-  batch.drawLine(Vector2(x1 - inset - b, y1 - inset),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness, bracket);
+  UIVectorFrame frame{};
+  frame.x = m_x;
+  frame.y = m_y;
+  frame.w = m_w;
+  frame.h = m_h;
+  frame.chamfer = kChamferPx;
+  frame.borderThickness = kBorderThickness;
+  frame.bracketSize = kBracketSize;
+  frame.bracketThickness = kBracketThickness;
+  frame.bracketInset = std::max(4.0f, m_paddingY * 0.45f + C * 0.15f);
+  frame.drawBrackets = true;
+  frame.fill = scaleAlpha(kPanelFill, a);
+  frame.border = scaleAlpha(borderColorFor(m_severity), a * pulse);
+  frame.bracket = scaleAlpha(Color(255, 230, 200, 255), a * pulse);
+  frame.draw(batch);
 
   const Color tc = scaleAlpha(textColorFor(m_severity), a);
   const float textX = x0 + (m_w - textW) * 0.5f;

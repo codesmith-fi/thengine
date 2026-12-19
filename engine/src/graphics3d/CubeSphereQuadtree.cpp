@@ -459,7 +459,7 @@ void CubeSphereQuadtree::update(const CubeSphereLODParams& params) noexcept {
             }
         }
 
-        const float skirtDepth = std::max(8.0f, static_cast<float>(patchEdgeMeters) * 0.048f);
+        const float skirtDepth = std::max(8.0f, static_cast<float>(patchEdgeMeters) * 0.055f);
         const float chordRadius = std::max(
             static_cast<float>(2.0 * R * std::sin(0.5 * patchHalfAngle)),
             std::sqrt(maxCornerDistSq) * 1.08f);
@@ -735,7 +735,7 @@ void CubeSphereQuadtree::enforceRestrictedNeighborBalance(
             static_cast<float>(2.0 * R * std::sin(0.5 * patchHalfAngle)),
             std::sqrt(maxCornerDistSq) * 1.08f);
         const float boundRadius =
-            chordRadius + static_cast<float>(reliefPad) * 1.65f + skirtDepth + 128.0f;
+            chordRadius + static_cast<float>(reliefPad) * 1.65f + skirtDepth + 256.0f;
 
         leaf.face = face;
         leaf.depth = depth;

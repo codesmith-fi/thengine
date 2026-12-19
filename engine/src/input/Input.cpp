@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <cstring>
 #include <string>
 
@@ -76,118 +77,105 @@ bool isValidPadIndex(int index) noexcept {
     return index >= 0 && index < Input::MaxGamepads;
 }
 
+struct KeyInfo {
+    SDL_Scancode scancode;
+    std::string_view name;
+};
+
+constexpr std::array<KeyInfo, static_cast<size_t>(Key::Count)> kKeyTable = {{
+    // Letters
+    {SDL_SCANCODE_A, "A"}, {SDL_SCANCODE_B, "B"}, {SDL_SCANCODE_C, "C"},
+    {SDL_SCANCODE_D, "D"}, {SDL_SCANCODE_E, "E"}, {SDL_SCANCODE_F, "F"},
+    {SDL_SCANCODE_G, "G"}, {SDL_SCANCODE_H, "H"}, {SDL_SCANCODE_I, "I"},
+    {SDL_SCANCODE_J, "J"}, {SDL_SCANCODE_K, "K"}, {SDL_SCANCODE_L, "L"},
+    {SDL_SCANCODE_M, "M"}, {SDL_SCANCODE_N, "N"}, {SDL_SCANCODE_O, "O"},
+    {SDL_SCANCODE_P, "P"}, {SDL_SCANCODE_Q, "Q"}, {SDL_SCANCODE_R, "R"},
+    {SDL_SCANCODE_S, "S"}, {SDL_SCANCODE_T, "T"}, {SDL_SCANCODE_U, "U"},
+    {SDL_SCANCODE_V, "V"}, {SDL_SCANCODE_W, "W"}, {SDL_SCANCODE_X, "X"},
+    {SDL_SCANCODE_Y, "Y"}, {SDL_SCANCODE_Z, "Z"},
+
+    // Digits
+    {SDL_SCANCODE_0, "0"}, {SDL_SCANCODE_1, "1"}, {SDL_SCANCODE_2, "2"},
+    {SDL_SCANCODE_3, "3"}, {SDL_SCANCODE_4, "4"}, {SDL_SCANCODE_5, "5"},
+    {SDL_SCANCODE_6, "6"}, {SDL_SCANCODE_7, "7"}, {SDL_SCANCODE_8, "8"},
+    {SDL_SCANCODE_9, "9"},
+
+    // Function keys
+    {SDL_SCANCODE_F1, "F1"},   {SDL_SCANCODE_F2, "F2"},   {SDL_SCANCODE_F3, "F3"},
+    {SDL_SCANCODE_F4, "F4"},   {SDL_SCANCODE_F5, "F5"},   {SDL_SCANCODE_F6, "F6"},
+    {SDL_SCANCODE_F7, "F7"},   {SDL_SCANCODE_F8, "F8"},   {SDL_SCANCODE_F9, "F9"},
+    {SDL_SCANCODE_F10, "F10"}, {SDL_SCANCODE_F11, "F11"}, {SDL_SCANCODE_F12, "F12"},
+
+    // Navigation / editing
+    {SDL_SCANCODE_ESCAPE, "ESC"},
+    {SDL_SCANCODE_SPACE, "SPACE"},
+    {SDL_SCANCODE_TAB, "TAB"},
+    {SDL_SCANCODE_RETURN, "ENTER"},
+    {SDL_SCANCODE_BACKSPACE, "BKSP"},
+    {SDL_SCANCODE_INSERT, "INS"},
+    {SDL_SCANCODE_DELETE, "DEL"},
+    {SDL_SCANCODE_HOME, "HOME"},
+    {SDL_SCANCODE_END, "END"},
+    {SDL_SCANCODE_PAGEUP, "PGUP"},
+    {SDL_SCANCODE_PAGEDOWN, "PGDN"},
+    {SDL_SCANCODE_CAPSLOCK, "CAPS"},
+    {SDL_SCANCODE_UP, "UP"},
+    {SDL_SCANCODE_DOWN, "DOWN"},
+    {SDL_SCANCODE_LEFT, "LEFT"},
+    {SDL_SCANCODE_RIGHT, "RIGHT"},
+
+    // Modifiers
+    {SDL_SCANCODE_LSHIFT, "LSHIFT"},
+    {SDL_SCANCODE_RSHIFT, "RSHIFT"},
+    {SDL_SCANCODE_LCTRL, "LCTRL"},
+    {SDL_SCANCODE_RCTRL, "RCTRL"},
+    {SDL_SCANCODE_LALT, "LALT"},
+    {SDL_SCANCODE_RALT, "RALT"},
+
+    // Capture / system
+    {SDL_SCANCODE_PRINTSCREEN, "PRTSC"},
+    {SDL_SCANCODE_SYSREQ, "SYSREQ"},
+
+    // Punctuation / symbols
+    {SDL_SCANCODE_MINUS, "-"},
+    {SDL_SCANCODE_EQUALS, "="},
+    {SDL_SCANCODE_UNKNOWN, "+"},
+    {SDL_SCANCODE_COMMA, ","},
+    {SDL_SCANCODE_PERIOD, "."},
+    {SDL_SCANCODE_SLASH, "/"},
+    {SDL_SCANCODE_SEMICOLON, ";"},
+    {SDL_SCANCODE_APOSTROPHE, "'"},
+    {SDL_SCANCODE_GRAVE, "`"},
+    {SDL_SCANCODE_LEFTBRACKET, "["},
+    {SDL_SCANCODE_RIGHTBRACKET, "]"},
+    {SDL_SCANCODE_BACKSLASH, "\\"},
+
+    // Keypad
+    {SDL_SCANCODE_KP_0, "KP0"},
+    {SDL_SCANCODE_KP_1, "KP1"},
+    {SDL_SCANCODE_KP_2, "KP2"},
+    {SDL_SCANCODE_KP_3, "KP3"},
+    {SDL_SCANCODE_KP_4, "KP4"},
+    {SDL_SCANCODE_KP_5, "KP5"},
+    {SDL_SCANCODE_KP_6, "KP6"},
+    {SDL_SCANCODE_KP_7, "KP7"},
+    {SDL_SCANCODE_KP_8, "KP8"},
+    {SDL_SCANCODE_KP_9, "KP9"},
+    {SDL_SCANCODE_KP_PLUS, "KP+"},
+    {SDL_SCANCODE_KP_MINUS, "KP-"},
+    {SDL_SCANCODE_KP_MULTIPLY, "KP*"},
+    {SDL_SCANCODE_KP_DIVIDE, "KP/"},
+    {SDL_SCANCODE_KP_ENTER, "KPENTER"},
+    {SDL_SCANCODE_KP_PERIOD, "KP."},
+}};
+
+static_assert(kKeyTable.size() == static_cast<size_t>(Key::Count),
+              "kKeyTable must stay in sync with enum class Key");
+
 SDL_Scancode toScancode(Key key) noexcept {
-    switch (key) {
-        case Key::A: return SDL_SCANCODE_A;
-        case Key::B: return SDL_SCANCODE_B;
-        case Key::C: return SDL_SCANCODE_C;
-        case Key::D: return SDL_SCANCODE_D;
-        case Key::E: return SDL_SCANCODE_E;
-        case Key::F: return SDL_SCANCODE_F;
-        case Key::G: return SDL_SCANCODE_G;
-        case Key::H: return SDL_SCANCODE_H;
-        case Key::I: return SDL_SCANCODE_I;
-        case Key::J: return SDL_SCANCODE_J;
-        case Key::K: return SDL_SCANCODE_K;
-        case Key::L: return SDL_SCANCODE_L;
-        case Key::M: return SDL_SCANCODE_M;
-        case Key::N: return SDL_SCANCODE_N;
-        case Key::O: return SDL_SCANCODE_O;
-        case Key::P: return SDL_SCANCODE_P;
-        case Key::Q: return SDL_SCANCODE_Q;
-        case Key::R: return SDL_SCANCODE_R;
-        case Key::S: return SDL_SCANCODE_S;
-        case Key::T: return SDL_SCANCODE_T;
-        case Key::U: return SDL_SCANCODE_U;
-        case Key::V: return SDL_SCANCODE_V;
-        case Key::W: return SDL_SCANCODE_W;
-        case Key::X: return SDL_SCANCODE_X;
-        case Key::Y: return SDL_SCANCODE_Y;
-        case Key::Z: return SDL_SCANCODE_Z;
-
-        case Key::Digit0: return SDL_SCANCODE_0;
-        case Key::Digit1: return SDL_SCANCODE_1;
-        case Key::Digit2: return SDL_SCANCODE_2;
-        case Key::Digit3: return SDL_SCANCODE_3;
-        case Key::Digit4: return SDL_SCANCODE_4;
-        case Key::Digit5: return SDL_SCANCODE_5;
-        case Key::Digit6: return SDL_SCANCODE_6;
-        case Key::Digit7: return SDL_SCANCODE_7;
-        case Key::Digit8: return SDL_SCANCODE_8;
-        case Key::Digit9: return SDL_SCANCODE_9;
-
-        case Key::F1: return SDL_SCANCODE_F1;
-        case Key::F2: return SDL_SCANCODE_F2;
-        case Key::F3: return SDL_SCANCODE_F3;
-        case Key::F4: return SDL_SCANCODE_F4;
-        case Key::F5: return SDL_SCANCODE_F5;
-        case Key::F6: return SDL_SCANCODE_F6;
-        case Key::F7: return SDL_SCANCODE_F7;
-        case Key::F8: return SDL_SCANCODE_F8;
-        case Key::F9: return SDL_SCANCODE_F9;
-        case Key::F10: return SDL_SCANCODE_F10;
-        case Key::F11: return SDL_SCANCODE_F11;
-        case Key::F12: return SDL_SCANCODE_F12;
-
-        case Key::Escape: return SDL_SCANCODE_ESCAPE;
-        case Key::Space: return SDL_SCANCODE_SPACE;
-        case Key::Tab: return SDL_SCANCODE_TAB;
-        case Key::Enter: return SDL_SCANCODE_RETURN;
-        case Key::Backspace: return SDL_SCANCODE_BACKSPACE;
-        case Key::Insert: return SDL_SCANCODE_INSERT;
-        case Key::Delete: return SDL_SCANCODE_DELETE;
-        case Key::Home: return SDL_SCANCODE_HOME;
-        case Key::End: return SDL_SCANCODE_END;
-        case Key::PageUp: return SDL_SCANCODE_PAGEUP;
-        case Key::PageDown: return SDL_SCANCODE_PAGEDOWN;
-        case Key::CapsLock: return SDL_SCANCODE_CAPSLOCK;
-        case Key::Up: return SDL_SCANCODE_UP;
-        case Key::Down: return SDL_SCANCODE_DOWN;
-        case Key::Left: return SDL_SCANCODE_LEFT;
-        case Key::Right: return SDL_SCANCODE_RIGHT;
-
-        case Key::LeftShift: return SDL_SCANCODE_LSHIFT;
-        case Key::RightShift: return SDL_SCANCODE_RSHIFT;
-        case Key::LeftCtrl: return SDL_SCANCODE_LCTRL;
-        case Key::RightCtrl: return SDL_SCANCODE_RCTRL;
-        case Key::LeftAlt: return SDL_SCANCODE_LALT;
-        case Key::RightAlt: return SDL_SCANCODE_RALT;
-
-        case Key::PrintScreen: return SDL_SCANCODE_PRINTSCREEN;
-        case Key::SysReq: return SDL_SCANCODE_SYSREQ;
-
-        case Key::Minus: return SDL_SCANCODE_MINUS;
-        case Key::Equals: return SDL_SCANCODE_EQUALS;
-        case Key::Comma: return SDL_SCANCODE_COMMA;
-        case Key::Period: return SDL_SCANCODE_PERIOD;
-        case Key::Slash: return SDL_SCANCODE_SLASH;
-        case Key::Semicolon: return SDL_SCANCODE_SEMICOLON;
-        case Key::Apostrophe: return SDL_SCANCODE_APOSTROPHE;
-        case Key::Grave: return SDL_SCANCODE_GRAVE;
-        case Key::LeftBracket: return SDL_SCANCODE_LEFTBRACKET;
-        case Key::RightBracket: return SDL_SCANCODE_RIGHTBRACKET;
-        case Key::Backslash: return SDL_SCANCODE_BACKSLASH;
-
-        case Key::Kp0: return SDL_SCANCODE_KP_0;
-        case Key::Kp1: return SDL_SCANCODE_KP_1;
-        case Key::Kp2: return SDL_SCANCODE_KP_2;
-        case Key::Kp3: return SDL_SCANCODE_KP_3;
-        case Key::Kp4: return SDL_SCANCODE_KP_4;
-        case Key::Kp5: return SDL_SCANCODE_KP_5;
-        case Key::Kp6: return SDL_SCANCODE_KP_6;
-        case Key::Kp7: return SDL_SCANCODE_KP_7;
-        case Key::Kp8: return SDL_SCANCODE_KP_8;
-        case Key::Kp9: return SDL_SCANCODE_KP_9;
-        case Key::KpPlus: return SDL_SCANCODE_KP_PLUS;
-        case Key::KpMinus: return SDL_SCANCODE_KP_MINUS;
-        case Key::KpMultiply: return SDL_SCANCODE_KP_MULTIPLY;
-        case Key::KpDivide: return SDL_SCANCODE_KP_DIVIDE;
-        case Key::KpEnter: return SDL_SCANCODE_KP_ENTER;
-        case Key::KpPeriod: return SDL_SCANCODE_KP_PERIOD;
-
-        case Key::Plus:
-        case Key::Count:
-            break;
+    const auto idx = static_cast<size_t>(key);
+    if (idx < kKeyTable.size()) {
+        return kKeyTable[idx].scancode;
     }
     return SDL_SCANCODE_UNKNOWN;
 }
@@ -473,45 +461,11 @@ void Input::clearMouseDelta() noexcept {
 }
 
 std::string_view Input::keyName(Key key) noexcept {
-    switch (key) {
-    case Key::A: return "A"; case Key::B: return "B"; case Key::C: return "C";
-    case Key::D: return "D"; case Key::E: return "E"; case Key::F: return "F";
-    case Key::G: return "G"; case Key::H: return "H"; case Key::I: return "I";
-    case Key::J: return "J"; case Key::K: return "K"; case Key::L: return "L";
-    case Key::M: return "M"; case Key::N: return "N"; case Key::O: return "O";
-    case Key::P: return "P"; case Key::Q: return "Q"; case Key::R: return "R";
-    case Key::S: return "S"; case Key::T: return "T"; case Key::U: return "U";
-    case Key::V: return "V"; case Key::W: return "W"; case Key::X: return "X";
-    case Key::Y: return "Y"; case Key::Z: return "Z";
-    case Key::Digit0: return "0"; case Key::Digit1: return "1"; case Key::Digit2: return "2";
-    case Key::Digit3: return "3"; case Key::Digit4: return "4"; case Key::Digit5: return "5";
-    case Key::Digit6: return "6"; case Key::Digit7: return "7"; case Key::Digit8: return "8";
-    case Key::Digit9: return "9";
-    case Key::Space: return "SPACE";
-    case Key::Tab: return "TAB";
-    case Key::Enter: return "ENTER";
-    case Key::Backspace: return "BKSP";
-    case Key::Escape: return "ESC";
-    case Key::Up: return "UP";
-    case Key::Down: return "DOWN";
-    case Key::Left: return "LEFT";
-    case Key::Right: return "RIGHT";
-    case Key::LeftShift: return "LSHIFT";
-    case Key::RightShift: return "RSHIFT";
-    case Key::LeftCtrl: return "LCTRL";
-    case Key::RightCtrl: return "RCTRL";
-    case Key::LeftAlt: return "LALT";
-    case Key::RightAlt: return "RALT";
-    case Key::Minus: return "-";
-    case Key::Equals: return "=";
-    case Key::Comma: return ",";
-    case Key::Period: return ".";
-    case Key::Slash: return "/";
-    case Key::Semicolon: return ";";
-    case Key::LeftBracket: return "[";
-    case Key::RightBracket: return "]";
-    default: return "KEY";
+    const auto idx = static_cast<size_t>(key);
+    if (idx < kKeyTable.size()) {
+        return kKeyTable[idx].name;
     }
+    return "KEY";
 }
 
 bool Input::isGamepadConnected(int index) noexcept {

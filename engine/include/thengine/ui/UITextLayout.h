@@ -7,8 +7,8 @@
 namespace thengine::ui {
 
 /**
- * Zero-allocation word-wrap using the same advance heuristic as NavigableMenu /
- * VectorBatch vector text (approximate glyph width = scale * 0.62 * letterSpacing).
+ * Zero-allocation word-wrap using the exact advance metric of NavigableMenu /
+ * VectorBatch vector text (glyph width = scale * letterSpacing per codepoint).
  * Suitable for HUD / notification layout without per-frame heap traffic.
  */
 struct UITextLayout {

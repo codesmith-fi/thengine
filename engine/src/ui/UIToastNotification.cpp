@@ -4,6 +4,7 @@
 #include "thengine/graphics/VectorBatch.h"
 #include "thengine/primitives/Vector2.h"
 #include "thengine/ui/NavigableMenu.h"
+#include "thengine/ui/UIVectorFrame.h"
 
 #include <algorithm>
 #include <cmath>
@@ -82,6 +83,10 @@ void UIToastNotification::queueToast(std::string text, Color textColor,
   item.textColor = textColor;
   item.borderColor = borderColor;
   item.holdDuration = holdDuration;
+  queueToastEx(std::move(item));
+}
+
+void UIToastNotification::queueToastEx(ToastItem item) {
   m_queue.push_back(std::move(item));
   beginShowingIfIdle();
 }
@@ -95,6 +100,11 @@ void UIToastNotification::queuePriorityToast(std::string text, Color textColor,
   item.textColor = textColor;
   item.borderColor = borderColor;
   item.holdDuration = holdDuration;
+  queuePriorityToastEx(std::move(item), interruptCurrent);
+}
+
+void UIToastNotification::queuePriorityToastEx(ToastItem item,
+                                               bool interruptCurrent) {
   m_queue.push_front(std::move(item));
 
   if (interruptCurrent && m_state != ToastState::INACTIVE) {
@@ -256,8 +266,28 @@ void UIToastNotification::layoutCurrentToast() {
 
   const float tagScale =
       std::max(kHeaderTagMinScale, m_textScale * kHeaderTagScaleFactor);
-  const std::string_view tag = toastHeaderTag(
-      m_current.text, m_current.textColor, m_current.borderColor);
+  const auto resolveHeaderTag = [](const ToastItem &item) noexcept -> std::string_view {
+    if (!item.headerTag.empty()) {
+      return item.headerTag;
+    }
+    switch (item.category) {
+    case ToastCategory::Hazard:
+    case ToastCategory::Warning:
+      return "/// HAZARD ALERT";
+    case ToastCategory::Milestone:
+      return "/// MILESTONE";
+    case ToastCategory::Reward:
+      return "/// REWARD";
+    case ToastCategory::Success:
+      return "/// UPDATE";
+    case ToastCategory::Info:
+      return "/// NOTICE";
+    case ToastCategory::Auto:
+    default:
+      return toastHeaderTag(item.text, item.textColor, item.borderColor);
+    }
+  };
+  const std::string_view tag = resolveHeaderTag(m_current);
   const float tagW =
       NavigableMenu::measureTextWidth(tag, tagScale, m_letterSpacing);
   maxLineW = std::max(maxLineW, tagW);
@@ -411,80 +441,45 @@ void UIToastNotification::draw(VectorBatch &batch) {
   const float C = std::min(kChamferPx, std::min(m_w, m_h) * 0.25f);
   const float x0 = baseX;
   const float y0 = baseY;
-  const float x1 = baseX + m_w;
-  const float y1 = baseY + m_h;
 
-  const bool hazard = isHazardBorder(m_current.borderColor);
+  const bool hazard =
+      (m_current.category == ToastCategory::Hazard ||
+       m_current.category == ToastCategory::Warning) ||
+      (m_current.category == ToastCategory::Auto &&
+       isHazardBorder(m_current.borderColor));
   const bool milestone =
-      isGoldRewardBorder(m_current.borderColor) ||
-      (isCyanAccentBorder(m_current.borderColor) &&
-       isGoldRewardBorder(m_current.textColor) &&
-       m_current.text.find("TIER ADVANCED") != std::string::npos);
+      (m_current.category == ToastCategory::Milestone ||
+       m_current.category == ToastCategory::Reward) ||
+      (m_current.category == ToastCategory::Auto &&
+       (isGoldRewardBorder(m_current.borderColor) ||
+        (isCyanAccentBorder(m_current.borderColor) &&
+         isGoldRewardBorder(m_current.textColor) &&
+         m_current.text.find("TIER ADVANCED") != std::string::npos)));
   // Hazard: sharp red pulse. Milestone: slower golden/cyan breath.
   const float pulse =
       hazard ? (0.8f + 0.2f * std::sin(m_stateTimer * 10.0f))
              : (milestone ? (0.88f + 0.12f * std::sin(m_stateTimer * 5.0f))
                           : 1.0f);
 
-  std::vector<Vector2> chamferOutline;
-  chamferOutline.reserve(6);
-  chamferOutline.emplace_back(x0 + C, y0);
-  chamferOutline.emplace_back(x1, y0);
-  chamferOutline.emplace_back(x1, y1 - C);
-  chamferOutline.emplace_back(x1 - C, y1);
-  chamferOutline.emplace_back(x0, y1);
-  chamferOutline.emplace_back(x0, y0 + C);
-
-  batch.fillPolygon(chamferOutline, scaleColorAlpha(kPanelFillBase, a));
-
-  std::vector<Vector2> glowOutline;
-  glowOutline.reserve(6);
-  const float g = kOuterGlowPx;
-  glowOutline.emplace_back(x0 + C - g, y0 - g);
-  glowOutline.emplace_back(x1 + g, y0 - g);
-  glowOutline.emplace_back(x1 + g, y1 - C + g);
-  glowOutline.emplace_back(x1 - C + g, y1 + g);
-  glowOutline.emplace_back(x0 - g, y1 + g);
-  glowOutline.emplace_back(x0 - g, y0 + C - g);
-  const Color glowCol = scaleColorAlpha(m_current.borderColor, a * 0.25f);
-  batch.drawPolyline(glowOutline, kOuterBorderThickness, glowCol, true);
-
-  const Color innerCol = scaleColorAlpha(m_current.borderColor, a * pulse);
-  batch.drawPolyline(chamferOutline, kInnerBorderThickness, innerCol, true);
-
-  const Color bracketCol =
-      scaleColorAlpha(Color(210, 248, 255, 255), a * pulse);
-  const float bracket = kBracketSize;
-  const float inset =
+  UIVectorFrame frame{};
+  frame.x = x0;
+  frame.y = y0;
+  frame.w = m_w;
+  frame.h = m_h;
+  frame.chamfer = kChamferPx;
+  frame.borderThickness = kInnerBorderThickness;
+  frame.outerGlowPx = kOuterGlowPx;
+  frame.outerGlowThickness = kOuterBorderThickness;
+  frame.outerGlowColor = scaleColorAlpha(m_current.borderColor, a * 0.25f);
+  frame.bracketSize = kBracketSize;
+  frame.bracketThickness = kBracketThickness;
+  frame.bracketInset =
       std::max(4.0f, std::min(m_paddingX, m_paddingY) * 0.35f + C * 0.2f);
-  // TL (outside chamfer cut)
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset + bracket, y0 + inset), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset, y0 + inset + bracket), kBracketThickness,
-                 bracketCol);
-  // TR
-  batch.drawLine(Vector2(x1 - inset - bracket, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x1 - inset, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset + bracket), kBracketThickness,
-                 bracketCol);
-  // BL
-  batch.drawLine(Vector2(x0 + inset, y1 - inset - bracket),
-                 Vector2(x0 + inset, y1 - inset), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset),
-                 Vector2(x0 + inset + bracket, y1 - inset), kBracketThickness,
-                 bracketCol);
-  // BR
-  batch.drawLine(Vector2(x1 - inset, y1 - inset - bracket),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x1 - inset - bracket, y1 - inset),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness,
-                 bracketCol);
+  frame.drawBrackets = true;
+  frame.fill = scaleColorAlpha(kPanelFillBase, a);
+  frame.border = scaleColorAlpha(m_current.borderColor, a * pulse);
+  frame.bracket = scaleColorAlpha(Color(210, 248, 255, 255), a * pulse);
+  frame.draw(batch);
 
   const float tagScale =
       std::max(kHeaderTagMinScale, m_textScale * kHeaderTagScaleFactor);
@@ -494,9 +489,35 @@ void UIToastNotification::draw(VectorBatch &batch) {
       a * 0.6f * ((hazard || milestone) ? pulse : 1.0f));
 
   const float tagInsetX = std::max(m_paddingX, C * 0.35f);
+  std::string_view headerLabel = m_current.headerTag;
+  if (headerLabel.empty()) {
+    switch (m_current.category) {
+    case ToastCategory::Hazard:
+    case ToastCategory::Warning:
+      headerLabel = "/// HAZARD ALERT";
+      break;
+    case ToastCategory::Milestone:
+      headerLabel = "/// MILESTONE";
+      break;
+    case ToastCategory::Reward:
+      headerLabel = "/// REWARD";
+      break;
+    case ToastCategory::Success:
+      headerLabel = "/// UPDATE";
+      break;
+    case ToastCategory::Info:
+      headerLabel = "/// NOTICE";
+      break;
+    case ToastCategory::Auto:
+    default:
+      headerLabel = toastHeaderTag(m_current.text, m_current.textColor,
+                                   m_current.borderColor);
+      break;
+    }
+  }
   // VectorBatch::drawVectorText uses the top-left of the unit glyph cell.
   batch.drawVectorText(
-      toastHeaderTag(m_current.text, m_current.textColor, m_current.borderColor),
+      headerLabel,
       Vector2(x0 + tagInsetX, y0 + m_paddingY), tagScale, tagColor,
       m_letterSpacing, false);
 

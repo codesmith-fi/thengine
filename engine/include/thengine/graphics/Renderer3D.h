@@ -12,7 +12,7 @@ namespace thengine {
 class Texture;
 class Renderer;
 
-class Renderer3D {
+class [[deprecated("Use thengine::g3d::MeshRenderer3D instead")]] Renderer3D {
 public:
     struct Light3D {
         Vector3 position;

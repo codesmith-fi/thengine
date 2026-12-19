@@ -312,47 +312,7 @@ std::shared_ptr<Pipeline3D> MeshRenderer3D::createPipeline(
 
     SDL_GPUColorTargetDescription colorDesc = {};
     colorDesc.format = SDL_GetGPUSwapchainTextureFormat(device, m_renderer.m_impl->window);
-    if (options.blendMode == BlendMode::None) {
-        colorDesc.blend_state.enable_blend = false;
-    } else {
-        colorDesc.blend_state.enable_blend = true;
-        if (options.blendMode == BlendMode::Additive) {
-            colorDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-            colorDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            colorDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        } else if (options.blendMode == BlendMode::AdditivePremultiplied) {
-            colorDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            colorDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        } else if (options.blendMode == BlendMode::SoftAdditive) {
-            colorDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
-            colorDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            colorDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            colorDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        } else if (options.blendMode == BlendMode::Multiplicative) {
-            colorDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
-            colorDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-            colorDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            colorDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_DST_ALPHA;
-            colorDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-            colorDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        } else {
-            colorDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-            colorDesc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            colorDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            colorDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            colorDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            colorDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        }
-    }
+    fillBlendState(options.blendMode, colorDesc.blend_state);
 
     info.target_info.color_target_descriptions = &colorDesc;
     info.target_info.num_color_targets = 1;

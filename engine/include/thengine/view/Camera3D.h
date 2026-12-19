@@ -4,7 +4,7 @@
 
 namespace thengine {
 
-class Camera3D {
+class [[deprecated("Use thengine::g3d::Camera3D instead")]] Camera3D {
 public:
     Vector3 position = {10.0f, 10.0f, 10.0f};
     Vector3 target = {0.0f, 0.0f, 0.0f};

@@ -233,6 +233,8 @@ bool PostProcessBloom::Impl::initPipelines() {
     if (brightFrag) SDL_ReleaseGPUShader(device, brightFrag);
     if (blurFrag) SDL_ReleaseGPUShader(device, blurFrag);
     if (compFrag) SDL_ReleaseGPUShader(device, compFrag);
+    if (screenBlurVert) SDL_ReleaseGPUShader(device, screenBlurVert);
+    if (screenBlurFrag) SDL_ReleaseGPUShader(device, screenBlurFrag);
     if (lensFrag) SDL_ReleaseGPUShader(device, lensFrag);
     if (blackHoleFrag) SDL_ReleaseGPUShader(device, blackHoleFrag);
     if (redGiantFrag) SDL_ReleaseGPUShader(device, redGiantFrag);

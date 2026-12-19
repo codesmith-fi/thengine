@@ -129,6 +129,60 @@ void WireframeProjector3D::drawFilledPolygon3D(
 
     // Transform to camera space and clip against near plane (z >= m_nearZ)
     // and far plane check (skip only if all vertices are beyond farZ).
+    constexpr size_t kStackMaxVerts = 32;
+    if (worldPts.size() + 2 <= kStackMaxVerts) {
+        std::array<Vector3, kStackMaxVerts> camPts{};
+        bool anyInsideFar = false;
+        const size_t n = worldPts.size();
+        for (size_t i = 0; i < n; ++i) {
+            const Vector3 cp = worldToCamera(worldPts[i]);
+            if (cp.z <= m_farZ) {
+                anyInsideFar = true;
+            }
+            camPts[i] = cp;
+        }
+        if (!anyInsideFar) {
+            return;
+        }
+
+        std::array<Vector3, kStackMaxVerts> clipped{};
+        size_t clippedCount = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const Vector3& a = camPts[i];
+            const Vector3& b = camPts[(i + 1) % n];
+            const bool aIn = (a.z >= m_nearZ);
+            const bool bIn = (b.z >= m_nearZ);
+
+            if (aIn && bIn) {
+                if (clippedCount < kStackMaxVerts) clipped[clippedCount++] = b;
+            } else if (aIn && !bIn) {
+                const float dz = b.z - a.z;
+                const float t = (std::abs(dz) > 1.0e-6f) ? ((m_nearZ - a.z) / dz) : 0.0f;
+                Vector3 inter = a + (b - a) * std::clamp(t, 0.0f, 1.0f);
+                inter.z = m_nearZ;
+                if (clippedCount < kStackMaxVerts) clipped[clippedCount++] = inter;
+            } else if (!aIn && bIn) {
+                const float dz = b.z - a.z;
+                const float t = (std::abs(dz) > 1.0e-6f) ? ((m_nearZ - a.z) / dz) : 0.0f;
+                Vector3 inter = a + (b - a) * std::clamp(t, 0.0f, 1.0f);
+                inter.z = m_nearZ;
+                if (clippedCount < kStackMaxVerts) clipped[clippedCount++] = inter;
+                if (clippedCount < kStackMaxVerts) clipped[clippedCount++] = b;
+            }
+        }
+
+        if (clippedCount < 3) {
+            return;
+        }
+
+        std::array<Vector2, kStackMaxVerts> screenPts{};
+        for (size_t i = 0; i < clippedCount; ++i) {
+            screenPts[i] = camToScreen(clipped[i]);
+        }
+        batch.fillPolygon(screenPts.data(), clippedCount, fillColor);
+        return;
+    }
+
     std::vector<Vector3> clipped;
     clipped.reserve(worldPts.size() + 2);
 

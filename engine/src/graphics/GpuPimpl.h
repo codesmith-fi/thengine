@@ -73,4 +73,55 @@ struct SpriteEffect::Impl {
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
 };
 
+inline void fillBlendState(BlendMode blendMode, SDL_GPUColorTargetBlendState& blend) noexcept {
+    if (blendMode == BlendMode::None) {
+        blend.enable_blend = false;
+        return;
+    }
+    blend.enable_blend = true;
+    switch (blendMode) {
+    case BlendMode::Additive:
+        blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        break;
+    case BlendMode::AdditivePremultiplied:
+        blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        break;
+    case BlendMode::SoftAdditive:
+        blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
+        blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        break;
+    case BlendMode::Multiplicative:
+        blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
+        blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_DST_ALPHA;
+        blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        break;
+    case BlendMode::Alpha:
+    default:
+        blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        break;
+    }
+}
+
 } // namespace thengine

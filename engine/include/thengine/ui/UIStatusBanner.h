@@ -39,7 +39,7 @@ public:
   void setText(std::string_view text) noexcept;
   void clear() noexcept;
 
-  [[nodiscard]] bool isVisible() const noexcept { return m_visible; }
+  [[nodiscard]] bool isVisible() const noexcept override { return UIComponent::isVisible(); }
   [[nodiscard]] const char *text() const noexcept { return m_text.data(); }
 
   void update(Input &input, float dt) override;
@@ -55,7 +55,6 @@ private:
   std::array<char, kMaxTextChars> m_text{};
   UITextLayout::WrappedLines m_wrapped{};
   UIVectorFrame m_frame{};
-  bool m_visible = false;
   float m_screenW = 0.0f;
   float m_screenH = 0.0f;
   float m_topY = 72.0f;

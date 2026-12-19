@@ -13,7 +13,7 @@ struct MouseButtonEvent {
     bool handled = false;
 };
 
-class UIWidget {
+class [[deprecated("Use thengine::ui::UIComponent instead")]] UIWidget {
 public:
     UIWidget(float x, float y, float w, float h)
         : m_x(x), m_y(y), m_w(w), m_h(h), m_isVisible(true) {}

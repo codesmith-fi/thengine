@@ -125,6 +125,10 @@ struct BinaryCelestialVisualParams {
 // (GPU texture→texture only — no CPU readback in the chain). begin()/end()
 // redirect draws into the offscreen scene target, then bloom to the prior
 // target (typically the swapchain). Public API has zero SDL.
+//
+// API boundary note (Architecture.md §6): The celestial / glitch / implosion
+// passes below are frozen legacy APIs kept for existing dependent games. Do not
+// add new game-specific fullscreen effects to PostProcessBloom.
 class PostProcessBloom {
   friend class Renderer;
 

@@ -2,6 +2,7 @@
 #include "thengine/Input.h"
 #include "thengine/graphics/VectorBatch.h"
 #include "thengine/primitives/Vector2.h"
+#include "thengine/ui/UIVectorFrame.h"
 
 #include <algorithm>
 #include <cmath>
@@ -326,57 +327,28 @@ void drawChevron(VectorBatch &batch, float cx, float cy, float size, bool up,
 
 void drawChamferFrame(VectorBatch &batch, float x0, float y0, float x1,
                       float y1, Color fill, Color border, float pulse) {
-  const float C = std::min(kChamferPx, std::min(x1 - x0, y1 - y0) * 0.25f);
+  const float w = x1 - x0;
+  const float h = y1 - y0;
+  const float C = std::min(kChamferPx, std::min(w, h) * 0.25f);
 
-  std::vector<Vector2> outline;
-  outline.reserve(6);
-  outline.emplace_back(x0 + C, y0);
-  outline.emplace_back(x1, y0);
-  outline.emplace_back(x1, y1 - C);
-  outline.emplace_back(x1 - C, y1);
-  outline.emplace_back(x0, y1);
-  outline.emplace_back(x0, y0 + C);
-
-  batch.fillPolygon(outline, fill);
-
-  std::vector<Vector2> glowOutline;
-  glowOutline.reserve(6);
-  const float g = kOuterGlowPx;
-  glowOutline.emplace_back(x0 + C - g, y0 - g);
-  glowOutline.emplace_back(x1 + g, y0 - g);
-  glowOutline.emplace_back(x1 + g, y1 - C + g);
-  glowOutline.emplace_back(x1 - C + g, y1 + g);
-  glowOutline.emplace_back(x0 - g, y1 + g);
-  glowOutline.emplace_back(x0 - g, y0 + C - g);
-  batch.drawPolyline(glowOutline, kOuterBorderThickness,
-                     scaleAlpha(border, 0.25f * pulse), true);
-  batch.drawPolyline(outline, kInnerBorderThickness, scaleAlpha(border, pulse),
-                     true);
-
-  const Color bracketCol =
-      scaleAlpha(Color(210, 248, 255, 255), 0.85f * pulse);
-  const float bracket = kBracketSize;
-  const float inset = std::max(4.0f, C * 0.55f + 3.0f);
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset + bracket, y0 + inset), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x0 + inset, y0 + inset),
-                 Vector2(x0 + inset, y0 + inset + bracket), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x1 - inset - bracket, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset), kBracketThickness, bracketCol);
-  batch.drawLine(Vector2(x1 - inset, y0 + inset),
-                 Vector2(x1 - inset, y0 + inset + bracket), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset - bracket),
-                 Vector2(x0 + inset, y1 - inset), kBracketThickness, bracketCol);
-  batch.drawLine(Vector2(x0 + inset, y1 - inset),
-                 Vector2(x0 + inset + bracket, y1 - inset), kBracketThickness,
-                 bracketCol);
-  batch.drawLine(Vector2(x1 - inset, y1 - inset - bracket),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness, bracketCol);
-  batch.drawLine(Vector2(x1 - inset - bracket, y1 - inset),
-                 Vector2(x1 - inset, y1 - inset), kBracketThickness, bracketCol);
+  UIVectorFrame frame{};
+  frame.x = x0;
+  frame.y = y0;
+  frame.w = w;
+  frame.h = h;
+  frame.chamfer = kChamferPx;
+  frame.borderThickness = kInnerBorderThickness;
+  frame.outerGlowPx = kOuterGlowPx;
+  frame.outerGlowThickness = kOuterBorderThickness;
+  frame.outerGlowColor = scaleAlpha(border, 0.25f * pulse);
+  frame.bracketSize = kBracketSize;
+  frame.bracketThickness = kBracketThickness;
+  frame.bracketInset = std::max(4.0f, C * 0.55f + 3.0f);
+  frame.drawBrackets = true;
+  frame.fill = fill;
+  frame.border = scaleAlpha(border, pulse);
+  frame.bracket = scaleAlpha(Color(210, 248, 255, 255), 0.85f * pulse);
+  frame.draw(batch);
 }
 
 void drawSeparator(VectorBatch &batch, float x0, float x1, float y,

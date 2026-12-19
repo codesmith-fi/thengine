@@ -2,7 +2,7 @@
 
 namespace thengine {
 
-class ActiveObject {
+class [[deprecated("Use GameStateLayer, Entity, or ui::UIComponent instead")]] ActiveObject {
 public:
     virtual ~ActiveObject() = default;
     virtual void update(float deltaTime) = 0;

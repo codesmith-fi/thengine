@@ -8,6 +8,7 @@
 namespace thengine::ui {
 
 UIStatusBanner::UIStatusBanner() {
+  setVisible(false);
   m_text[0] = '\0';
   m_frame.fill = Color(8, 18, 36, 210);
   m_frame.border = Color(90, 210, 255, 230);
@@ -37,20 +38,20 @@ void UIStatusBanner::setText(std::string_view text) noexcept {
   const size_t n = std::min(text.size(), kMaxTextChars - 1u);
   std::memcpy(m_text.data(), text.data(), n);
   m_text[n] = '\0';
-  m_visible = true;
+  setVisible(true);
   rebuildLayout();
 }
 
 void UIStatusBanner::clear() noexcept {
   m_text[0] = '\0';
   m_wrapped.count = 0;
-  m_visible = false;
+  setVisible(false);
   m_w = 0.0f;
   m_h = 0.0f;
 }
 
 void UIStatusBanner::rebuildLayout() noexcept {
-  if (!m_visible || m_text[0] == '\0' || m_screenW <= 0.0f) {
+  if (!UIComponent::isVisible() || m_text[0] == '\0' || m_screenW <= 0.0f) {
     return;
   }
 
@@ -58,7 +59,7 @@ void UIStatusBanner::rebuildLayout() noexcept {
       std::min(m_maxContentWidth, std::max(120.0f, m_screenW * 0.72f - m_paddingX * 2.0f));
   m_wrapped = UITextLayout::wrapFixed(m_text.data(), contentMax, m_textScale, m_letterSpacing);
   if (m_wrapped.count == 0) {
-    m_visible = false;
+    setVisible(false);
     return;
   }
 
@@ -88,7 +89,7 @@ void UIStatusBanner::update(float /*dt*/) {
 }
 
 void UIStatusBanner::draw(VectorBatch &batch) {
-  if (!m_visible || m_wrapped.count == 0 || m_screenW <= 0.0f) {
+  if (!UIComponent::isVisible() || m_wrapped.count == 0 || m_screenW <= 0.0f) {
     return;
   }
 

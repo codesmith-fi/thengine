@@ -1,6 +1,6 @@
 #pragma once
 
-#include "thengine/graphics/LightTypes.h"
+#include "thengine/graphics/BlendMode.h"
 #include "thengine/graphics3d/Camera3D.h"
 #include "thengine/graphics3d/Frustum3D.h"
 #include "thengine/graphics3d/InstanceBatch3D.h"

@@ -27,8 +27,32 @@ float UITextLayout::measureWidth(std::string_view text, float scale,
   if (text.empty() || scale <= 0.0f) {
     return 0.0f;
   }
-  const float adv = scale * 0.62f * std::max(0.1f, letterSpacing);
-  return static_cast<float>(text.size()) * adv;
+  const float adv = scale * std::max(0.1f, letterSpacing);
+  float maxW = 0.0f;
+  float lineW = 0.0f;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    if (c == '\n') {
+      maxW = std::max(maxW, lineW);
+      lineW = 0.0f;
+      ++i;
+      continue;
+    }
+    // Advance by one UTF-8 codepoint (matches VectorBatch::getTextWidth)
+    if ((c & 0x80u) == 0u) {
+      i += 1u;
+    } else if ((c & 0xE0u) == 0xC0u) {
+      i += (i + 2u <= text.size()) ? 2u : 1u;
+    } else if ((c & 0xF0u) == 0xE0u) {
+      i += (i + 3u <= text.size()) ? 3u : 1u;
+    } else if ((c & 0xF8u) == 0xF0u) {
+      i += (i + 4u <= text.size()) ? 4u : 1u;
+    } else {
+      i += 1u;
+    }
+    lineW += adv;
+  }
+  return std::max(maxW, lineW);
 }
 
 UITextLayout::WrappedLines UITextLayout::wrapFixed(std::string_view text,
