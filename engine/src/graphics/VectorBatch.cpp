@@ -797,6 +797,26 @@ struct VectorBatch::Impl {
     appendQuad(v0, v1, v2, v3, color);
   }
 
+  void appendGlowLine(Vector2 p1, Vector2 p2, Color outerCol, Color midCol,
+                      Color coreCol) {
+    const float dx = p2.x - p1.x;
+    const float dy = p2.y - p1.y;
+    const float lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-12f) {
+      return;
+    }
+    const float invLen = 1.0f / std::sqrt(lenSq);
+    const Vector2 unitN(-dy * invLen, dx * invLen);
+
+    auto emitBand = [&](float halfThickness, Color c) {
+      const Vector2 n = unitN * halfThickness;
+      appendQuad(p1 - n, p1 + n, p2 - n, p2 + n, c);
+    };
+    emitBand(2.75f, outerCol); // 5.5f
+    emitBand(1.40f, midCol);   // 2.8f
+    emitBand(0.70f, coreCol);  // 1.4f
+  }
+
   void appendTriangle(Vector2 a, Vector2 b, Vector2 c, Color color) {
     const float r = color.r / 255.0f;
     const float g = color.g / 255.0f;
@@ -1051,16 +1071,23 @@ void VectorBatch::drawVectorGlyph(char c, const Vector2 &pos, float scale,
 
   const auto strokes =
       getGlyphStrokes(static_cast<uint32_t>(static_cast<unsigned char>(c)));
-  for (const auto &s : strokes) {
-    const Vector2 p1(pos.x + s.x1 * scale, pos.y + s.y1 * scale);
-    const Vector2 p2(pos.x + s.x2 * scale, pos.y + s.y2 * scale);
-    if (glow) {
-      // Multi-pass neon (outer halo → mid → bright core for Bloom).
-      const float a = static_cast<float>(color.a) / 255.0f;
-      drawLine(p1, p2, 5.5f, withAlpha(color, 0.18f * a));
-      drawLine(p1, p2, 2.8f, withAlpha(brightenTowardWhite(color, 0.35f), 0.48f * a));
-      drawLine(p1, p2, 1.4f, nearWhiteCore(color));
-    } else {
+  if (glow) {
+    const float a = static_cast<float>(color.a) / 255.0f;
+    const Color outerCol = withAlpha(color, 0.18f * a);
+    const Color midCol = withAlpha(brightenTowardWhite(color, 0.35f), 0.48f * a);
+    const Color coreCol = nearWhiteCore(color);
+    for (const auto &s : strokes) {
+      const Vector2 p1(pos.x + s.x1 * scale, pos.y + s.y1 * scale);
+      const Vector2 p2(pos.x + s.x2 * scale, pos.y + s.y2 * scale);
+      if (!ensureSpace(18)) {
+        return;
+      }
+      m_impl->appendGlowLine(p1, p2, outerCol, midCol, coreCol);
+    }
+  } else {
+    for (const auto &s : strokes) {
+      const Vector2 p1(pos.x + s.x1 * scale, pos.y + s.y1 * scale);
+      const Vector2 p2(pos.x + s.x2 * scale, pos.y + s.y2 * scale);
       drawLine(p1, p2, 1.5f, color);
     }
   }
@@ -1072,6 +1099,12 @@ void VectorBatch::drawVectorText(std::string_view text, const Vector2 &pos,
   if (!m_impl->isBegun || scale <= 0.0f) {
     return;
   }
+
+  const float a = static_cast<float>(color.a) / 255.0f;
+  const Color outerCol = glow ? withAlpha(color, 0.18f * a) : color;
+  const Color midCol =
+      glow ? withAlpha(brightenTowardWhite(color, 0.35f), 0.48f * a) : color;
+  const Color coreCol = glow ? nearWhiteCore(color) : color;
 
   Vector2 current = pos;
   size_t i = 0;
@@ -1088,15 +1121,19 @@ void VectorBatch::drawVectorText(std::string_view text, const Vector2 &pos,
       continue;
     }
     const auto strokes = getGlyphStrokes(cp);
-    for (const auto &s : strokes) {
-      const Vector2 p1(current.x + s.x1 * scale, current.y + s.y1 * scale);
-      const Vector2 p2(current.x + s.x2 * scale, current.y + s.y2 * scale);
-      if (glow) {
-        const float a = static_cast<float>(color.a) / 255.0f;
-        drawLine(p1, p2, 5.5f, withAlpha(color, 0.18f * a));
-        drawLine(p1, p2, 2.8f, withAlpha(brightenTowardWhite(color, 0.35f), 0.48f * a));
-        drawLine(p1, p2, 1.4f, nearWhiteCore(color));
-      } else {
+    if (glow) {
+      for (const auto &s : strokes) {
+        const Vector2 p1(current.x + s.x1 * scale, current.y + s.y1 * scale);
+        const Vector2 p2(current.x + s.x2 * scale, current.y + s.y2 * scale);
+        if (!ensureSpace(18)) {
+          return;
+        }
+        m_impl->appendGlowLine(p1, p2, outerCol, midCol, coreCol);
+      }
+    } else {
+      for (const auto &s : strokes) {
+        const Vector2 p1(current.x + s.x1 * scale, current.y + s.y1 * scale);
+        const Vector2 p2(current.x + s.x2 * scale, current.y + s.y2 * scale);
         drawLine(p1, p2, 1.5f, color);
       }
     }

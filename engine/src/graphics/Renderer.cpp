@@ -7,6 +7,7 @@
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_video.h>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <vector>
@@ -302,8 +303,19 @@ Renderer::Renderer(void *window)
   m_impl->window = static_cast<SDL_Window*>(window);
 
   // Advertise shipped formats so SDL can pick Vulkan (SPIR-V) or D3D12 (DXIL).
+  // Enable GPU validation layers in Debug builds by default; allow opt-in in
+  // Release builds via THENGINE_GPU_DEBUG=1.
+#ifndef NDEBUG
+  bool gpuDebugMode = true;
+#else
+  bool gpuDebugMode = false;
+#endif
+  if (const char* envDebug = std::getenv("THENGINE_GPU_DEBUG")) {
+    gpuDebugMode = (envDebug[0] == '1' || envDebug[0] == 't' || envDebug[0] == 'T');
+  }
+
   m_impl->device = SDL_CreateGPUDevice(kShippedShaderFormats,
-                                 true,   // debug_mode
+                                 gpuDebugMode,
                                  nullptr // name (SDL_HINT_GPU_DRIVER / auto)
   );
 
@@ -317,6 +329,7 @@ Renderer::Renderer(void *window)
   {
     const char* driver = SDL_GetGPUDeviceDriver(m_impl->device);
     LOG_INFO() << "SDL_GPU device driver: " << (driver ? driver : "(null)")
+               << ", debug: " << (gpuDebugMode ? "on" : "off")
                << ", shader formats: "
                << describeShaderFormats(SDL_GetGPUShaderFormats(m_impl->device));
   }

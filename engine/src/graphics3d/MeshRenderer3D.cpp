@@ -531,11 +531,16 @@ void MeshRenderer3D::drawMeshCameraRelative(const Mesh3D& mesh,
         return;
     }
 
+    const bool overrideSlot1 =
+        (stagedVert != nullptr && extraVertUniformSize > 0u && extraVertSlot == 1u);
+
     DrawCommand cmd;
     cmd.pipeline = activePipe;
     cmd.mesh = &mesh;
     cmd.relativeModel = relativeModelMatrix;
-    cmd.normalMatrix = Matrix4x4::computeNormalMatrix(relativeModelMatrix);
+    cmd.normalMatrix =
+        overrideSlot1 ? Matrix4x4::identity()
+                      : Matrix4x4::computeNormalMatrix(relativeModelMatrix);
     cmd.material = material;
     cmd.distanceSq = relCenter.lengthSquared();
     cmd.renderStage = activePipe->m_impl->renderStage;
@@ -676,7 +681,7 @@ void MeshRenderer3D::end() {
                 dst.buffer = m_impl->instanceBuffer;
                 dst.offset = 0;
                 dst.size = uploadBytes;
-                SDL_UploadToGPUBuffer(copyPass, &src, &dst, false);
+                SDL_UploadToGPUBuffer(copyPass, &src, &dst, true);
                 SDL_EndGPUCopyPass(copyPass);
             }
         }
@@ -835,6 +840,9 @@ void MeshRenderer3D::end() {
     SDL_GPUTexture* boundGpuTexture = nullptr;
     MaterialFragmentUBO lastMatFrag = {};
     bool hasLastMatFrag = false;
+    const void* lastExtraFragPtr = nullptr;
+    size_t lastExtraFragSize = 0u;
+    uint32_t lastExtraFragSlot = 0u;
 
     for (const DrawCommand& cmd : m_drawQueue) {
         SDL_GPUGraphicsPipeline* gpuPipeline = cmd.pipeline->m_impl->pipeline;
@@ -843,6 +851,8 @@ void MeshRenderer3D::end() {
             boundPipeline = gpuPipeline;
             boundGpuTexture = nullptr;
             hasLastMatFrag = false;
+            lastExtraFragPtr = nullptr;
+            lastExtraFragSize = 0u;
             ++m_lastPipelineSwitches;
         }
 
@@ -867,7 +877,7 @@ void MeshRenderer3D::end() {
         }
 
         const bool instanced = cmd.instanceCount > 0u;
-        if (boundMesh != cmd.mesh || instanced) {
+        if (boundMesh != cmd.mesh) {
             SDL_GPUBufferBinding vbBinding = {};
             vbBinding.buffer = cmd.mesh->m_impl->vertexBuffer;
             vbBinding.offset = 0;
@@ -878,7 +888,7 @@ void MeshRenderer3D::end() {
             ibBinding.offset = 0;
             SDL_BindGPUIndexBuffer(pass, &ibBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
-            boundMesh = instanced ? nullptr : cmd.mesh;
+            boundMesh = cmd.mesh;
         }
 
         if (instanced && m_impl->instanceBuffer) {
@@ -928,10 +938,20 @@ void MeshRenderer3D::end() {
         }
 
         if (cmd.extraFragUniform && cmd.extraFragUniformSize > 0) {
-            SDL_PushGPUFragmentUniformData(m_renderer.m_impl->cmdBuf, cmd.extraFragSlot,
-                                           cmd.extraFragUniform,
-                                           static_cast<Uint32>(cmd.extraFragUniformSize));
-            ++m_lastUniformPushes;
+            const bool sameExtraFrag =
+                (lastExtraFragPtr != nullptr &&
+                 lastExtraFragSlot == cmd.extraFragSlot &&
+                 lastExtraFragSize == cmd.extraFragUniformSize &&
+                 std::memcmp(lastExtraFragPtr, cmd.extraFragUniform, cmd.extraFragUniformSize) == 0);
+            if (!sameExtraFrag) {
+                SDL_PushGPUFragmentUniformData(m_renderer.m_impl->cmdBuf, cmd.extraFragSlot,
+                                               cmd.extraFragUniform,
+                                               static_cast<Uint32>(cmd.extraFragUniformSize));
+                lastExtraFragPtr = cmd.extraFragUniform;
+                lastExtraFragSize = cmd.extraFragUniformSize;
+                lastExtraFragSlot = cmd.extraFragSlot;
+                ++m_lastUniformPushes;
+            }
         }
 
         if (cmd.texture && cmd.texture->m_impl && cmd.texture->m_impl->texture &&

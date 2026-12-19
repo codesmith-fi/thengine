@@ -113,6 +113,23 @@ void closestFaceUvToLocalPoint(uint8_t face,
     }
 }
 
+inline void faceTanToUnitSphereDouble(uint8_t face, double wx, double wy,
+                                      double outUnitD[3]) noexcept {
+    double x = 0.0, y = 0.0, z = 1.0;
+    switch (face % 6u) {
+    case 0u: x = wx;  y = wy;  z = 1.0;  break; // +Z
+    case 1u: x = -wx; y = wy;  z = -1.0; break; // -Z
+    case 2u: x = 1.0; y = wy;  z = -wx;  break; // +X
+    case 3u: x = -1.0; y = wy; z = wx;   break; // -X
+    case 4u: x = wx;  y = 1.0; z = -wy;  break; // +Y
+    case 5u: x = wx;  y = -1.0; z = wy;  break; // -Y
+    }
+    const double invLen = 1.0 / std::sqrt(std::max(x * x + y * y + z * z, 1.0e-24));
+    outUnitD[0] = x * invLen;
+    outUnitD[1] = y * invLen;
+    outUnitD[2] = z * invLen;
+}
+
 } // namespace
 
 void CubeSphereQuadtree::faceUvToUnitSphereDouble(uint8_t face, double s, double t,
@@ -435,10 +452,34 @@ void CubeSphereQuadtree::update(const CubeSphereLODParams& params) noexcept {
             static_cast<float>((params.planetCenterD[1] + s00WorldD[1]) - params.cameraPosD[1]),
             static_cast<float>((params.planetCenterD[2] + s00WorldD[2]) - params.cameraPosD[2]));
 
+        const float skirtDepth = std::max(8.0f, static_cast<float>(patchEdgeMeters) * 0.055f);
+        const float baseChordRadius = static_cast<float>(2.0 * R * std::sin(0.5 * patchHalfAngle));
+
+        // Fast conservative frustum reject before computing 3x3 biquadratic offsets
+        // (diagonal corner radius is at most ~1.45 * half-edge chord).
+        if (params.enableFrustumCull) {
+            const float preBoundRadius =
+                baseChordRadius * 1.48f + static_cast<float>(reliefPad) * 1.65f + skirtDepth + 256.0f;
+            const float preGuardRadius =
+                preBoundRadius * 1.12f + static_cast<float>(patchEdgeMeters) * 0.22f;
+            if (!params.frustum.intersectsSphere(centerRelCam, preGuardRadius)) {
+                ++m_frustumCulledCount;
+                continue;
+            }
+        }
+
         float tmpOffsets[9][3]{};
         float maxCornerDistSq = 0.0f;
-        const double sSamples[3] = {node.sMin, sMid, node.sMax};
-        const double tSamples[3] = {node.tMin, tMid, node.tMax};
+        const double tanS[3] = {
+            std::tan(kQuarterPi * std::clamp(node.sMin, -1.0, 1.0)),
+            std::tan(kQuarterPi * std::clamp(sMid, -1.0, 1.0)),
+            std::tan(kQuarterPi * std::clamp(node.sMax, -1.0, 1.0))
+        };
+        const double tanT[3] = {
+            std::tan(kQuarterPi * std::clamp(node.tMin, -1.0, 1.0)),
+            std::tan(kQuarterPi * std::clamp(tMid, -1.0, 1.0)),
+            std::tan(kQuarterPi * std::clamp(node.tMax, -1.0, 1.0))
+        };
         for (int row = 0; row < 3; ++row) {
             for (int col = 0; col < 3; ++col) {
                 const int idx = row * 3 + col;
@@ -446,7 +487,7 @@ void CubeSphereQuadtree::update(const CubeSphereLODParams& params) noexcept {
                     continue;
                 }
                 double uLoc[3] = {0.0, 0.0, 1.0};
-                faceUvToUnitSphereDouble(node.face, sSamples[col], tSamples[row], uLoc);
+                faceTanToUnitSphereDouble(node.face, tanS[col], tanT[row], uLoc);
                 double uWld[3] = {0.0, 0.0, 1.0};
                 rotateLocalToWorldDouble(uLoc, qOri, uWld);
                 const float ox = static_cast<float>(uWld[0] * R - s00WorldD[0]);
@@ -459,9 +500,8 @@ void CubeSphereQuadtree::update(const CubeSphereLODParams& params) noexcept {
             }
         }
 
-        const float skirtDepth = std::max(8.0f, static_cast<float>(patchEdgeMeters) * 0.055f);
         const float chordRadius = std::max(
-            static_cast<float>(2.0 * R * std::sin(0.5 * patchHalfAngle)),
+            baseChordRadius,
             std::sqrt(maxCornerDistSq) * 1.08f);
         const float boundRadius =
             chordRadius + static_cast<float>(reliefPad) * 1.65f + skirtDepth + 256.0f;
@@ -579,8 +619,16 @@ void CubeSphereQuadtree::refreshLeafCameraRelative(const CubeSphereLODParams& pa
                                        static_cast<float>(uCenterWorldD[1]),
                                        static_cast<float>(uCenterWorldD[2]));
 
-        const double sSamples[3] = {sMin, sMid, sMax};
-        const double tSamples[3] = {tMin, tMid, tMax};
+        const double tanS[3] = {
+            std::tan(kQuarterPi * std::clamp(sMin, -1.0, 1.0)),
+            std::tan(kQuarterPi * std::clamp(sMid, -1.0, 1.0)),
+            std::tan(kQuarterPi * std::clamp(sMax, -1.0, 1.0))
+        };
+        const double tanT[3] = {
+            std::tan(kQuarterPi * std::clamp(tMin, -1.0, 1.0)),
+            std::tan(kQuarterPi * std::clamp(tMid, -1.0, 1.0)),
+            std::tan(kQuarterPi * std::clamp(tMax, -1.0, 1.0))
+        };
         for (int row = 0; row < 3; ++row) {
             for (int col = 0; col < 3; ++col) {
                 const int idx = row * 3 + col;
@@ -591,7 +639,7 @@ void CubeSphereQuadtree::refreshLeafCameraRelative(const CubeSphereLODParams& pa
                     continue;
                 }
                 double uLoc[3] = {0.0, 0.0, 1.0};
-                faceUvToUnitSphereDouble(leaf.face, sSamples[col], tSamples[row], uLoc);
+                faceTanToUnitSphereDouble(leaf.face, tanS[col], tanT[row], uLoc);
                 double uWld[3] = {0.0, 0.0, 1.0};
                 rotateLocalToWorldDouble(uLoc, qOri, uWld);
                 leaf.sphereOffsets[idx][0] = static_cast<float>(uWld[0] * R - s00WorldD[0]);
@@ -816,10 +864,21 @@ void CubeSphereQuadtree::enforceRestrictedNeighborBalance(
         for (int f = 0; f < 6; ++f) {
             const std::size_t begin = faceOff[static_cast<std::size_t>(f)];
             const std::size_t end = faceOff[static_cast<std::size_t>(f) + 1u];
+            // Sweep-and-prune by sMin: any leaf with sMin > leaf[i].sMax + eps
+            // cannot share a vertical or horizontal edge with leaf[i].
+            std::sort(faceIdx.begin() + static_cast<std::ptrdiff_t>(begin),
+                      faceIdx.begin() + static_cast<std::ptrdiff_t>(end),
+                      [this](std::size_t lhs, std::size_t rhs) {
+                          return m_leaves[lhs].sMin < m_leaves[rhs].sMin;
+                      });
             for (std::size_t a = begin; a < end; ++a) {
                 const std::size_t i = faceIdx[a];
+                const float sMaxLimit = m_leaves[i].sMax + 1.0e-4f;
                 for (std::size_t b = a + 1u; b < end; ++b) {
                     const std::size_t j = faceIdx[b];
+                    if (m_leaves[j].sMin > sMaxLimit) {
+                        break;
+                    }
                     if (!sameFaceEdgeAdjacent(m_leaves[i], m_leaves[j])) {
                         continue;
                     }
@@ -969,6 +1028,23 @@ void CubeSphereQuadtree::fillPatchVertexUBO(const CubeSpherePatch& patch,
     outUbo.sphereOffsets[5][3] = bodyColorTint.z;
     outUbo.sphereOffsets[6][3] = moonArchetype;
     outUbo.sphereOffsets[7][3] = hasAtmosphere;
+}
+
+inline void faceTanToUnitSphereDouble(uint8_t face, double wx, double wy,
+                                      double outUnitD[3]) noexcept {
+    double x = 0.0, y = 0.0, z = 1.0;
+    switch (face % 6u) {
+    case 0u: x = wx;  y = wy;  z = 1.0;  break; // +Z
+    case 1u: x = -wx; y = wy;  z = -1.0; break; // -Z
+    case 2u: x = 1.0; y = wy;  z = -wx;  break; // +X
+    case 3u: x = -1.0; y = wy; z = wx;   break; // -X
+    case 4u: x = wx;  y = 1.0; z = -wy;  break; // +Y
+    case 5u: x = wx;  y = -1.0; z = wy;  break; // -Y
+    }
+    const double invLen = 1.0 / std::sqrt(std::max(x * x + y * y + z * z, 1.0e-24));
+    outUnitD[0] = x * invLen;
+    outUnitD[1] = y * invLen;
+    outUnitD[2] = z * invLen;
 }
 
 } // namespace thengine::g3d

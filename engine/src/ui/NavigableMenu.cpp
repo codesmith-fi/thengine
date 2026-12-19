@@ -588,17 +588,55 @@ struct NavigableMenu::Impl {
     return std::max(40.0f, dialogWidth - kDialogPadX * 2.0f);
   }
 
-  /** Wrapped / split footer lines that fit inside the dialog content width. */
-  [[nodiscard]] std::vector<std::string> footerLines() const {
-    return layoutFooterLines(resolvedFooter(), footerContentWidth(),
-                             footerTextScale(), letterSpacing);
+  mutable std::vector<std::string> cachedFooterLines;
+  mutable std::string cachedFooterSource;
+  mutable float cachedFooterW = -1.0f;
+  mutable float cachedFooterScale = -1.0f;
+  mutable float cachedFooterSpacing = -1.0f;
+
+  mutable std::vector<std::string> cachedDetailLines;
+  mutable std::string cachedDetailSource;
+  mutable float cachedDetailW = -1.0f;
+  mutable float cachedDetailScale = -1.0f;
+  mutable float cachedDetailSpacing = -1.0f;
+
+  mutable std::string scratchLine;
+
+  /** Wrapped / split footer lines that fit inside the dialog content width (cached). */
+  [[nodiscard]] const std::vector<std::string> &footerLines() const {
+    const std::string &src = resolvedFooter();
+    const float w = footerContentWidth();
+    const float sc = footerTextScale();
+    if (cachedFooterW != w || cachedFooterScale != sc ||
+        cachedFooterSpacing != letterSpacing || cachedFooterSource != src) {
+      cachedFooterLines = layoutFooterLines(src, w, sc, letterSpacing);
+      cachedFooterSource = src;
+      cachedFooterW = w;
+      cachedFooterScale = sc;
+      cachedFooterSpacing = letterSpacing;
+    }
+    return cachedFooterLines;
+  }
+
+  [[nodiscard]] const std::vector<std::string> &detailLines(
+      const std::string &desc, float wrapW, float bodyScale) const {
+    if (cachedDetailW != wrapW || cachedDetailScale != bodyScale ||
+        cachedDetailSpacing != letterSpacing || cachedDetailSource != desc) {
+      cachedDetailLines =
+          NavigableMenu::wrapText(desc, wrapW, bodyScale, letterSpacing);
+      cachedDetailSource = desc;
+      cachedDetailW = wrapW;
+      cachedDetailScale = bodyScale;
+      cachedDetailSpacing = letterSpacing;
+    }
+    return cachedDetailLines;
   }
 
   [[nodiscard]] float footerBlockHeight() const noexcept {
     if (!usesChrome()) {
       return 0.0f;
     }
-    const auto lines = footerLines();
+    const auto &lines = footerLines();
     const int n = std::max(1, static_cast<int>(lines.size()));
     const float scale = footerTextScale();
     const float lineStep = scale * 1.45f;
@@ -1333,16 +1371,16 @@ void NavigableMenu::draw(VectorBatch &batch) const {
       const float lineH = bodyScale * 1.35f;
 
       if (!selItem.detail.type.empty() && fitsLine(lineH)) {
-        const std::string typeLine =
-            std::string("TYPE: ") + selItem.detail.type;
-        batch.drawVectorText(typeLine, Vector2(tx, ty), bodyScale,
+        impl.scratchLine.assign("TYPE: ");
+        impl.scratchLine.append(selItem.detail.type);
+        batch.drawVectorText(impl.scratchLine, Vector2(tx, ty), bodyScale,
                              impl.selectedColor, impl.letterSpacing, false);
         ty += lineH + 6.0f;
       }
 
       if (!selItem.detail.description.empty()) {
-        const auto lines = wrapText(selItem.detail.description, wrapW,
-                                    bodyScale, impl.letterSpacing);
+        const auto &lines =
+            impl.detailLines(selItem.detail.description, wrapW, bodyScale);
         for (const auto &ln : lines) {
           if (!fitsLine(lineH)) {
             break;
@@ -1355,17 +1393,17 @@ void NavigableMenu::draw(VectorBatch &batch) const {
       }
 
       if (!selItem.detail.objective.empty() && fitsLine(lineH)) {
-        const std::string objLine =
-            std::string("OBJECTIVE: ") + selItem.detail.objective;
-        batch.drawVectorText(objLine, Vector2(tx, ty), bodyScale,
+        impl.scratchLine.assign("OBJECTIVE: ");
+        impl.scratchLine.append(selItem.detail.objective);
+        batch.drawVectorText(impl.scratchLine, Vector2(tx, ty), bodyScale,
                              impl.dimColor, impl.letterSpacing, false);
         ty += lineH + 6.0f;
       }
 
       if (!selItem.detail.reward.empty() && fitsLine(lineH)) {
-        const std::string rewardLine =
-            std::string("REWARD: ") + selItem.detail.reward;
-        batch.drawVectorText(rewardLine, Vector2(tx, ty), bodyScale,
+        impl.scratchLine.assign("REWARD: ");
+        impl.scratchLine.append(selItem.detail.reward);
+        batch.drawVectorText(impl.scratchLine, Vector2(tx, ty), bodyScale,
                              impl.rewardColor, impl.letterSpacing, true);
         ty += lineH + 10.0f;
       }
@@ -1382,7 +1420,7 @@ void NavigableMenu::draw(VectorBatch &batch) const {
   }
 
   if (chrome) {
-    const auto footerLines = impl.footerLines();
+    const auto &footerLines = impl.footerLines();
     const float footerScale = impl.footerTextScale();
     const float lineStep = footerScale * 1.45f;
     const float frameH = impl.computeDialogHeight();
@@ -1691,44 +1729,53 @@ std::vector<std::string> NavigableMenu::wrapText(std::string_view text,
                                                  float letterSpacing) {
   std::vector<std::string> lines;
   if (maxWidth <= 0.0f) {
-    lines.emplace_back(std::string(text));
+    lines.emplace_back(text);
     return lines;
   }
 
-  std::vector<std::string> words;
-  {
-    std::istringstream iss{std::string(text)};
-    std::string w;
-    while (iss >> w) {
-      words.push_back(std::move(w));
-    }
-  }
-  if (words.empty()) {
-    if (!text.empty()) {
-      lines.emplace_back(std::string(text));
-    }
-    return lines;
-  }
+  auto isSpace = [](char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' ||
+           c == '\v';
+  };
 
   const float spaceAdv = measureLabelWidth(" ", scale, letterSpacing);
-  std::string line = words.front();
-  float lineW = measureLabelWidth(line, scale, letterSpacing);
+  std::string line;
+  float lineW = 0.0f;
+  size_t i = 0;
+  const size_t n = text.size();
 
-  for (size_t i = 1; i < words.size(); ++i) {
-    const std::string &next = words[i];
-    const float w = measureLabelWidth(next, scale, letterSpacing);
-    const float cand = lineW + spaceAdv + w;
-    if (cand <= maxWidth) {
-      line += ' ';
-      line += next;
-      lineW = cand;
+  while (i < n) {
+    while (i < n && isSpace(text[i])) {
+      ++i;
+    }
+    if (i >= n) {
+      break;
+    }
+    const size_t start = i;
+    while (i < n && !isSpace(text[i])) {
+      ++i;
+    }
+    const std::string_view word = text.substr(start, i - start);
+    const float w = measureLabelWidth(word, scale, letterSpacing);
+    if (line.empty()) {
+      line.assign(word);
+      lineW = w;
+    } else if (lineW + spaceAdv + w <= maxWidth) {
+      line.push_back(' ');
+      line.append(word);
+      lineW += spaceAdv + w;
     } else {
       lines.push_back(std::move(line));
-      line = next;
+      line.assign(word);
       lineW = w;
     }
   }
-  lines.push_back(std::move(line));
+
+  if (!line.empty()) {
+    lines.push_back(std::move(line));
+  } else if (!text.empty() && lines.empty()) {
+    lines.emplace_back(text);
+  }
   return lines;
 }
 

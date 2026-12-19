@@ -529,7 +529,8 @@ int Game::run() {
     if (!onUpdate(dt)) {
       m_isRunning = false;
     }
-    if (m_renderer->beginFrame()) {
+    const bool rendered = m_renderer->beginFrame();
+    if (rendered) {
       onRender(dt);
       m_renderer->endFrame();
     }
@@ -542,7 +543,15 @@ int Game::run() {
       fpsTimerNs = currentTimeNs;
     }
 
-    if (m_fpsLimit > 0) {
+    if (!rendered) {
+      // Prevent 100% CPU busy-spin when minimized or swapchain is unavailable
+      // (VSync does not block when no frame is presented).
+      constexpr Uint64 kMinimizedFrameNs = 16000000ULL; // ~60 Hz idle floor
+      const Uint64 elapsedTimeNs = SDL_GetTicksNS() - currentTimeNs;
+      if (elapsedTimeNs < kMinimizedFrameNs) {
+        SDL_DelayNS(kMinimizedFrameNs - elapsedTimeNs);
+      }
+    } else if (m_fpsLimit > 0) {
       const Uint64 targetFrameTimeNs =
           1000000000ULL / static_cast<Uint64>(m_fpsLimit);
       const Uint64 elapsedTimeNs = SDL_GetTicksNS() - currentTimeNs;

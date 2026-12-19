@@ -142,8 +142,9 @@ void ParticleSystem3D::shiftEffectParticles(const ParticleEffect3D* effect,
         return;
     }
     const uint16_t ei = static_cast<uint16_t>(idx);
-    for (Particle3D& p : m_particles) {
-        if (p.active && p.effectIndex == ei) {
+    for (size_t i = 0u; i < m_activeCount; ++i) {
+        Particle3D& p = m_particles[i];
+        if (p.effectIndex == ei) {
             p.position = p.position + delta;
         }
     }
@@ -158,14 +159,18 @@ void ParticleSystem3D::clearEffectParticles(const ParticleEffect3D* effect) noex
         return;
     }
     const uint16_t ei = static_cast<uint16_t>(idx);
-    size_t removed = 0u;
-    for (Particle3D& p : m_particles) {
-        if (p.active && p.effectIndex == ei) {
-            p.active = false;
-            ++removed;
+    size_t i = 0u;
+    while (i < m_activeCount) {
+        if (m_particles[i].effectIndex == ei) {
+            --m_activeCount;
+            if (i < m_activeCount) {
+                m_particles[i] = m_particles[m_activeCount];
+            }
+            m_particles[m_activeCount].active = false;
+        } else {
+            ++i;
         }
     }
-    m_activeCount = (removed <= m_activeCount) ? (m_activeCount - removed) : 0u;
 }
 
 float ParticleSystem3D::nextFloat() noexcept {
@@ -180,12 +185,7 @@ float ParticleSystem3D::nextRange(float lo, float hi) noexcept {
 }
 
 size_t ParticleSystem3D::findInactiveParticle() const noexcept {
-    for (size_t i = 0; i < m_particles.size(); ++i) {
-        if (!m_particles[i].active) {
-            return i;
-        }
-    }
-    return m_particles.size();
+    return (m_activeCount < m_particles.size()) ? m_activeCount : m_particles.size();
 }
 
 void ParticleSystem3D::emitOne(ParticleEffect3D& effect,
@@ -267,12 +267,9 @@ void ParticleSystem3D::update(float dt, ForceAtFn forceAt, const void* forceCtx)
         }
     }
 
-    size_t live = 0u;
-    for (Particle3D& p : m_particles) {
-        if (!p.active) {
-            continue;
-        }
-
+    size_t i = 0u;
+    while (i < m_activeCount) {
+        Particle3D& p = m_particles[i];
         if (forceAt && p.effectIndex < kMaxEffects && !m_effects[p.effectIndex].isCameraRelative()) {
             p.velocity = p.velocity + forceAt(forceCtx, p.position) * dt;
         }
@@ -280,14 +277,17 @@ void ParticleSystem3D::update(float dt, ForceAtFn forceAt, const void* forceCtx)
         p.age += dt;
 
         if (p.age >= p.maxAge || p.maxAge <= 1.0e-6f) {
-            p.active = false;
+            --m_activeCount;
+            if (i < m_activeCount) {
+                m_particles[i] = m_particles[m_activeCount];
+            }
+            m_particles[m_activeCount].active = false;
             continue;
         }
 
         applyLifetimeFade(p);
-        ++live;
+        ++i;
     }
-    m_activeCount = live;
 }
 
 MeshInstance3D makeParticleInstance(const Particle3D& particle,
@@ -400,8 +400,9 @@ uint32_t ParticleSystem3D::packEffectInstances(
         batch.clear();
     };
 
-    for (const Particle3D& p : m_particles) {
-        if (!p.active || p.effectIndex != effectIndex) {
+    for (size_t pi = 0u; pi < m_activeCount; ++pi) {
+        const Particle3D& p = m_particles[pi];
+        if (p.effectIndex != effectIndex) {
             continue;
         }
         if (frustumCull && frustum) {
@@ -428,6 +429,9 @@ uint32_t ParticleSystem3D::packEffectInstances(
 }
 
 void ParticleSystem3D::draw(MeshRenderer3D& renderer, const Quaternion& cameraOrientation) {
+    if (m_activeCount == 0u) {
+        return;
+    }
     const Quaternion camOri = cameraOrientation.normalized();
     const bool cull = renderer.isFrustumCullingEnabled();
     const Frustum3D& frustum = renderer.frustum();
@@ -441,8 +445,9 @@ void ParticleSystem3D::draw(MeshRenderer3D& renderer, const Quaternion& cameraOr
 
         const Vector3 effCamPos = fx.isCameraRelative() ? Vector3(0.0f, 0.0f, 0.0f) : camPos;
         m_drawBatch.clear();
-        for (const Particle3D& p : m_particles) {
-            if (!p.active || p.effectIndex != ei) {
+        for (size_t pi = 0u; pi < m_activeCount; ++pi) {
+            const Particle3D& p = m_particles[pi];
+            if (p.effectIndex != ei) {
                 continue;
             }
             if (cull) {

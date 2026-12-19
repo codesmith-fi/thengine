@@ -61,18 +61,33 @@ private:
 class OnePoleLPF {
 public:
   float process(float sample, float cutoffHz) noexcept {
-    float dt = 1.0f / static_cast<float>(kSampleRate);
-    float rc = 1.0f / (static_cast<float>(kTwoPi) * std::max(10.0f, cutoffHz));
-    float alpha = dt / (rc + dt);
-    alpha = std::clamp(alpha, 0.001f, 0.999f);
-    state_ += alpha * (sample - state_);
+    if (std::abs(cutoffHz - lastCutoffHz_) > 0.5f) {
+      constexpr float kDt = 1.0f / static_cast<float>(kSampleRate);
+      const float rc = 1.0f / (static_cast<float>(kTwoPi) * std::max(10.0f, cutoffHz));
+      alpha_ = std::clamp(kDt / (rc + kDt), 0.001f, 0.999f);
+      lastCutoffHz_ = cutoffHz;
+    }
+    state_ += alpha_ * (sample - state_);
     return state_;
   }
-  void reset() noexcept { state_ = 0.0f; }
+  void reset() noexcept {
+    state_ = 0.0f;
+    lastCutoffHz_ = -1.0f;
+    alpha_ = 0.0f;
+  }
 
 private:
   float state_{0.0f};
+  float lastCutoffHz_{-1.0f};
+  float alpha_{0.0f};
 };
+
+inline float fastTanh(float x) noexcept {
+  if (x <= -3.0f) return -1.0f;
+  if (x >= 3.0f) return 1.0f;
+  const float x2 = x * x;
+  return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
 
 void constantPowerGains(float pan, float &gainL, float &gainR) noexcept {
   const float p = std::clamp(pan, -1.0f, 1.0f);
@@ -148,14 +163,17 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
   const double t0 = static_cast<double>(voice.sampleIdx) / kSampleRate;
   LFSRNoise airNoise(static_cast<uint16_t>(0x6A3Du ^ voice.sampleIdx));
 
-  std::vector<int16_t> stereo(static_cast<size_t>(kSegmentSamples) * 2);
+  std::array<int16_t, static_cast<size_t>(kSegmentSamples) * 2> stereo{};
   constexpr float kInvSeg = 1.0f / static_cast<float>(kSegmentSamples);
+  float startGainL = 0.0f, startGainR = 0.0f;
+  float targetGainL = 0.0f, targetGainR = 0.0f;
+  constantPowerGains(startPan, startGainL, startGainR);
+  constantPowerGains(targetPan, targetGainL, targetGainR);
 
   for (int i = 0; i < kSegmentSamples; ++i) {
     const float u = static_cast<float>(i) * kInvSeg;
     const float curIntensity = std::lerp(startIntensity, targetIntensity, u);
     const float curThrottle = std::lerp(startThrottle, targetThrottle, u);
-    const float curPan = std::lerp(startPan, targetPan, u);
     const double t = t0 + static_cast<double>(i) / kSampleRate;
 
     float baseFreq = 90.0f;
@@ -210,12 +228,11 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
     }
 
     const float filtered = voice.lpf.process(raw, lpfCut);
-    const float warm = std::tanh(filtered * 1.15f);
+    const float warm = fastTanh(filtered * 1.15f);
     const float pcm = warm * (masterGainScale * curIntensity) * 28000.0f;
 
-    float gainL = 0.0f;
-    float gainR = 0.0f;
-    constantPowerGains(curPan, gainL, gainR);
+    const float gainL = std::lerp(startGainL, targetGainL, u);
+    const float gainR = std::lerp(startGainR, targetGainR, u);
     stereo[static_cast<size_t>(i) * 2] =
         static_cast<int16_t>(std::clamp(pcm * gainL, -32768.0f, 32767.0f));
     stereo[static_cast<size_t>(i) * 2 + 1] =
@@ -294,6 +311,7 @@ struct AudioManager::Impl {
   float reconnectTimer = 0.0f;
   bool initialized = false;
   bool subsystemOwned = false;
+  std::vector<int16_t> stereoScratch;
 
   void applyFrequencyRatio() noexcept {
     const float pitch = std::lerp(0.6f, 1.0f, timeDilation);
@@ -567,18 +585,18 @@ struct AudioManager::Impl {
     float gainL = 0.0f;
     float gainR = 0.0f;
     constantPowerGains(0.0f, gainL, gainR);
-    std::vector<int16_t> stereo(sampleCount * 2);
+    stereoScratch.resize(sampleCount * 2);
     for (size_t i = 0; i < sampleCount; ++i) {
       const float s = static_cast<float>(monoData[i]);
-      stereo[i * 2] =
+      stereoScratch[i * 2] =
           static_cast<int16_t>(std::clamp(s * gainL, -32768.0f, 32767.0f));
-      stereo[i * 2 + 1] =
+      stereoScratch[i * 2 + 1] =
           static_cast<int16_t>(std::clamp(s * gainR, -32768.0f, 32767.0f));
     }
     SDL_LockAudioStream(hudAlertStream);
     SDL_ClearAudioStream(hudAlertStream);
-    SDL_PutAudioStreamData(hudAlertStream, stereo.data(),
-                           static_cast<int>(stereo.size() * sizeof(int16_t)));
+    SDL_PutAudioStreamData(hudAlertStream, stereoScratch.data(),
+                           static_cast<int>(stereoScratch.size() * sizeof(int16_t)));
     SDL_UnlockAudioStream(hudAlertStream);
   }
 
@@ -858,7 +876,8 @@ void AudioManager::playBuffer(const int16_t *monoData, size_t sampleCount,
   float gainR = 0.0f;
   constantPowerGains(pan, gainL, gainR);
 
-  std::vector<int16_t> stereo(sampleCount * 2);
+  auto &stereo = m_impl->stereoScratch;
+  stereo.resize(sampleCount * 2);
   for (size_t i = 0; i < sampleCount; ++i) {
     const float s = static_cast<float>(monoData[i]);
     stereo[i * 2] =
@@ -1744,7 +1763,7 @@ void AudioManager::playMiningDrillLoopSegment(float pan) noexcept {
   float gainR = 0.0f;
   constantPowerGains(pan, gainL, gainR);
 
-  std::vector<int16_t> stereo(static_cast<size_t>(kSegmentSamples) * 2);
+  std::array<int16_t, static_cast<size_t>(kSegmentSamples) * 2> stereo{};
   for (int i = 0; i < kSegmentSamples; ++i) {
     const float s = static_cast<float>(mono[static_cast<size_t>(i)]);
     stereo[static_cast<size_t>(i) * 2] =
@@ -1836,7 +1855,7 @@ void AudioManager::playWarpDriveLoopSegment(float intensity) noexcept {
   float gainR = 0.0f;
   constantPowerGains(kWarpPan, gainL, gainR);
 
-  std::vector<int16_t> stereo(static_cast<size_t>(kSegmentSamples) * 2);
+  std::array<int16_t, static_cast<size_t>(kSegmentSamples) * 2> stereo{};
   for (int i = 0; i < kSegmentSamples; ++i) {
     const float s = static_cast<float>(mono[static_cast<size_t>(i)]);
     stereo[static_cast<size_t>(i) * 2] =
@@ -1961,13 +1980,16 @@ void AudioManager::playStationHumLoopSegment(float intensity, float pan,
       static_cast<double>(m_impl->stationHumSampleIdx) / kSampleRate;
   LFSRNoise airNoise(static_cast<uint16_t>(0x3C91u ^ m_impl->stationHumSampleIdx));
 
-  std::vector<int16_t> stereo(static_cast<size_t>(kSegmentSamples) * 2);
+  std::array<int16_t, static_cast<size_t>(kSegmentSamples) * 2> stereo{};
   constexpr float kInvSeg = 1.0f / static_cast<float>(kSegmentSamples);
+  float startGainL = 0.0f, startGainR = 0.0f;
+  float targetGainL = 0.0f, targetGainR = 0.0f;
+  constantPowerGains(startPan, startGainL, startGainR);
+  constantPowerGains(targetPan, targetGainL, targetGainR);
 
   for (int i = 0; i < kSegmentSamples; ++i) {
     const float u = static_cast<float>(i) * kInvSeg;
     const float curIntensity = std::lerp(startIntensity, targetIntensity, u);
-    const float curPan = std::lerp(startPan, targetPan, u);
     const float curInterior = std::lerp(startInterior, targetInterior, u);
     const double t = t0 + static_cast<double>(i) / kSampleRate;
 
@@ -2005,14 +2027,13 @@ void AudioManager::playStationHumLoopSegment(float intensity, float pan,
         1.45f;
 
     const float blended = std::lerp(exteriorMix, interiorMix, curInterior);
-    const float warm = std::tanh(blended * 1.35f);
+    const float warm = fastTanh(blended * 1.35f);
     const float modeGain = std::lerp(0.50f, 0.78f, curInterior);
     const float mixed = warm * (modeGain * curIntensity);
     const float pcm = mixed * 30000.0f;
 
-    float gainL = 0.0f;
-    float gainR = 0.0f;
-    constantPowerGains(curPan, gainL, gainR);
+    const float gainL = std::lerp(startGainL, targetGainL, u);
+    const float gainR = std::lerp(startGainR, targetGainR, u);
     stereo[static_cast<size_t>(i) * 2] =
         static_cast<int16_t>(std::clamp(pcm * gainL, -32768.0f, 32767.0f));
     stereo[static_cast<size_t>(i) * 2 + 1] =
@@ -2167,13 +2188,16 @@ void AudioManager::playWormholeHumLoopSegment(float intensity, float pan,
   const double t0 =
       static_cast<double>(m_impl->wormholeSampleIdx) / kSampleRate;
 
-  std::vector<int16_t> stereo(static_cast<size_t>(kSegmentSamples) * 2);
+  std::array<int16_t, static_cast<size_t>(kSegmentSamples) * 2> stereo{};
   constexpr float kInvSeg = 1.0f / static_cast<float>(kSegmentSamples);
+  float startGainL = 0.0f, startGainR = 0.0f;
+  float targetGainL = 0.0f, targetGainR = 0.0f;
+  constantPowerGains(startPan, startGainL, startGainR);
+  constantPowerGains(targetPan, targetGainL, targetGainR);
 
   for (int i = 0; i < kSegmentSamples; ++i) {
     const float u = static_cast<float>(i) * kInvSeg;
     const float curIntensity = std::lerp(startIntensity, targetIntensity, u);
-    const float curPan = std::lerp(startPan, targetPan, u);
     const float curProx = std::lerp(startProx, targetProx, u);
     const double t = t0 + static_cast<double>(i) / kSampleRate;
 
@@ -2204,12 +2228,11 @@ void AudioManager::playWormholeHumLoopSegment(float intensity, float pan,
     const float lpfCut = 125.0f + 195.0f * curIntensity + 110.0f * lfoSweep;
     const float filtered = m_impl->wormholeLpf.process(raw, lpfCut);
 
-    const float warm = std::tanh(filtered * 1.35f);
+    const float warm = fastTanh(filtered * 1.35f);
     const float pcm = warm * (0.72f * curIntensity) * 29000.0f;
 
-    float gainL = 0.0f;
-    float gainR = 0.0f;
-    constantPowerGains(curPan, gainL, gainR);
+    const float gainL = std::lerp(startGainL, targetGainL, u);
+    const float gainR = std::lerp(startGainR, targetGainR, u);
     stereo[static_cast<size_t>(i) * 2] =
         static_cast<int16_t>(std::clamp(pcm * gainL, -32768.0f, 32767.0f));
     stereo[static_cast<size_t>(i) * 2 + 1] =
