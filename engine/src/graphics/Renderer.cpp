@@ -736,6 +736,7 @@ void Renderer::renderCurrentBatches() {
   SDL_GPUGraphicsPipeline* boundPipeline = nullptr;
   SDL_GPUTexture* boundTexture = nullptr;
   SDL_GPUSampler* boundSampler = nullptr;
+  bool pushedDefaultUnlit = false;
 
   for (const auto& batch : m_frameBatches) {
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
@@ -761,6 +762,7 @@ void Renderer::renderCurrentBatches() {
       boundPipeline = pipeline;
       boundTexture = nullptr;
       boundSampler = nullptr;
+      pushedDefaultUnlit = false;
     }
 
     SDL_GPUBufferBinding vertexBinding = {};
@@ -782,31 +784,36 @@ void Renderer::renderCurrentBatches() {
         boundSampler = smp;
       }
 
-      // Push fragment lighting constants to slot 0
-      struct LightingConstants {
-        float ambientColor[4];
-        float ambientIntensity;
-        int activeLightCount;
-        float padding1[2];
-        PointLight lights[10];
-      } lc = {};
+      // Push fragment lighting constants to slot 0 (skip redundant pushes
+      // across consecutive unlit sprite batches on the same pipeline).
+      if (batch.hasLighting || !pushedDefaultUnlit) {
+        struct LightingConstants {
+          float ambientColor[4];
+          float ambientIntensity;
+          int activeLightCount;
+          float padding1[2];
+          PointLight lights[10];
+        } lc = {};
 
-      if (batch.hasLighting) {
-        std::memcpy(lc.ambientColor, batch.ambientColor, sizeof(lc.ambientColor));
-        lc.ambientIntensity = batch.ambientIntensity;
-        lc.activeLightCount = batch.activeLightCount;
-        for (int i = 0; i < batch.activeLightCount && i < 10; ++i) {
-          lc.lights[i] = batch.lights[i];
+        if (batch.hasLighting) {
+          std::memcpy(lc.ambientColor, batch.ambientColor, sizeof(lc.ambientColor));
+          lc.ambientIntensity = batch.ambientIntensity;
+          lc.activeLightCount = batch.activeLightCount;
+          for (int i = 0; i < batch.activeLightCount && i < 10; ++i) {
+            lc.lights[i] = batch.lights[i];
+          }
+          pushedDefaultUnlit = false;
+        } else {
+          lc.ambientColor[0] = 1.0f;
+          lc.ambientColor[1] = 1.0f;
+          lc.ambientColor[2] = 1.0f;
+          lc.ambientColor[3] = 1.0f;
+          lc.ambientIntensity = 1.0f;
+          lc.activeLightCount = 0;
+          pushedDefaultUnlit = true;
         }
-      } else {
-        lc.ambientColor[0] = 1.0f;
-        lc.ambientColor[1] = 1.0f;
-        lc.ambientColor[2] = 1.0f;
-        lc.ambientColor[3] = 1.0f;
-        lc.ambientIntensity = 1.0f;
-        lc.activeLightCount = 0;
+        SDL_PushGPUFragmentUniformData(m_impl->cmdBuf, 0, &lc, sizeof(lc));
       }
-      SDL_PushGPUFragmentUniformData(m_impl->cmdBuf, 0, &lc, sizeof(lc));
     }
 
     Matrix4 finalTransform = ortho * batch.transform;

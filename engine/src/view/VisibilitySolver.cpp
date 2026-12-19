@@ -35,182 +35,174 @@ VisibilityPolygon VisibilitySolver::calculateVisibility(
     return poly;
 }
 
+namespace {
+
+constexpr float kTwoPi = 2.0f * static_cast<float>(M_PI);
+
+inline float wrapAngle0ToTwoPi(float angle) noexcept {
+    while (angle < 0.0f) angle += kTwoPi;
+    while (angle >= kTwoPi) angle -= kTwoPi;
+    return angle;
+}
+
+struct PrecompSegment {
+    float tx, ty;   // A - center
+    float vx, vy;   // B - A
+    float crossTV;  // tx * vy - ty * vx
+};
+
+struct TempVertex {
+    Vector2 position;
+    float angle;
+    float originalDist;
+};
+
+struct VisibilityScratch {
+    std::vector<PrecompSegment> precomp;
+    std::vector<float> angles;
+    std::vector<float> uniqueAngles;
+    std::vector<TempVertex> tempVertices;
+    std::vector<TempVertex> nextVertices;
+};
+
+inline TempVertex castVisibilityRay(const Vector2& center, float angle, float radius,
+                                    const std::vector<PrecompSegment>& segments) noexcept {
+    const float dirX = std::cos(angle);
+    const float dirY = std::sin(angle);
+    float closestT = radius;
+
+    for (const auto& seg : segments) {
+        const float denominator = dirX * seg.vy - dirY * seg.vx;
+        if (std::abs(denominator) > 1e-6f) {
+            const float invDenom = 1.0f / denominator;
+            const float t = seg.crossTV * invDenom;
+            if (t >= 0.0f && t < closestT) {
+                const float u = (seg.tx * dirY - seg.ty * dirX) * invDenom;
+                if (u >= 0.0f && u <= 1.0f) {
+                    closestT = t;
+                }
+            }
+        }
+    }
+
+    const float hitDist = (closestT < radius - 0.1f) ? (closestT + 24.0f) : closestT;
+    const Vector2 extendedHit(center.x + dirX * hitDist, center.y + dirY * hitDist);
+    return { extendedHit, angle, closestT };
+}
+
+} // namespace
+
 VisibilityPolygon VisibilitySolver::calculateVisibility_profiled(
     const Vector2& center,
     float radius,
     const IObstacleProvider& obstacleProvider
 ) {
-    // A. Query obstacles
+    thread_local VisibilityScratch scratch;
+
+    // A. Query obstacles and precompute ray-invariant T, V, and T x V once per call.
     std::vector<LineSegment> segments = obstacleProvider.getObstacleEdges(center, radius);
+    scratch.precomp.clear();
+    scratch.precomp.reserve(segments.size());
+    for (const auto& segment : segments) {
+        const float tx = segment.start.x - center.x;
+        const float ty = segment.start.y - center.y;
+        const float vx = segment.end.x - segment.start.x;
+        const float vy = segment.end.y - segment.start.y;
+        scratch.precomp.push_back({ tx, ty, vx, vy, tx * vy - ty * vx });
+    }
 
-    // B. Extract unique endpoints and generate angles
-    std::vector<float> angles;
+    // B. Extract unique endpoints and generate normalized angles in-place.
+    scratch.angles.clear();
+    scratch.angles.reserve(16 + segments.size() * 6);
 
-    // Add 16 default angles to ensure circular bounds approximation
     for (int i = 0; i < 16; ++i) {
-        float angle = static_cast<float>(i) * (2.0f * M_PI / 16.0f);
-        angles.push_back(angle);
+        scratch.angles.push_back(static_cast<float>(i) * (kTwoPi / 16.0f));
     }
 
     for (const auto& segment : segments) {
-        Vector2 points[2] = { segment.start, segment.end };
+        const Vector2 points[2] = { segment.start, segment.end };
         for (const auto& p : points) {
-            float angle = std::atan2(p.y - center.y, p.x - center.x);
-            angles.push_back(angle);
-            angles.push_back(angle + 0.0001f);
-            angles.push_back(angle - 0.0001f);
+            const float angle = std::atan2(p.y - center.y, p.x - center.x);
+            scratch.angles.push_back(wrapAngle0ToTwoPi(angle));
+            scratch.angles.push_back(wrapAngle0ToTwoPi(angle + 0.0001f));
+            scratch.angles.push_back(wrapAngle0ToTwoPi(angle - 0.0001f));
         }
     }
 
-    // C. Deduplicate and normalize unique angles
-    std::vector<float> normalizedAngles;
-    normalizedAngles.reserve(angles.size());
-    for (float angle : angles) {
-        float norm = std::fmod(angle, 2.0f * M_PI);
-        if (norm < 0.0f) norm += 2.0f * M_PI;
-        normalizedAngles.push_back(norm);
-    }
-    std::sort(normalizedAngles.begin(), normalizedAngles.end());
-
-    std::vector<float> uniqueAngles;
-    uniqueAngles.reserve(normalizedAngles.size());
-    for (float angle : normalizedAngles) {
-        if (uniqueAngles.empty() || std::abs(angle - uniqueAngles.back()) > 1e-5f) {
-            if (uniqueAngles.empty() || std::abs(angle - uniqueAngles.front() - 2.0f * M_PI) > 1e-5f) {
-                uniqueAngles.push_back(angle);
+    // C. Deduplicate normalized angles.
+    std::sort(scratch.angles.begin(), scratch.angles.end());
+    scratch.uniqueAngles.clear();
+    scratch.uniqueAngles.reserve(scratch.angles.size());
+    for (float angle : scratch.angles) {
+        if (scratch.uniqueAngles.empty() || std::abs(angle - scratch.uniqueAngles.back()) > 1e-5f) {
+            if (scratch.uniqueAngles.empty() || std::abs(angle - scratch.uniqueAngles.front() - kTwoPi) > 1e-5f) {
+                scratch.uniqueAngles.push_back(angle);
             }
         }
     }
 
-    // D. Cast rays
-    struct TempVertex {
-        Vector2 position;
-        float angle;
-        float originalDist;
-    };
-    std::vector<TempVertex> tempVertices;
-    tempVertices.reserve(uniqueAngles.size());
-
-    for (float angle : uniqueAngles) {
-        Vector2 direction(std::cos(angle), std::sin(angle));
-
-        float closest_t = radius;
-
-        // E. Find closest intersection
-        for (const auto& segment : segments) {
-            Vector2 A = segment.start;
-            Vector2 B = segment.end;
-            Vector2 T = A - center;
-            Vector2 V = B - A;
-
-            float denominator = direction.x * V.y - direction.y * V.x;
-            if (std::abs(denominator) > 1e-6f) {
-                float t = (T.x * V.y - T.y * V.x) / denominator;
-                float u = (T.x * direction.y - T.y * direction.x) / denominator;
-                if (t >= 0.0f && t < closest_t && u >= 0.0f && u <= 1.0f) {
-                    closest_t = t;
-                }
-            }
-        }
-
-        Vector2 hit = center + direction * closest_t;
-        Vector2 extendedHit = hit;
-        if (closest_t < radius - 0.1f) {
-            extendedHit = hit + direction * 24.0f;
-        }
-        tempVertices.push_back({ extendedHit, angle, closest_t });
+    // D. Cast initial rays (already sorted by angle).
+    scratch.tempVertices.clear();
+    scratch.tempVertices.reserve(scratch.uniqueAngles.size());
+    for (float angle : scratch.uniqueAngles) {
+        scratch.tempVertices.push_back(castVisibilityRay(center, angle, radius, scratch.precomp));
     }
-
-    // Sort initial tempVertices by angle
-    std::sort(tempVertices.begin(), tempVertices.end(), [](const TempVertex& a, const TempVertex& b) {
-        return a.angle < b.angle;
-    });
 
     // F. Adaptive Subdivision Step
-    const float MAX_EDGE_LENGTH = 40.0f; // threshold in pixels
-    const int MAX_DEPTH = 3;
+    constexpr float kMaxEdgeLength = 40.0f;
+    constexpr float kMaxEdgeLengthSq = kMaxEdgeLength * kMaxEdgeLength;
+    constexpr int kMaxDepth = 3;
     bool subdivided = true;
     int depth = 0;
 
-    while (subdivided && depth < MAX_DEPTH) {
+    while (subdivided && depth < kMaxDepth) {
         subdivided = false;
-        std::vector<TempVertex> nextVertices;
-        nextVertices.reserve(tempVertices.size() * 2);
+        scratch.nextVertices.clear();
+        scratch.nextVertices.reserve(scratch.tempVertices.size() * 2);
 
-        for (size_t i = 0; i < tempVertices.size(); ++i) {
-            const auto& A = tempVertices[i];
-            const auto& B = tempVertices[(i + 1) % tempVertices.size()];
+        const size_t n = scratch.tempVertices.size();
+        for (size_t i = 0; i < n; ++i) {
+            const auto& A = scratch.tempVertices[i];
+            const auto& B = scratch.tempVertices[(i + 1) % n];
 
-            nextVertices.push_back(A);
+            scratch.nextVertices.push_back(A);
 
-            float dx = B.position.x - A.position.x;
-            float dy = B.position.y - A.position.y;
-            float dist = std::sqrt(dx * dx + dy * dy);
-
-            if (dist > MAX_EDGE_LENGTH) {
+            const float dx = B.position.x - A.position.x;
+            const float dy = B.position.y - A.position.y;
+            if (dx * dx + dy * dy > kMaxEdgeLengthSq) {
                 float angleA = A.angle;
                 float angleB = B.angle;
                 if (angleB < angleA) {
-                    angleB += 2.0f * M_PI;
+                    angleB += kTwoPi;
                 }
-                float midAngle = (angleA + angleB) * 0.5f;
-
-                Vector2 direction(std::cos(midAngle), std::sin(midAngle));
-                float closest_t = radius;
-
-                for (const auto& segment : segments) {
-                    Vector2 SegA = segment.start;
-                    Vector2 SegB = segment.end;
-                    Vector2 T = SegA - center;
-                    Vector2 V = SegB - SegA;
-
-                    float denominator = direction.x * V.y - direction.y * V.x;
-                    if (std::abs(denominator) > 1e-6f) {
-                        float t = (T.x * V.y - T.y * V.x) / denominator;
-                        float u = (T.x * direction.y - T.y * direction.x) / denominator;
-                        if (t >= 0.0f && t < closest_t && u >= 0.0f && u <= 1.0f) {
-                            closest_t = t;
-                        }
-                    }
-                }
-
-                Vector2 midPos = center + direction * closest_t;
-                Vector2 extendedMidPos = midPos;
-                if (closest_t < radius - 0.1f) {
-                    extendedMidPos = midPos + direction * 24.0f;
-                }
-                float normMidAngle = std::fmod(midAngle, 2.0f * M_PI);
-                if (normMidAngle < 0.0f) normMidAngle += 2.0f * M_PI;
-
-                nextVertices.push_back({ extendedMidPos, normMidAngle, closest_t });
+                const float midAngle = wrapAngle0ToTwoPi((angleA + angleB) * 0.5f);
+                scratch.nextVertices.push_back(
+                    castVisibilityRay(center, midAngle, radius, scratch.precomp));
                 subdivided = true;
             }
         }
-        tempVertices = std::move(nextVertices);
+        scratch.tempVertices.swap(scratch.nextVertices);
         depth++;
     }
 
-    // Sort strictly clockwise/counter-clockwise relative to center
-    std::sort(tempVertices.begin(), tempVertices.end(), [&center](const TempVertex& a, const TempVertex& b) {
-        return std::atan2(a.position.y - center.y, a.position.x - center.x) < std::atan2(b.position.y - center.y, b.position.x - center.x);
-    });
+    // Sort by precomputed ray angle (matches atan2 order without O(V log V) trig calls).
+    std::sort(scratch.tempVertices.begin(), scratch.tempVertices.end(),
+              [](const TempVertex& a, const TempVertex& b) {
+                  return a.angle < b.angle;
+              });
 
     // Collect final sorted vertices and precalculate attenuation based on original unextended distance
-    std::vector<Vector2> finalVertices;
-    std::vector<float> finalAttenuations;
-    finalVertices.reserve(tempVertices.size());
-    finalAttenuations.reserve(tempVertices.size());
-    for (const auto& tv : tempVertices) {
-        finalVertices.push_back(tv.position);
-        float ratio = tv.originalDist / radius;
-        if (ratio > 1.0f) ratio = 1.0f;
-        float att = 1.0f - ratio;
-        finalAttenuations.push_back(att * att);
-    }
-
     VisibilityPolygon polygon;
-    polygon.vertices = std::move(finalVertices);
-    polygon.attenuations = std::move(finalAttenuations);
+    polygon.vertices.reserve(scratch.tempVertices.size());
+    polygon.attenuations.reserve(scratch.tempVertices.size());
+    const float invRadius = (radius > 1e-6f) ? (1.0f / radius) : 0.0f;
+    for (const auto& tv : scratch.tempVertices) {
+        polygon.vertices.push_back(tv.position);
+        float ratio = tv.originalDist * invRadius;
+        if (ratio > 1.0f) ratio = 1.0f;
+        const float att = 1.0f - ratio;
+        polygon.attenuations.push_back(att * att);
+    }
     return polygon;
 }
 

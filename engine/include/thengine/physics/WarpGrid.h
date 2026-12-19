@@ -134,6 +134,8 @@ private:
   std::vector<WarpGridNode> m_nodes;
   int m_cols = 0;
   int m_rows = 0;
+  float m_restDx = 0.0f;
+  float m_restDy = 0.0f;
   float m_gridAlpha = 1.0f;
 
   [[nodiscard]] int index(int col, int row) const {

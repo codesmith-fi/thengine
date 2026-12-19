@@ -34,6 +34,8 @@ void WarpGrid::rebuild(Vector2 origin, Vector2 size, int cols, int rows) {
 
   const float dx = size.x / static_cast<float>(m_cols - 1);
   const float dy = size.y / static_cast<float>(m_rows - 1);
+  m_restDx = std::abs(dx);
+  m_restDy = std::abs(dy);
 
   for (int r = 0; r < m_rows; ++r) {
     for (int c = 0; c < m_cols; ++c) {
@@ -57,15 +59,14 @@ const WarpGridNode &WarpGrid::at(int col, int row) const {
 void WarpGrid::applyNeighborSprings(float frameScale) {
   // Process right and down edges once; apply equal-and-opposite forces via
   // velocity impulses (mass = 1) so deformation spreads as a wave.
-  auto springImpulse = [this, frameScale](WarpGridNode &a, WarpGridNode &b) {
+  auto springImpulse = [this, frameScale](WarpGridNode &a, WarpGridNode &b,
+                                          float restLen) {
+    if (restLen < kEpsilon) {
+      return;
+    }
     Vector2 delta = b.position - a.position;
     const float currentLen = delta.length();
     if (currentLen < kEpsilon) {
-      return;
-    }
-    const Vector2 rest = b.basePos - a.basePos;
-    const float restLen = rest.length();
-    if (restLen < kEpsilon) {
       return;
     }
     const Vector2 dir = delta / currentLen;
@@ -84,10 +85,10 @@ void WarpGrid::applyNeighborSprings(float frameScale) {
     for (int c = 0; c < m_cols; ++c) {
       WarpGridNode &n = at(c, r);
       if (c + 1 < m_cols) {
-        springImpulse(n, at(c + 1, r));
+        springImpulse(n, at(c + 1, r), m_restDx);
       }
       if (r + 1 < m_rows) {
-        springImpulse(n, at(c, r + 1));
+        springImpulse(n, at(c, r + 1), m_restDy);
       }
     }
   }
@@ -139,6 +140,8 @@ void WarpGrid::applyGravitationalWell(Vector2 center, float mass,
   constexpr float kWellGain = 2.8f;
   const float rMin = std::max(wellRMin, kEpsilon);
   const float rMinSq = rMin * rMin;
+  const float softMax = std::sqrt(radiusSq + rMinSq);
+  const float invSoftSpan = 1.0f / std::max(softMax - rMin, kEpsilon);
 
   for (auto &n : m_nodes) {
     Vector2 delta = center - n.position;
@@ -146,10 +149,9 @@ void WarpGrid::applyGravitationalWell(Vector2 center, float mass,
     if (distSq > radiusSq) {
       continue;
     }
-    // Plummer softening: bounded pull near the center (no yarn-ball collapse).
+    // Plummer softening: bounded pull near the center (single sqrt).
     const float softDist = std::sqrt(distSq + rMinSq);
-    const float dist = std::sqrt(std::max(distSq, kEpsilon * kEpsilon));
-    const float falloff = 1.0f - dist / radius;
+    const float falloff = std::max(0.0f, 1.0f - (softDist - rMin) * invSoftSpan);
     const float strength = mass * kWellGain * falloff * falloff;
     n.velocity += (delta / softDist) * strength;
   }
@@ -262,6 +264,8 @@ void WarpGrid::settleWellNear(Vector2 center, float depth, float radius) {
   const float radiusSq = radius * radius;
   const float rMin = std::max(wellRMin, kEpsilon);
   const float rMinSq = rMin * rMin;
+  const float softMax = std::sqrt(radiusSq + rMinSq);
+  const float invSoftSpan = 1.0f / std::max(softMax - rMin, kEpsilon);
 
   for (auto &n : m_nodes) {
     // Distance from rest pose keeps the dent stable (no chase / oscillation).
@@ -271,8 +275,7 @@ void WarpGrid::settleWellNear(Vector2 center, float depth, float radius) {
       continue;
     }
     const float softDist = std::sqrt(distSq + rMinSq);
-    const float dist = std::sqrt(std::max(distSq, kEpsilon * kEpsilon));
-    const float falloff = 1.0f - dist / radius;
+    const float falloff = std::max(0.0f, 1.0f - (softDist - rMin) * invSoftSpan);
     const float displace = depth * falloff * falloff;
     n.position = n.basePos + (delta / softDist) * displace;
     n.velocity = Vector2(0.0f, 0.0f);
