@@ -133,6 +133,11 @@ endif()
 
 # Headless 3D math / camera / procedural geometry test suite
 if(BUILD_TESTING)
+    add_executable(thengine_input_tests tests/InputTests.cpp)
+    target_link_libraries(thengine_input_tests PRIVATE thengine ${_THENGINE_SDL3_TARGET})
+    target_compile_features(thengine_input_tests PRIVATE cxx_std_20)
+    add_test(NAME thengine_input_tests COMMAND thengine_input_tests)
+
     add_executable(thengine_3d_tests
         tests/Graphics3DTests.cpp
         tests/Physics3DTests.cpp

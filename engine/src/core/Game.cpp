@@ -1,6 +1,7 @@
 #include "thengine/Game.h"
 #include "thengine/Renderer.h"
 #include "thengine/Input.h"
+#include "../input/ControllerState.h"
 #include "thengine/ui/UIManager.h"
 #include "thengine/ui/UIWindow.h"
 
@@ -42,7 +43,10 @@ struct SDLContext {
       LOG_ERROR() << "Failed to initialize SDL3: " << SDL_GetError();
     }
   }
-  ~SDLContext() { SDL_Quit(); }
+  ~SDLContext() {
+    thengine::detail::shutdownControllers();
+    SDL_Quit();
+  }
 };
 
 Game::Game(const std::string &title, int width, int height)

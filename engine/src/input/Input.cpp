@@ -1,5 +1,8 @@
 #include "thengine/Input.h"
 
+#include "ControllerState.h"
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_version.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
@@ -7,10 +10,12 @@
 #include <SDL3/SDL_stdinc.h>
 
 #include <algorithm>
-#include <cmath>
 #include <array>
+#include <atomic>
+#include <cmath>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace thengine {
 
@@ -43,6 +48,8 @@ float s_mouseDeltaY = 0.0f;
 std::string s_textInputThisFrame;
 
 struct GamepadSlot {
+    GamepadType type = GamepadType::Unknown;
+    InputDeviceInfo info;
     SDL_Gamepad* pad = nullptr;
     SDL_JoystickID id = 0;
     bool connected = false;
@@ -235,11 +242,7 @@ void closePad(GamepadSlot& slot) noexcept {
         SDL_CloseGamepad(slot.pad);
         slot.pad = nullptr;
     }
-    slot.id = 0;
-    slot.connected = false;
-    std::memset(slot.buttonsPrev, 0, sizeof(slot.buttonsPrev));
-    std::memset(slot.buttonsCurr, 0, sizeof(slot.buttonsCurr));
-    std::memset(slot.axes, 0, sizeof(slot.axes));
+    slot = {};
 }
 
 void updateKeyboard() noexcept {
@@ -284,48 +287,142 @@ void updateMouse() noexcept {
     s_mouseCurr[static_cast<int>(MouseButton::X2)] = (flags & SDL_BUTTON_X2MASK) != 0;
 }
 
-void updateGamepads() noexcept {
-    for (auto& slot : s_pads) {
-        std::memcpy(slot.buttonsPrev, slot.buttonsCurr, sizeof(slot.buttonsPrev));
-    }
+struct JoystickSlot {
+    SDL_Joystick* device = nullptr;
+    InputDeviceInfo info;
+    std::vector<float> axes;
+    std::vector<Uint8> previous, buttons;
+    std::vector<JoystickHat> hats;
+};
 
+std::vector<JoystickSlot> s_sticks;
+std::atomic_bool s_dirty{true};
+bool s_watching = false;
+
+// SDL may deliver watches on a worker thread. Only change handles at frame boundaries.
+bool SDLCALL watchDevices(void*, SDL_Event* event) {
+    switch (event->type) {
+        case SDL_EVENT_JOYSTICK_ADDED:
+        case SDL_EVENT_JOYSTICK_REMOVED:
+        case SDL_EVENT_GAMEPAD_ADDED:
+        case SDL_EVENT_GAMEPAD_REMOVED:
+        case SDL_EVENT_GAMEPAD_REMAPPED:
+            s_dirty = true;
+            break;
+    }
+    return true;
+}
+
+GamepadType family(SDL_Gamepad* pad) noexcept {
+    switch (SDL_GetGamepadType(pad)) {
+        case SDL_GAMEPAD_TYPE_XBOX360:
+        case SDL_GAMEPAD_TYPE_XBOXONE: return GamepadType::Xbox;
+        case SDL_GAMEPAD_TYPE_PS3:
+        case SDL_GAMEPAD_TYPE_PS4:
+        case SDL_GAMEPAD_TYPE_PS5: return GamepadType::PlayStation;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+        case SDL_GAMEPAD_TYPE_GAMECUBE:
+#endif
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return GamepadType::Nintendo;
+        default: return GamepadType::Unknown;
+    }
+}
+
+InputDeviceInfo describe(SDL_Joystick* device, SDL_Gamepad* pad = nullptr) {
+    InputDeviceInfo info;
+    info.type = pad ? InputDeviceType::Gamepad : InputDeviceType::Joystick;
+    if (auto name = pad ? SDL_GetGamepadName(pad) : SDL_GetJoystickName(device)) info.name = name;
+    if (auto serial = SDL_GetJoystickSerial(device)) info.serial = serial;
+    char guid[33]{};
+    SDL_GUIDToString(SDL_GetJoystickGUID(device), guid, sizeof(guid));
+    info.guid = guid;
+    info.vendorId = SDL_GetJoystickVendor(device);
+    info.productId = SDL_GetJoystickProduct(device);
+    info.axisCount = std::max(0, SDL_GetNumJoystickAxes(device));
+    info.buttonCount = std::max(0, SDL_GetNumJoystickButtons(device));
+    info.hatCount = std::max(0, SDL_GetNumJoystickHats(device));
+    return info;
+}
+
+void refreshDevices() {
     int count = 0;
-    SDL_JoystickID* ids = SDL_GetGamepads(&count);
-    if (!ids) {
-        for (auto& slot : s_pads) {
-            closePad(slot);
-        }
-        return;
-    }
+    auto ids = SDL_GetJoysticks(&count);
+    if (!ids) s_dirty = true;
 
-    const int n = std::min(count, Input::MaxGamepads);
+    std::erase_if(s_sticks, [](auto& stick) {
+        if (SDL_JoystickConnected(stick.device) && !SDL_IsGamepad(SDL_GetJoystickID(stick.device)))
+            return false;
+        SDL_CloseJoystick(stick.device);
+        return true;
+    });
 
-    // Close pads that are no longer present or moved slots.
-    for (int i = 0; i < Input::MaxGamepads; ++i) {
-        if (!s_pads[i].connected) {
+    int n = 0;
+    for (int i = 0; ids && i < count; ++i) {
+        const auto id = ids[i];
+        if (SDL_IsGamepad(id)) {
+            if (n >= Input::MaxGamepads) continue;
+            // Keep the original SDL enumeration order and carry button history across moves.
+            for (int j = n; j < Input::MaxGamepads; ++j) {
+                if (s_pads[j].id == id) {
+                    std::swap(s_pads[n], s_pads[j]);
+                    break;
+                }
+            }
+            auto& slot = s_pads[n++];
+            if (slot.id != id) {
+                closePad(slot);
+                slot.pad = SDL_OpenGamepad(id);
+                if (!slot.pad) {
+                    s_dirty = true;
+                    continue;
+                }
+                slot.id = id;
+                slot.connected = true;
+            }
+            slot.type = family(slot.pad);
+            slot.info = describe(SDL_GetGamepadJoystick(slot.pad), slot.pad);
             continue;
         }
-        bool stillPresent = false;
-        if (i < n && ids[i] == s_pads[i].id) {
-            stillPresent = true;
+        if (std::any_of(s_sticks.begin(), s_sticks.end(), [id](const auto& stick) {
+            return SDL_GetJoystickID(stick.device) == id;
+        })) continue;
+
+        auto device = SDL_OpenJoystick(id);
+        if (!device) continue;
+        auto& stick = s_sticks.emplace_back();
+        stick.device = device;
+        stick.info = describe(device);
+        stick.axes.resize(stick.info.axisCount);
+        stick.buttons.resize(stick.info.buttonCount);
+        stick.previous.resize(stick.info.buttonCount);
+        stick.hats.resize(stick.info.hatCount);
+    }
+    SDL_free(ids);
+    for (int i = n; i < Input::MaxGamepads; ++i) closePad(s_pads[i]);
+}
+
+void updateControllers() noexcept {
+    if (!s_watching) s_watching = SDL_AddEventWatch(watchDevices, nullptr);
+    if (!s_watching || s_dirty.exchange(false)) refreshDevices();
+
+    for (auto& stick : s_sticks) {
+        stick.previous.swap(stick.buttons);
+        for (int i = 0; i < stick.info.buttonCount; ++i)
+            stick.buttons[i] = SDL_GetJoystickButton(stick.device, i);
+        for (int i = 0; i < stick.info.axisCount; ++i) {
+            const auto raw = SDL_GetJoystickAxis(stick.device, i);
+            stick.axes[i] = raw / (raw < 0 ? 32768.0f : 32767.0f);
         }
-        if (!stillPresent || !SDL_GamepadConnected(s_pads[i].pad)) {
-            closePad(s_pads[i]);
-        }
+        for (int i = 0; i < stick.info.hatCount; ++i)
+            stick.hats[i] = static_cast<JoystickHat>(SDL_GetJoystickHat(stick.device, i));
     }
 
-    for (int i = 0; i < n; ++i) {
-        GamepadSlot& slot = s_pads[i];
-        if (!slot.connected || slot.id != ids[i]) {
-            closePad(slot);
-            slot.pad = SDL_OpenGamepad(ids[i]);
-            if (!slot.pad) {
-                continue;
-            }
-            slot.id = ids[i];
-            slot.connected = true;
-        }
-
+    for (auto& slot : s_pads) {
+        if (!slot.connected) continue;
+        std::memcpy(slot.buttonsPrev, slot.buttonsCurr, sizeof(slot.buttonsPrev));
         for (int b = 0; b < kGamepadButtonCount; ++b) {
             const SDL_GamepadButton sdlBtn = toSdlGamepadButton(static_cast<GamepadButton>(b));
             slot.buttonsCurr[b] = SDL_GetGamepadButton(slot.pad, sdlBtn);
@@ -339,14 +436,88 @@ void updateGamepads() noexcept {
         }
     }
 
-    for (int i = n; i < Input::MaxGamepads; ++i) {
-        closePad(s_pads[i]);
-    }
-
-    SDL_free(ids);
 }
 
 } // namespace
+
+void detail::shutdownControllers() noexcept {
+    if (s_watching) SDL_RemoveEventWatch(watchDevices, nullptr);
+    s_watching = false;
+    s_dirty = true;
+    for (auto& pad : s_pads) closePad(pad);
+    for (auto& stick : s_sticks) SDL_CloseJoystick(stick.device);
+    s_sticks.clear();
+}
+
+GamepadType Input::getGamepadType(int index) noexcept {
+    return isGamepadConnected(index) ? s_pads[index].type : GamepadType::Unknown;
+}
+
+std::string_view Input::getGamepadButtonName(GamepadButton button, int index) noexcept {
+    if (!isValidGamepadButton(button)) return {};
+    static constexpr std::string_view generic[] = {
+        "South", "East", "West", "North", "Back", "Guide", "Start", "Left Stick", "Right Stick",
+        "Left Shoulder", "Right Shoulder", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right"
+    };
+    static_assert(std::size(generic) == kGamepadButtonCount);
+    static constexpr std::string_view xbox[] = {"A", "B", "X", "Y", "LB", "RB"};
+    static constexpr std::string_view playStation[] = {"CROSS", "CIRCLE", "SQUARE", "TRIANGLE", "L1", "R1"};
+    static constexpr std::string_view nintendo[] = {"B", "A", "Y", "X", "L", "R"};
+    const int b = static_cast<int>(button);
+    int label = b;
+    if (button == GamepadButton::LeftShoulder) label = 4;
+    else if (button == GamepadButton::RightShoulder) label = 5;
+    else if (b >= 4) return generic[b];
+
+    switch (getGamepadType(index)) {
+        case GamepadType::Xbox: return xbox[label];
+        case GamepadType::PlayStation: return playStation[label];
+        case GamepadType::Nintendo: return nintendo[label];
+        default: return generic[b];
+    }
+}
+
+std::string_view Input::getGamepadName(int index) noexcept {
+    if (!isGamepadConnected(index)) return {};
+    return s_pads[index].info.name;
+}
+
+InputDeviceInfo Input::getGamepadInfo(int index) {
+    return isGamepadConnected(index) ? s_pads[index].info : InputDeviceInfo{};
+}
+
+int Input::getJoystickCount() noexcept {
+    return static_cast<int>(s_sticks.size());
+}
+
+static const InputDeviceInfo& stickInfo(int index) noexcept {
+    static const InputDeviceInfo empty;
+    return index >= 0 && index < Input::getJoystickCount() ? s_sticks[index].info : empty;
+}
+
+InputDeviceInfo Input::getJoystickInfo(int index) { return stickInfo(index); }
+std::string_view Input::getJoystickName(int index) noexcept { return stickInfo(index).name; }
+int Input::getJoystickAxisCount(int index) noexcept { return stickInfo(index).axisCount; }
+int Input::getJoystickButtonCount(int index) noexcept { return stickInfo(index).buttonCount; }
+int Input::getJoystickHatCount(int index) noexcept { return stickInfo(index).hatCount; }
+
+float Input::getJoystickAxis(int axis, int index) noexcept {
+    if (axis < 0 || axis >= getJoystickAxisCount(index)) return 0.0f;
+    return s_sticks[index].axes[axis];
+}
+
+bool Input::isJoystickButtonPressed(int button, int index) noexcept {
+    return button >= 0 && button < getJoystickButtonCount(index) && s_sticks[index].buttons[button];
+}
+
+bool Input::isJoystickButtonJustPressed(int button, int index) noexcept {
+    return isJoystickButtonPressed(button, index) && !s_sticks[index].previous[button];
+}
+
+JoystickHat Input::getJoystickHat(int hat, int index) noexcept {
+    if (hat < 0 || hat >= getJoystickHatCount(index)) return JoystickHat::Centered;
+    return s_sticks[index].hats[hat];
+}
 
 void Input::beginFrame() noexcept {
     clearMouseWheelDelta();
@@ -354,7 +525,7 @@ void Input::beginFrame() noexcept {
     clearTextInput();
     updateKeyboard();
     updateMouse();
-    updateGamepads();
+    updateControllers();
 }
 
 void Input::appendTextInput(std::string_view utf8) noexcept {

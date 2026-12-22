@@ -16,7 +16,7 @@ Back to: [API Index](README.md)
 | `ActiveRenderObject` | `thengine/core/ActiveRenderObject.h` | `Current` | Optional toggleable update/render participant (non-modal by default). |
 | `Entity` | `thengine/Entity.h` | `Current` | Abstract 2D game entity with position, scale, and rotation. |
 | `ContentManager` | `thengine/ContentManager.h` | `Current` | Path-keyed asset loader and `std::shared_ptr` cache. |
-| `Input` | `thengine/Input.h` | `Current` | Static, SDL-free input facade for keyboard, mouse, UTF-8 text input, and up to 4 gamepads. |
+| `Input` | `thengine/Input.h` | `Current` | Static, SDL-free input facade for keyboard, mouse, UTF-8 text input, up to 4 gamepads, and native joysticks. |
 | `FpsCounter` | `thengine/FpsCounter.h` | `Current` | Sliding-interval frames-per-second counter. |
 | `DebugLogger` | `thengine/DebugLogger.h` | `Current` | Thread-safe RAII stream logger writing to `std::cerr` (`LOG_DEBUG`/`INFO`/`WARN`/`ERROR`). |
 | `ActiveObject` | `thengine/ActiveObject.h` | `[[deprecated]]` | Legacy abstract `update(float)` interface. Replacement: `GameStateLayer` / `Entity` / `ui::UIComponent`. |
@@ -40,6 +40,13 @@ Back to: [API Index](README.md)
   - Mouse: `isMouseButtonPressed`/`JustPressed`/`JustReleased`, `getMousePosition`, `getMouseWheelDelta`, `getMouseDelta`, `setMousePixelScale`.
   - Text: `textInputThisFrame()`, `clearTextInput()` (cleared at `beginFrame()`).
   - Gamepad (`MaxGamepads = 4`): `isGamepadConnected`, `isGamepadButtonPressed`/`JustPressed`/`JustReleased`, `getGamepadAxis` (sticks in `[-1, 1]` with deadzone, triggers in `[0, 1]`).
+  - Gamepad prompts: `getGamepadType(index)` returns `GamepadType::Xbox`, `PlayStation`, `Nintendo` or `Unknown`. Pass the existing positional buttons to `getGamepadButtonName(button, index)`. For example, `GamepadButton::A` is always south and displays A, CROSS, B or South respectively. Shoulders use LB/RB, L1/R1, L/R or generic labels.
+  - Joysticks: enumerate `0 .. getJoystickCount() - 1`. SDL-mapped gamepads are excluded, even beyond the four gamepad slots. Each unmapped device (stick, throttle, pedals etc.) has independent `getJoystickAxisCount`, `getJoystickButtonCount` and `getJoystickHatCount` values. All device and control indices start at zero. Device indices default to 0.
+  - `getJoystickAxis(axis, index)` normalizes to `[-1, 1]` without a deadzone or calibration. `isJoystickButtonPressed(button, index)` reports held state and `isJoystickButtonJustPressed(button, index)` reports the first pressed frame. Buttons above 31 work identically.
+  - `getJoystickHat(hat, index)` returns `JoystickHat` with Centered (0), Up (1), Right (2), Down (4), Left (8) or their diagonal combinations RightUp (3), RightDown (6), LeftDown (12), LeftUp (9).
+  - `getGamepadName` and `getJoystickName` return views. Copy text before the next frame if retaining it. `getGamepadInfo` and `getJoystickInfo` return owned `InputDeviceInfo` snapshots containing type, name, guid, serial, vendorId, productId and physical axisCount, buttonCount and hatCount. Gamepad controls still use the mapped enums.
+  - Hotplug changes are applied at frame boundaries. Recheck indices after device changes. Match profiles by GUID and vendor/product IDs plus serial when available. Identical units without a serial may require manual selection. Missing serials are empty and unavailable IDs are zero.
+  - Invalid indices return neutral values (false, zero, centered, empty names or unknown device info). Valid gamepad buttons still have generic labels without a connected pad.
 - **`DebugLogger`** (`DebugLogLevel`: `EDEBUG=-1`, `EINFO=0`, `EWARN=1`, `EERROR=2`):
   - Macros: `LOG()`, `LOG_DEBUG()`, `LOG_INFO()`, `LOG_WARN()`, `LOG_ERROR()` (and `*_NT()` without timestamps). `EDEBUG` is a no-op unless `g_verboseDebugLog = true`.
 

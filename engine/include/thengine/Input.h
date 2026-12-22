@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -84,6 +85,21 @@ enum class MouseButton {
     Count
 };
 
+enum class GamepadType { Unknown, Xbox, PlayStation, Nintendo };
+enum class InputDeviceType { Unknown, Gamepad, Joystick };
+
+struct InputDeviceInfo {
+    InputDeviceType type = InputDeviceType::Unknown;
+    std::string name, guid, serial;
+    std::uint16_t vendorId = 0, productId = 0;
+    int axisCount = 0, buttonCount = 0, hatCount = 0;
+};
+
+enum class JoystickHat : std::uint8_t {
+    Centered = 0, Up = 1, Right = 2, Down = 4, Left = 8,
+    RightUp = 3, RightDown = 6, LeftDown = 12, LeftUp = 9
+};
+
 enum class GamepadButton {
     A,
     B,
@@ -155,12 +171,28 @@ public:
     [[nodiscard]] static const std::string &textInputThisFrame() noexcept;
     static void clearTextInput() noexcept;
 
+    [[nodiscard]] static GamepadType getGamepadType(int index = 0) noexcept;
+    [[nodiscard]] static std::string_view getGamepadButtonName(GamepadButton button, int index = 0) noexcept;
     [[nodiscard]] static bool isGamepadConnected(int index = 0) noexcept;
     [[nodiscard]] static bool isGamepadButtonPressed(GamepadButton button, int index = 0) noexcept;
     [[nodiscard]] static bool isGamepadButtonJustPressed(GamepadButton button, int index = 0) noexcept;
     [[nodiscard]] static bool isGamepadButtonJustReleased(GamepadButton button, int index = 0) noexcept;
     /** Stick axes in [-1, 1] with deadzone; triggers in [0, 1]. */
     [[nodiscard]] static float getGamepadAxis(GamepadAxis axis, int index = 0) noexcept;
+
+    /** Raw joystick axes in [-1, 1], without a deadzone. All indices are zero-based. */
+    [[nodiscard]] static int getJoystickCount() noexcept;
+    [[nodiscard]] static float getJoystickAxis(int axis, int index = 0) noexcept;
+    [[nodiscard]] static bool isJoystickButtonPressed(int button, int index = 0) noexcept;
+    [[nodiscard]] static bool isJoystickButtonJustPressed(int button, int index = 0) noexcept;
+    [[nodiscard]] static JoystickHat getJoystickHat(int hat, int index = 0) noexcept;
+    [[nodiscard]] static int getJoystickAxisCount(int index = 0) noexcept;
+    [[nodiscard]] static int getJoystickButtonCount(int index = 0) noexcept;
+    [[nodiscard]] static int getJoystickHatCount(int index = 0) noexcept;
+    [[nodiscard]] static std::string_view getGamepadName(int index = 0) noexcept;
+    [[nodiscard]] static InputDeviceInfo getGamepadInfo(int index = 0);
+    [[nodiscard]] static std::string_view getJoystickName(int index = 0) noexcept;
+    [[nodiscard]] static InputDeviceInfo getJoystickInfo(int index = 0);
 };
 
 } // namespace thengine
