@@ -33,7 +33,7 @@ Back to: [API Index](README.md)
   - `GameState`: `onEnter()`, `onExit()`, `update(dt) -> bool`, `render()`, `addLayer(shared_ptr<GameStateLayer>)`.
   - `GameStateLayer`: `onAttach()`, `onDetach()`, `update(dt) = 0`, `render() = 0`.
 - **`Entity`**: `update(dt)`, `render(SpriteBatch&) = 0`, `move(Vector2)`, `setPosition/getPosition`, `setScale/getScale`, `setRotation/getRotation`, `rotate(float)`.
-- **`ContentManager`**: `explicit ContentManager(Renderer&)` (non-owning reference), `load<T>(path)` (specializations: `Texture`, `Shader`, `Sound`), `loadFont(path, fontSize, atlasW=512, atlasH=512)`.
+- **`ContentManager`**: `explicit ContentManager(Renderer&)` (non-owning reference), `load<T>(path)` (specializations: `Texture`, `Shader`, `Sound`), `loadFont(path, fontSize, atlasW=512, atlasH=512)`. Font atlas dimensions are initial sizes with a minimum of 1024 per side. If packing fails, the shorter side doubles up to 4096 pixels per side. Larger explicit dimensions are retained. Loading returns `nullptr` if packing or texture creation fails.
 - **`Input`** (`Key`, `MouseButton`, `GamepadButton`, `GamepadAxis`):
   - Static facade (`Input::handle()` returns a process-lifetime reference for APIs taking `Input&`).
   - Keyboard: `isKeyPressed`, `isKeyJustPressed`, `isKeyJustReleased`, `keyName(Key)`.

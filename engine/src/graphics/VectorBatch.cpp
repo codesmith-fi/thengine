@@ -66,6 +66,19 @@ uint32_t toUpperGlyphCodepoint(uint32_t cp) noexcept {
   if (cp >= 0x00E0u && cp <= 0x00FEu && cp != 0x00F7u) {
     return cp - 0x20u;
   }
+  if (cp == 0x00FFu) {
+    return 0x0178u; // ÿ -> Ÿ
+  }
+  if ((cp >= 0x0101u && cp <= 0x012Fu && (cp & 1u) == 1u) ||
+      (cp >= 0x0133u && cp <= 0x0137u && (cp & 1u) == 1u) ||
+      (cp >= 0x013Au && cp <= 0x0148u && (cp & 1u) == 0u) ||
+      (cp >= 0x014Bu && cp <= 0x0177u && (cp & 1u) == 1u) ||
+      (cp >= 0x017Au && cp <= 0x017Eu && (cp & 1u) == 0u)) {
+    return cp - 1u;
+  }
+  if (cp == 0x0131u) {
+    return 'I'; // ı -> I
+  }
   return cp;
 }
 
@@ -653,6 +666,488 @@ std::span<const GlyphStroke> getGlyphStrokes(uint32_t rawCodepoint) {
             {0.12f, 0.84f, 0.88f, 0.84f},
             {0.50f, 0.84f, 0.50f, 0.95f},
             {0.50f, 0.95f, 0.36f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x00C0u: // À
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.34f, 0.00f, 0.60f, 0.14f},
+            {0.10f, 1.00f, 0.50f, 0.22f},
+            {0.50f, 0.22f, 0.90f, 1.00f},
+            {0.26f, 0.70f, 0.74f, 0.70f}};
+      return kStrokes;
+    }
+  case 0x00C1u: // Á
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.10f, 1.00f, 0.50f, 0.22f},
+            {0.50f, 0.22f, 0.90f, 1.00f},
+            {0.26f, 0.70f, 0.74f, 0.70f}};
+      return kStrokes;
+    }
+  case 0x00C2u: // Â
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.14f, 0.50f, 0.00f},
+            {0.50f, 0.00f, 0.68f, 0.14f},
+            {0.10f, 1.00f, 0.50f, 0.22f},
+            {0.50f, 0.22f, 0.90f, 1.00f},
+            {0.26f, 0.70f, 0.74f, 0.70f}};
+      return kStrokes;
+    }
+  case 0x00C3u: // Ã
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.20f, 0.10f, 0.38f, 0.02f},
+            {0.38f, 0.02f, 0.62f, 0.10f},
+            {0.62f, 0.10f, 0.80f, 0.02f},
+            {0.10f, 1.00f, 0.50f, 0.22f},
+            {0.50f, 0.22f, 0.90f, 1.00f},
+            {0.26f, 0.70f, 0.74f, 0.70f}};
+      return kStrokes;
+    }
+  case 0x00C6u: // Æ
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.08f, 1.00f, 0.48f, 0.04f},
+            {0.48f, 0.04f, 0.48f, 1.00f},
+            {0.22f, 0.56f, 0.48f, 0.56f},
+            {0.48f, 0.04f, 0.92f, 0.04f},
+            {0.48f, 0.52f, 0.84f, 0.52f},
+            {0.48f, 1.00f, 0.92f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x00CAu: // Ê
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.14f, 0.50f, 0.00f},
+            {0.50f, 0.00f, 0.68f, 0.14f},
+            {0.88f, 0.22f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.12f, 0.60f, 0.68f, 0.60f}};
+      return kStrokes;
+    }
+  case 0x00CBu: // Ë
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.28f, 0.02f, 0.34f, 0.08f},
+            {0.66f, 0.02f, 0.72f, 0.08f},
+            {0.88f, 0.22f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.12f, 0.60f, 0.68f, 0.60f}};
+      return kStrokes;
+    }
+  case 0x00CCu: // Ì
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.34f, 0.00f, 0.60f, 0.14f},
+            {0.25f, 0.22f, 0.75f, 0.22f},
+            {0.50f, 0.22f, 0.50f, 1.00f},
+            {0.25f, 1.00f, 0.75f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x00CDu: // Í
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.25f, 0.22f, 0.75f, 0.22f},
+            {0.50f, 0.22f, 0.50f, 1.00f},
+            {0.25f, 1.00f, 0.75f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x00CEu: // Î
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.14f, 0.50f, 0.00f},
+            {0.50f, 0.00f, 0.68f, 0.14f},
+            {0.25f, 0.22f, 0.75f, 0.22f},
+            {0.50f, 0.22f, 0.50f, 1.00f},
+            {0.25f, 1.00f, 0.75f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x00CFu: // Ï
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.28f, 0.02f, 0.34f, 0.08f},
+            {0.66f, 0.02f, 0.72f, 0.08f},
+            {0.25f, 0.22f, 0.75f, 0.22f},
+            {0.50f, 0.22f, 0.50f, 1.00f},
+            {0.25f, 1.00f, 0.75f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x00D0u: // Ð
+  case 0x0110u: // Đ
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.18f, 0.00f, 0.62f, 0.00f},
+            {0.62f, 0.00f, 0.88f, 0.25f},
+            {0.88f, 0.25f, 0.88f, 0.75f},
+            {0.88f, 0.75f, 0.62f, 1.00f},
+            {0.62f, 1.00f, 0.18f, 1.00f},
+            {0.18f, 1.00f, 0.18f, 0.00f},
+            {0.04f, 0.50f, 0.44f, 0.50f}};
+      return kStrokes;
+    }
+  case 0x00D2u: // Ò
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.34f, 0.00f, 0.60f, 0.14f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x00D3u: // Ó
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x00D4u: // Ô
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.14f, 0.50f, 0.00f},
+            {0.50f, 0.00f, 0.68f, 0.14f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x00D5u: // Õ
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.18f, 0.10f, 0.38f, 0.02f},
+            {0.38f, 0.02f, 0.62f, 0.10f},
+            {0.62f, 0.10f, 0.82f, 0.02f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x00D8u: // Ø
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.14f, 0.06f, 0.86f, 0.06f},
+            {0.86f, 0.06f, 0.86f, 0.94f},
+            {0.86f, 0.94f, 0.14f, 0.94f},
+            {0.14f, 0.94f, 0.14f, 0.06f},
+            {0.06f, 1.00f, 0.94f, 0.00f}};
+      return kStrokes;
+    }
+  case 0x00D9u: // Ù
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.34f, 0.00f, 0.60f, 0.14f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.88f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x00DAu: // Ú
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.88f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x00DBu: // Û
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.14f, 0.50f, 0.00f},
+            {0.50f, 0.00f, 0.68f, 0.14f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.88f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x00DDu: // Ý
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.12f, 0.22f, 0.50f, 0.60f},
+            {0.88f, 0.22f, 0.50f, 0.60f},
+            {0.50f, 0.60f, 0.50f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x00DEu: // Þ
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.20f, 0.00f, 0.20f, 1.00f},
+            {0.20f, 0.24f, 0.78f, 0.24f},
+            {0.78f, 0.24f, 0.78f, 0.72f},
+            {0.78f, 0.72f, 0.20f, 0.72f}};
+      return kStrokes;
+    }
+  case 0x00DFu: // ß (uppercase fallback rendered as sharp-s shape)
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.18f, 1.00f, 0.18f, 0.18f},
+            {0.18f, 0.18f, 0.42f, 0.02f},
+            {0.42f, 0.02f, 0.72f, 0.14f},
+            {0.72f, 0.14f, 0.52f, 0.44f},
+            {0.52f, 0.44f, 0.82f, 0.64f},
+            {0.82f, 0.64f, 0.62f, 0.96f},
+            {0.62f, 0.96f, 0.36f, 0.90f}};
+      return kStrokes;
+    }
+  case 0x0104u: // Ą
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.10f, 0.86f, 0.50f, 0.02f},
+            {0.50f, 0.02f, 0.90f, 0.86f},
+            {0.26f, 0.58f, 0.74f, 0.58f},
+            {0.82f, 0.86f, 0.72f, 1.00f},
+            {0.72f, 1.00f, 0.92f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x0106u: // Ć
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.88f, 0.22f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x010Cu: // Č
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.00f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.68f, 0.00f},
+            {0.88f, 0.22f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x010Eu: // Ď
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.00f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.68f, 0.00f},
+            {0.12f, 0.22f, 0.62f, 0.22f},
+            {0.62f, 0.22f, 0.88f, 0.42f},
+            {0.88f, 0.42f, 0.88f, 0.80f},
+            {0.88f, 0.80f, 0.62f, 1.00f},
+            {0.62f, 1.00f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x0118u: // Ę
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.88f, 0.04f, 0.12f, 0.04f},
+            {0.12f, 0.04f, 0.12f, 0.84f},
+            {0.12f, 0.84f, 0.88f, 0.84f},
+            {0.12f, 0.44f, 0.68f, 0.44f},
+            {0.78f, 0.84f, 0.68f, 1.00f},
+            {0.68f, 1.00f, 0.90f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x011Au: // Ě
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.00f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.68f, 0.00f},
+            {0.88f, 0.22f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.12f, 0.60f, 0.68f, 0.60f}};
+      return kStrokes;
+    }
+  case 0x011Eu: // Ğ
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.30f, 0.02f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.70f, 0.02f},
+            {0.88f, 0.22f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.88f, 0.62f},
+            {0.88f, 0.62f, 0.50f, 0.62f}};
+      return kStrokes;
+    }
+  case 0x0130u: // İ
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.46f, 0.02f, 0.54f, 0.08f},
+            {0.25f, 0.22f, 0.75f, 0.22f},
+            {0.50f, 0.22f, 0.50f, 1.00f},
+            {0.25f, 1.00f, 0.75f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x0141u: // Ł
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.18f, 0.00f, 0.18f, 1.00f},
+            {0.18f, 1.00f, 0.88f, 1.00f},
+            {0.04f, 0.58f, 0.44f, 0.38f}};
+      return kStrokes;
+    }
+  case 0x0143u: // Ń
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.88f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x0147u: // Ň
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.00f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.68f, 0.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.88f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x0150u: // Ő
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.28f, 0.14f, 0.44f, 0.00f},
+            {0.56f, 0.14f, 0.72f, 0.00f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x0158u: // Ř
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.00f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.68f, 0.00f},
+            {0.12f, 1.00f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.88f, 0.58f},
+            {0.88f, 0.58f, 0.12f, 0.58f},
+            {0.46f, 0.58f, 0.88f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x015Au: // Ś
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.88f, 0.22f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.12f, 0.60f},
+            {0.12f, 0.60f, 0.88f, 0.60f},
+            {0.88f, 0.60f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.12f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x015Eu: // Ş
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.88f, 0.04f, 0.12f, 0.04f},
+            {0.12f, 0.04f, 0.12f, 0.44f},
+            {0.12f, 0.44f, 0.88f, 0.44f},
+            {0.88f, 0.44f, 0.88f, 0.84f},
+            {0.88f, 0.84f, 0.12f, 0.84f},
+            {0.50f, 0.84f, 0.50f, 0.95f},
+            {0.50f, 0.95f, 0.36f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x0160u: // Š
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.00f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.68f, 0.00f},
+            {0.88f, 0.22f, 0.12f, 0.22f},
+            {0.12f, 0.22f, 0.12f, 0.60f},
+            {0.12f, 0.60f, 0.88f, 0.60f},
+            {0.88f, 0.60f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.12f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x0162u: // Ţ
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.10f, 0.04f, 0.90f, 0.04f},
+            {0.50f, 0.04f, 0.50f, 0.84f},
+            {0.50f, 0.84f, 0.50f, 0.95f},
+            {0.50f, 0.95f, 0.36f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x0164u: // Ť
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.00f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.68f, 0.00f},
+            {0.10f, 0.22f, 0.90f, 0.22f},
+            {0.50f, 0.22f, 0.50f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x016Eu: // Ů
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.50f, 0.00f, 0.60f, 0.08f},
+            {0.60f, 0.08f, 0.50f, 0.16f},
+            {0.50f, 0.16f, 0.40f, 0.08f},
+            {0.40f, 0.08f, 0.50f, 0.00f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.88f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x0170u: // Ű
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.28f, 0.14f, 0.44f, 0.00f},
+            {0.56f, 0.14f, 0.72f, 0.00f},
+            {0.12f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f},
+            {0.88f, 1.00f, 0.88f, 0.22f}};
+      return kStrokes;
+    }
+  case 0x0178u: // Ÿ
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.28f, 0.02f, 0.34f, 0.08f},
+            {0.66f, 0.02f, 0.72f, 0.08f},
+            {0.12f, 0.22f, 0.50f, 0.60f},
+            {0.88f, 0.22f, 0.50f, 0.60f},
+            {0.50f, 0.60f, 0.50f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x0179u: // Ź
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.40f, 0.14f, 0.66f, 0.00f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x017Bu: // Ż
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.46f, 0.02f, 0.54f, 0.08f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f}};
+      return kStrokes;
+    }
+  case 0x017Du: // Ž
+    {
+      static constexpr GlyphStroke kStrokes[] = {
+            {0.32f, 0.00f, 0.50f, 0.14f},
+            {0.50f, 0.14f, 0.68f, 0.00f},
+            {0.12f, 0.22f, 0.88f, 0.22f},
+            {0.88f, 0.22f, 0.12f, 1.00f},
+            {0.12f, 1.00f, 0.88f, 1.00f}};
       return kStrokes;
     }
   default:

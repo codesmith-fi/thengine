@@ -133,6 +133,11 @@ endif()
 
 # Headless 3D math / camera / procedural geometry test suite
 if(BUILD_TESTING)
+    add_executable(thengine_font_atlas_tests tests/FontAtlasTests.cpp)
+    target_link_libraries(thengine_font_atlas_tests PRIVATE thengine)
+    add_test(NAME thengine_font_atlas_tests COMMAND thengine_font_atlas_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/assets/fonts/DejaVuSansMono.ttf")
+
     add_executable(thengine_input_tests tests/InputTests.cpp)
     target_link_libraries(thengine_input_tests PRIVATE thengine ${_THENGINE_SDL3_TARGET})
     target_compile_features(thengine_input_tests PRIVATE cxx_std_20)

@@ -7,7 +7,7 @@
 #include "thengine/Sound.h"
 
 #define STB_TRUETYPE_IMPLEMENTATION
-#include "graphics/stb_truetype.h"
+#include "graphics/FontAtlas.h"
 
 #include <fstream>
 #include <vector>
@@ -87,41 +87,21 @@ std::shared_ptr<SpriteFont> ContentManager::loadFont(const std::string& path, fl
     }
     file.close();
 
-    const int effW = std::max(atlasWidth, 1024);
-    const int effH = std::max(atlasHeight, 1024);
-    std::vector<uint8_t> atlasPixels(static_cast<std::size_t>(effW) * static_cast<std::size_t>(effH), 0);
-
-    stbtt_pack_context packContext;
-    stbtt_packedchar packedChars[256];
-
-    if (!stbtt_PackBegin(&packContext, atlasPixels.data(), effW, effH, 0, 2, nullptr)) {
-        LOG_ERROR() << "Failed to initialize stb_truetype packing context";
+    detail::FontAtlas atlas(atlasWidth, atlasHeight);
+    if (!atlas.pack(ttfBuffer.data(), fontSize)) {
+        LOG_ERROR() << "Failed to pack font " << path << " at size " << fontSize
+                    << " into " << atlas.width << "x" << atlas.height;
         return nullptr;
     }
 
-    stbtt_pack_range range;
-    range.font_size = fontSize;
-    range.first_unicode_codepoint_in_range = 32;
-    range.array_of_unicode_codepoints = nullptr;
-    range.num_chars = 256;
-    range.chardata_for_range = packedChars;
-    range.h_oversample = 2;
-    range.v_oversample = 2;
-
-    if (!stbtt_PackFontRanges(&packContext, ttfBuffer.data(), 0, &range, 1)) {
-        LOG_ERROR() << "Failed to pack font characters";
-        stbtt_PackEnd(&packContext);
-        return nullptr;
-    }
-
-    stbtt_PackEnd(&packContext);
-
+    const int effW = atlas.width;
+    const int effH = atlas.height;
     std::vector<uint8_t> rgbaPixels(static_cast<std::size_t>(effW) * static_cast<std::size_t>(effH) * 4u, 0);
     for (int i = 0; i < effW * effH; ++i) {
         rgbaPixels[i * 4 + 0] = 255;
         rgbaPixels[i * 4 + 1] = 255;
         rgbaPixels[i * 4 + 2] = 255;
-        rgbaPixels[i * 4 + 3] = atlasPixels[i];
+        rgbaPixels[i * 4 + 3] = atlas.pixels[i];
     }
 
     auto texture = Texture::createFromRGBA(
@@ -132,9 +112,9 @@ std::shared_ptr<SpriteFont> ContentManager::loadFont(const std::string& path, fl
     texture->setLinearFilter(true);
 
     std::unordered_map<uint32_t, GlyphInfo> glyphs;
-    for (int i = 0; i < 256; ++i) {
-        uint32_t c = 32 + i;
-        const auto& pc = packedChars[i];
+    for (int i = 0; i < detail::FontAtlas::count; ++i) {
+        uint32_t c = static_cast<uint32_t>(detail::FontAtlas::first + i);
+        const auto& pc = atlas.glyphs[i];
 
         GlyphInfo glyph;
         glyph.sourceRect = Rectangle(
