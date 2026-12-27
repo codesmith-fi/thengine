@@ -73,7 +73,7 @@ Back to: [API Index](README.md)
 | `UdpEndpoint` | `thengine/net/UdpEndpoint.h` | `Current` | IPv4 endpoint (`loopback(port)`, `any(port)`). |
 | `UdpSocket` | `thengine/net/UdpSocket.h` | `Current` | Non-blocking IPv4 UDP socket using caller-owned buffers (`open`, `bind`, `sendTo`, `recvFrom`, `close`). |
 | `NetSession` | `thengine/net/NetSession.h` | `Current` | Peer session slot (`acceptIncoming(seq, tick)` drops duplicates and out-of-order older packets). |
-| `SessionManager`, `SessionRole` | `thengine/net/SessionManager.h` | `Current` (`takeLastData` `[[deprecated]]`) | Multi-session UDP handshake, heartbeat, timeout, and 32-slot RX ring manager. |
+| `SessionManager`, `SessionRole` | `thengine/net/SessionManager.h` | `Current` (`takeLastData` `[[deprecated]]`) | Multi-session UDP handshake, heartbeat, timeout, and 64-slot RX ring manager (one `update()` reads at most 64 datagrams). |
 
 ### Essential Methods (`SessionManager`)
 - `setRole(Host|Client)`, `host(port)`, `connect(server, nowSec)`, `disconnect()`, `close()`, `update(nowSec)`, `sendData(...)`, `broadcastData(...)`, `sendHeartbeats(nowSec)`, `takeNextData(outSid, outReader)`, `handleDatagram(...)`, `activeSessionCount()`, `findSession(sid)`, `isConnected()`.

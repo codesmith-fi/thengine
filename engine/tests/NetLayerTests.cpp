@@ -155,6 +155,26 @@ void testSessionSeqAndTimeout() {
   }
   expectTrue(gotData, "host got client data packet");
 
+  // A burst that arrives between two updates (a late network thread) stays whole.
+  constexpr uint32_t kBurst = 50;
+  for (uint32_t i = 0; i < kBurst; ++i) {
+    expectTrue(client.sendData(
+                     sid, 2 + i, [i](NetStreamWriter &w) { w << i; }, 1.5) == NetResult::Ok,
+               "client burst send");
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  uint32_t burstReceived = 0;
+  for (int i = 0; i < 40 && burstReceived < kBurst; ++i) {
+    host.update(1.5);
+    uint32_t recvSid = 0;
+    NetStreamReader payload;
+    while (host.takeNextData(recvSid, payload)) {
+      ++burstReceived;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  expectTrue(burstReceived == kBurst, "no datagram of a burst is dropped");
+
   // Timeout: freeze client, advance host past timeout
   host.setTimeoutSec(0.05);
   host.update(10.0);

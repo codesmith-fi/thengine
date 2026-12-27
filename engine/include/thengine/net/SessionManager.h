@@ -126,7 +126,10 @@ private:
   double m_heartbeatSec = kDefaultHeartbeatSec;
   double m_connectTimeoutSec = kDefaultConnectTimeoutSec;
 
-  static constexpr std::size_t kPendingDataCapacity = 32;
+  // One update() reads at most this many datagrams, and the pending queue holds
+  // them all, so a consumer that drains after every update loses none.
+  static constexpr std::size_t kMaxDatagramsPerUpdate = 64;
+  static constexpr std::size_t kPendingDataCapacity = kMaxDatagramsPerUpdate;
 
   struct PendingData {
     uint32_t sessionId = 0;

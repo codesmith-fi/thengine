@@ -89,7 +89,7 @@ void SessionManager::update(double nowSec) noexcept {
   }
 
   // Drain RX (bounded per tick to avoid livelock)
-  for (int i = 0; i < 64; ++i) {
+  for (std::size_t i = 0; i < kMaxDatagramsPerUpdate; ++i) {
     std::size_t len = 0;
     UdpEndpoint from{};
     const NetResult rr =
