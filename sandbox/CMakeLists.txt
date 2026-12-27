@@ -2,8 +2,10 @@ set(SANDBOX_SOURCES
     src/main.cpp
     src/SandboxGame.cpp
     src/states/SandboxState.cpp
+    src/states/PostProcessState.cpp
     src/states/layers/SandboxWorldLayer.cpp
     src/states/layers/SandboxHudLayer.cpp
+    src/states/layers/PostProcessLayer.cpp
 )
 
 add_executable(sandbox ${SANDBOX_SOURCES})
@@ -28,8 +30,12 @@ endif()
 
 # Sandbox loads assets relative to the process working directory
 # ("assets/..."). Copy them next to the binary so running from the
-# build tree works without changing CWD.
+# build tree works without changing CWD. Engine shaders go first, so a sandbox
+# file with the same name wins.
 add_custom_command(TARGET sandbox POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/../engine/assets
+        $<TARGET_FILE_DIR:sandbox>/assets
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/assets
         $<TARGET_FILE_DIR:sandbox>/assets

@@ -21,6 +21,7 @@ class Game;
 class ContentManager;
 class RenderTarget;
 class PostProcessBloom;
+class FullscreenPass;
 
 namespace g3d {
 class Mesh3D;
@@ -36,6 +37,7 @@ class Renderer {
   friend class VectorBatch;
   friend class RenderTarget;
   friend class PostProcessBloom;
+  friend class FullscreenPass;
   friend class g3d::Mesh3D;
   friend class g3d::MeshRenderer3D;
 
@@ -106,7 +108,25 @@ public:
   void clearTextures();
 
   // Set active render target texture. Pass nullptr to restore screen target.
+  // The new target is cleared by its first draw. To return to a target whose
+  // contents must survive, use pushRenderTarget() / popRenderTarget().
   void setRenderTarget(std::shared_ptr<Texture> texture);
+
+  /** Active render target texture, or nullptr when drawing to the screen. */
+  [[nodiscard]] std::shared_ptr<Texture> getRenderTarget() const noexcept;
+
+  /**
+   * Save the active target and switch to `texture` (nullptr = screen). Like
+   * setRenderTarget(), the new target is cleared by its first draw.
+   */
+  void pushRenderTarget(std::shared_ptr<Texture> texture);
+
+  /**
+   * Return to the target that was active at the matching pushRenderTarget().
+   * Its contents are kept: it is not cleared again if it was already drawn to.
+   * Pushes left open when the frame ends are unwound by endFrame().
+   */
+  void popRenderTarget();
 
   // Query pixel dimensions of the active render target or swapchain drawable.
   void getActiveTargetPixelSize(int& outW, int& outH) const noexcept;

@@ -22,12 +22,14 @@ constexpr int WINDOW_HEIGHT = 768;
 class SandboxState;
 class SandboxWorldLayer;
 class SandboxHudLayer;
+class PostProcessLayer;
 
 class SandboxGame : public thengine::Game {
 public:
   friend class SandboxState;
   friend class SandboxWorldLayer;
   friend class SandboxHudLayer;
+  friend class PostProcessLayer;
 
   SandboxGame(const std::string &title, int width, int height);
   ~SandboxGame() override;
@@ -58,6 +60,7 @@ private:
   std::shared_ptr<thengine::BasicEffect> m_basicEffect;
   std::shared_ptr<thengine::SpriteFont> m_debugFont;
   thengine::GameStateManager m_stateManager;
+  int m_activeStateId = 0;
   thengine::Camera2D m_camera;
   thengine::FpsCounter m_fpsCounter;
   float m_lightingTime = 0.0f;

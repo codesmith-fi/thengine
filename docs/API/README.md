@@ -49,7 +49,7 @@ flowchart TD
 | Module | File | Contents |
 | --- | --- | --- |
 | **Core & Math** | [core_math.md](core_math.md) | `Game`, state management, `Input`, `ContentManager`, `Entity`, `DebugLogger`, `Event`, `Matrix4x4`, `Quaternion`, `Vector3`, primitives |
-| **Graphics 2D & View** | [graphics_2d.md](graphics_2d.md) | `Renderer`, `SpriteBatch`, `VectorBatch`, `Texture`, `Shader`, `BasicEffect`, `PostProcessBloom`, `WireframeProjector3D`, 2D particles, `Camera2D`, `VisibilitySolver` |
+| **Graphics 2D & View** | [graphics_2d.md](graphics_2d.md) | `Renderer`, `SpriteBatch`, `VectorBatch`, `Texture`, `Shader`, `BasicEffect`, `FullscreenPass`, `PostProcessBloom`, `WireframeProjector3D`, 2D particles, `Camera2D`, `VisibilitySolver` |
 | **Graphics 3D** | [graphics_3d.md](graphics_3d.md) | `thengine::g3d`: `MeshRenderer3D`, `Camera3D`, `Frustum3D`, `Mesh3D`, `Primitives3D`, `InstanceBatch3D`, `Light3D`, `CubeSphereQuadtree`, `ParticleSystem3D`, `Starfield3D` |
 | **UI** | [ui.md](ui.md) | `thengine::ui`: `UIComponent`, `UIVectorFrame`, `UITextLayout`, `NavigableMenu`, `UINonModalDialog`, `UIProgressBar`, `UIFloatingCallout`, notification components |
 | **Systems** | [systems.md](systems.md) | `AudioSystem`/`Sound`, `audio::AudioManager`, Physics 2D, Physics 3D (`thengine::p3d`), Networking (`thengine::net`), `Pathfinder` |

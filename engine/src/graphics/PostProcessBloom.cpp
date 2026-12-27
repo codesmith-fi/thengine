@@ -128,9 +128,9 @@ struct PostProcessBloom::Impl {
   float radialEdgeB = 0.96f;
   float screenDeathBlur = 0.0f;
   float screenDeathFade = 0.0f;
-  SDL_GPUTexture *priorRenderTarget = nullptr;
-  uint32_t priorTargetWidth = 0;
-  uint32_t priorTargetHeight = 0;
+  /** Target active at begin(); null = swapchain. */
+  std::shared_ptr<Texture> priorTarget;
+  bool priorHasCleared = false;
   bool enabled = true;
   bool gravityLensEnabled = false;
   bool blackHoleEffectEnabled = false;
@@ -674,15 +674,10 @@ void PostProcessBloom::begin() {
     return;
   }
 
-  if (Renderer::Impl *ri = m_impl->renderer->m_impl.get()) {
-    m_impl->priorRenderTarget = ri->currentRenderTarget;
-    m_impl->priorTargetWidth = ri->currentTargetWidth;
-    m_impl->priorTargetHeight = ri->currentTargetHeight;
-  } else {
-    m_impl->priorRenderTarget = nullptr;
-    m_impl->priorTargetWidth = 0;
-    m_impl->priorTargetHeight = 0;
-  }
+  // Flush first: pending draws may be what clears the prior target.
+  m_impl->renderer->flush();
+  m_impl->priorTarget = m_impl->renderer->getRenderTarget();
+  m_impl->priorHasCleared = m_impl->renderer->m_hasClearedThisFrame;
 
   m_impl->renderer->setRenderTarget(m_impl->sceneRT->getTexture());
   m_impl->capturing = true;
@@ -748,9 +743,7 @@ bool PostProcessBloom::applyBlackHolePass(const BlackHoleVisualParams &params) {
 
   // Keep subsequent combat draws loading into the scene RT (do not call
   // setRenderTarget — that would clear the BH composite).
-  ri->currentRenderTarget = sceneTex;
-  ri->currentTargetWidth = m_impl->sceneW;
-  ri->currentTargetHeight = m_impl->sceneH;
+  ri->bindTarget(m_impl->sceneRT->getTexture());
   renderer.m_hasClearedThisFrame = true;
   m_impl->blackHoleAppliedThisFrame = true;
   return true;
@@ -799,9 +792,7 @@ bool PostProcessBloom::applyNeutronStarPass(
                          m_impl->neutronStarPipeline, nullptr, nullptr, &pulsarU,
                          sizeof(pulsarU), false, false);
 
-  ri->currentRenderTarget = sceneTex;
-  ri->currentTargetWidth = m_impl->sceneW;
-  ri->currentTargetHeight = m_impl->sceneH;
+  ri->bindTarget(m_impl->sceneRT->getTexture());
   renderer.m_hasClearedThisFrame = true;
   m_impl->neutronStarAppliedThisFrame = true;
   return true;
@@ -845,9 +836,7 @@ bool PostProcessBloom::applyMagnetarPass(const MagnetarVisualParams &params) {
                          m_impl->magnetarPipeline, nullptr, nullptr, &magU,
                          sizeof(magU), false, false);
 
-  ri->currentRenderTarget = sceneTex;
-  ri->currentTargetWidth = m_impl->sceneW;
-  ri->currentTargetHeight = m_impl->sceneH;
+  ri->bindTarget(m_impl->sceneRT->getTexture());
   renderer.m_hasClearedThisFrame = true;
   m_impl->magnetarAppliedThisFrame = true;
   return true;
@@ -898,9 +887,7 @@ bool PostProcessBloom::applyBinaryCelestialPass(
                          m_impl->redGiantPipeline, nullptr, nullptr, &giantU,
                          sizeof(giantU), false, false);
 
-  ri->currentRenderTarget = sceneTex;
-  ri->currentTargetWidth = m_impl->sceneW;
-  ri->currentTargetHeight = m_impl->sceneH;
+  ri->bindTarget(m_impl->sceneRT->getTexture());
   renderer.m_hasClearedThisFrame = true;
 
   NeutronStarVisualParams pulsar = {};
@@ -931,7 +918,12 @@ void PostProcessBloom::end() {
 
   Renderer::Impl *ri = renderer.m_impl.get();
   if (!ri || !ri->cmdBuf || !ri->swapchainTexture || !m_impl->sceneRT) {
-    renderer.setRenderTarget(nullptr);
+    // Nothing was composited: hand the prior target back exactly as it was.
+    if (ri) {
+      ri->bindTarget(std::move(m_impl->priorTarget));
+      renderer.m_hasClearedThisFrame = m_impl->priorHasCleared;
+    }
+    m_impl->priorTarget.reset();
     return;
   }
 
@@ -990,15 +982,11 @@ void PostProcessBloom::end() {
                         ? static_cast<int>(ri->swapchainHeight)
                         : m_impl->sceneH;
 
-  SDL_GPUTexture *destTex = m_impl->priorRenderTarget
-                                ? m_impl->priorRenderTarget
-                                : ri->swapchainTexture;
-  const int destW = m_impl->priorRenderTarget && m_impl->priorTargetWidth > 0
-                        ? static_cast<int>(m_impl->priorTargetWidth)
-                        : swapW;
-  const int destH = m_impl->priorRenderTarget && m_impl->priorTargetHeight > 0
-                        ? static_cast<int>(m_impl->priorTargetHeight)
-                        : swapH;
+  const Texture::Impl *prior =
+      m_impl->priorTarget ? m_impl->priorTarget->m_impl.get() : nullptr;
+  SDL_GPUTexture *destTex = prior ? prior->texture : ri->swapchainTexture;
+  const int destW = prior ? prior->width : swapW;
+  const int destH = prior ? prior->height : swapH;
 
   const bool runDeathBlur = m_impl->screenBlurPipeline &&
                             m_impl->screenDeathBlur > 0.001f && m_impl->lensRT &&
@@ -1058,12 +1046,7 @@ void PostProcessBloom::end() {
                            m_impl->compositePipeline, colorTex, colorTex, &cp,
                            sizeof(cp), true);
     runScreenDeathBlur();
-    ri->currentRenderTarget = m_impl->priorRenderTarget;
-    ri->currentTargetWidth = m_impl->priorTargetWidth;
-    ri->currentTargetHeight = m_impl->priorTargetHeight;
-    m_impl->priorRenderTarget = nullptr;
-    m_impl->priorTargetWidth = 0;
-    m_impl->priorTargetHeight = 0;
+    ri->bindTarget(std::move(m_impl->priorTarget));
     renderer.m_hasClearedThisFrame = true;
     return;
   }
@@ -1148,12 +1131,7 @@ void PostProcessBloom::end() {
   runScreenDeathBlur();
 
   // Restore prior render target (or swapchain) without clearing again
-  ri->currentRenderTarget = m_impl->priorRenderTarget;
-  ri->currentTargetWidth = m_impl->priorTargetWidth;
-  ri->currentTargetHeight = m_impl->priorTargetHeight;
-  m_impl->priorRenderTarget = nullptr;
-  m_impl->priorTargetWidth = 0;
-  m_impl->priorTargetHeight = 0;
+  ri->bindTarget(std::move(m_impl->priorTarget));
   renderer.m_hasClearedThisFrame = true;
 }
 

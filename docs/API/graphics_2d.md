@@ -22,7 +22,7 @@ Back to: [API Index](README.md)
 - **`Renderer`** (`NUM_FRAMES = 3`, `MAX_VERTICES_PER_FRAME = 600000`, owned by `Game`):
   - Frame: `beginFrame`, `endFrame`, `isGraphicsReady`, `clear`, `flush`, `remainingVertexCapacity`.
   - Drawing: `drawBatched`, `drawVectorBatched` (take frozen `Matrix4`).
-  - Targets & display: `setRenderTarget(shared_ptr<Texture>)` (`nullptr` restores swapchain), `getActiveTargetPixelSize`, `copyTextureToActiveColorTarget` (must be called outside an active render pass), `getWindowSizeInPixels`, `setVSync`/`isVSyncEnabled` (`setVSync` between frames), `invalidateSwapchainSize`, `notifySurfaceChanged`.
+  - Targets & display: `setRenderTarget(shared_ptr<Texture>)` (`nullptr` restores swapchain; the first draw clears the new target), `getRenderTarget` (`nullptr` = screen), `pushRenderTarget`/`popRenderTarget` (nested passes: pop returns to the previous target and keeps its contents), `getActiveTargetPixelSize`, `copyTextureToActiveColorTarget` (must be called outside an active render pass), `getWindowSizeInPixels`, `setVSync`/`isVSyncEnabled` (`setVSync` between frames), `invalidateSwapchainSize`, `notifySurfaceChanged`.
   - Registries: `registerTexture`, `getTexture`, `clearTextures`, `registerEffect`.
 - **`Shader`**: `Shader::loadFromFile(renderer, path, numSamplers=-1, numUniformBuffers=-1)` (negative counts use stage defaults: `.vert` 0/1, `.frag` 1/1).
 - **`Texture`**: `getWidth/Height/Path`, `setLinearFilter`/`isLinearFiltered`, `createRenderTarget(renderer, w, h)`, `createFromRGBA(renderer, pixels, w, h, path)` (upload once and cache — never recreate per frame).
@@ -41,6 +41,7 @@ Back to: [API Index](README.md)
 | `SpriteFont` | `thengine/graphics/SpriteFont.h` | `Current` | Bitmap/atlas font (`GlyphInfo`, `getGlyph`, `measureString`). |
 | `VectorBatch` | `thengine/graphics/VectorBatch.h` | `Current` | Untextured 2D vector, polygon, and vector-text batch renderer (`Camera2D`). |
 | `WireframeProjector3D` | `thengine/graphics/WireframeProjector3D.h` | `Current` | CPU 3D-to-2D wireframe and flat-polygon projector drawing into `VectorBatch`. |
+| `FullscreenPass` | `thengine/graphics/FullscreenPass.h` | `Current` | Generic post-processing pass with a custom fragment shader, 1–4 input textures and a uniform block. |
 | `PostProcessBloom` | `thengine/graphics/PostProcessBloom.h` | `Current` / `Frozen` | Full-res capture + 1/4-res bloom chain (core bloom `Current`, game-specific passes `Frozen`). |
 | `Renderer3D` | `thengine/graphics/Renderer3D.h` | `[[deprecated]]` | Legacy CPU-projected 3D quad/billboard renderer. Replacement: `g3d::MeshRenderer3D`. |
 
@@ -51,6 +52,11 @@ Back to: [API Index](README.md)
 - **`VectorBatch`**: `begin(Camera2D)`, `end()`; strokes/shapes: `drawLine`, `drawPolyline` (pointer & vector overloads), `drawCircle`, `drawPoint`, `drawParticle`, `drawArc`, `drawRect`, `fillPieSector`, `fillCircle`, `fillRect`, `drawTriangle`, `fillPolygon`; vector text: `drawVectorGlyph`, `drawVectorText`, `getTextWidth`.
 - **`WireframeProjector3D`**: `setCamera(pos, quat)`, `setPerspective(fovY, nearZ, farZ, vpW, vpH)`, `worldToCamera`, `projectPoint`, `clipAndProjectSegment`, `drawLine3D`, `drawPolyline3D`, `drawFilledPolygon3D`, `drawShadedPolygon3D`, `drawWireBox3D`, `drawWireOctahedron3D`.
   - **Coordinate convention:** right-handed **`+Z` forward** (opposite to `g3d::Camera3D`'s `-Z` forward).
+- **`FullscreenPass`**: `FullscreenPass::create(renderer, fragShader, {blendMode, linearFilter})` at load time (builds a pipeline), then `draw({tex0, ...}, &params, sizeof(params))` per frame.
+  - Draws over the whole active render target; input and target sizes may differ.
+  - Load the shader with its exact counts: `Shader::loadFromFile(renderer, path, numSamplers, numUniformBuffers)`. Inputs: `inUV` at location 0, samplers at `set = 2`, std140 uniform block at `set = 3, binding = 0` (max 4096 bytes).
+  - `draw` returns `false` without drawing if an input is also the active render target.
+  - Example: `sandbox/src/states/layers/PostProcessLayer.cpp`.
 - **`PostProcessBloom`**:
   - Core (`Current`): `setIntensity`, `setBlurSpread`, `setThreshold`, `setEnabled`/`isEnabled`, `wantsSceneCapture()`, `begin()`, `end()`.
   - `Frozen` legacy game passes (do not add new game-specific passes): `setMatrixGlitch`, `setRadialImplosion`, `setScreenDeathFx`, `setGravityLensEnabled`/`setGravityWells`, `applyBlackHolePass`, `applyBinaryCelestialPass`, `applyNeutronStarPass`, `applyMagnetarPass` (and their `*VisualParams`/`GravityLens*` structs).

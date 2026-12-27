@@ -17,6 +17,7 @@ class Shader {
     friend class Renderer;
     friend class ContentManager;
     friend class SpriteEffect;
+    friend class FullscreenPass;
     friend class g3d::MeshRenderer3D;
 
 public:

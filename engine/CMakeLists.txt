@@ -38,6 +38,7 @@ set(THENGINE_SOURCES
     src/core/Sound.cpp
     src/core/utils/DiceRoller.cpp
     src/graphics/BasicEffect.cpp
+    src/graphics/FullscreenPass.cpp
     src/graphics/ParticleEffect.cpp
     src/graphics/ParticleEmitter.cpp
     src/graphics/ParticleSystem.cpp
@@ -142,6 +143,21 @@ if(BUILD_TESTING)
     target_link_libraries(thengine_input_tests PRIVATE thengine ${_THENGINE_SDL3_TARGET})
     target_compile_features(thengine_input_tests PRIVATE cxx_std_20)
     add_test(NAME thengine_input_tests COMMAND thengine_input_tests)
+
+    # Renders offscreen and reads pixels back; skipped without a GPU device.
+    add_executable(thengine_fullscreen_pass_tests tests/FullscreenPassTests.cpp)
+    target_include_directories(thengine_fullscreen_pass_tests PRIVATE src)
+    target_link_libraries(thengine_fullscreen_pass_tests PRIVATE thengine ${_THENGINE_SDL3_TARGET})
+    add_custom_command(TARGET thengine_fullscreen_pass_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets
+            $<TARGET_FILE_DIR:thengine_fullscreen_pass_tests>/assets
+        COMMENT "Copying engine assets next to the fullscreen pass tests")
+    add_test(NAME thengine_fullscreen_pass_tests COMMAND thengine_fullscreen_pass_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/shaders/fullscreen_test.frag")
+    set_tests_properties(thengine_fullscreen_pass_tests PROPERTIES
+        SKIP_RETURN_CODE 77
+        ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
 
     add_executable(thengine_3d_tests
         tests/Graphics3DTests.cpp

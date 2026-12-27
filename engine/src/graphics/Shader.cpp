@@ -135,6 +135,9 @@ std::shared_ptr<Shader> Shader::loadFromFile(Renderer& renderer,
     auto impl = std::make_unique<Impl>();
     impl->device = device;
     impl->shader = gpuShader;
+    impl->isFragment = (stage == SDL_GPU_SHADERSTAGE_FRAGMENT);
+    impl->numSamplers = numSamplers;
+    impl->numUniformBuffers = numUniformBuffers;
     return std::shared_ptr<Shader>(new Shader(std::move(impl)));
 }
 

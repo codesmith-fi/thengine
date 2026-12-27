@@ -9,7 +9,10 @@
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_video.h>
 
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace thengine {
 
@@ -26,6 +29,17 @@ struct Renderer::Impl {
     SDL_GPURenderPass* renderPass = nullptr;
     int currentTargetWidth = 0;
     int currentTargetHeight = 0;
+    // Owner of currentRenderTarget (null = swapchain). Change all of these
+    // together through bindTarget().
+    std::shared_ptr<Texture> currentTargetTexture;
+
+    struct SavedTarget {
+        std::shared_ptr<Texture> texture;
+        bool hasCleared = false;
+    };
+    std::vector<SavedTarget> targetStack; // reserved in initPipeline()
+
+    void bindTarget(std::shared_ptr<Texture> texture) noexcept;
 
     SDL_GPUGraphicsPipeline* spritePipeline = nullptr;
     SDL_GPUGraphicsPipeline* vectorPipeline = nullptr;
@@ -67,6 +81,9 @@ struct Texture::Impl {
 struct Shader::Impl {
     SDL_GPUDevice* device = nullptr;
     SDL_GPUShader* shader = nullptr;
+    bool isFragment = false;
+    Uint32 numSamplers = 0;
+    Uint32 numUniformBuffers = 0;
 };
 
 struct SpriteEffect::Impl {

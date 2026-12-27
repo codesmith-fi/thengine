@@ -366,6 +366,11 @@ bool Renderer::isGraphicsReady() const noexcept {
 
 Renderer::~Renderer() {
   clearTextures();
+  // Release target references while the GPU device still exists.
+  if (m_impl) {
+    m_impl->targetStack.clear();
+    m_impl->bindTarget(nullptr);
+  }
   cleanupPipeline();
 
   if (m_impl && m_impl->device) {
@@ -463,6 +468,7 @@ void Renderer::initPipeline() {
   // Pre-allocate frame containers to avoid per-frame reallocations (Architecture.md §1).
   m_frameVertices.reserve(MAX_VERTICES_PER_FRAME);
   m_frameBatches.reserve(256);
+  m_impl->targetStack.reserve(16);
 }
 
 void Renderer::cleanupPipeline() {
@@ -570,6 +576,18 @@ void Renderer::endFrame() {
   if (m_impl->cmdBuf) {
     // Draw any remaining batches
     renderCurrentBatches();
+
+    if (!m_impl->targetStack.empty()) {
+      static bool loggedUnbalanced = false;
+      if (!loggedUnbalanced) {
+        LOG_WARN() << "endFrame: " << m_impl->targetStack.size()
+                   << " pushRenderTarget() call(s) without popRenderTarget()";
+        loggedUnbalanced = true;
+      }
+      while (!m_impl->targetStack.empty()) {
+        popRenderTarget();
+      }
+    }
 
     // If we didn't draw anything this frame, we must still clear the screen!
     if (!m_hasClearedThisFrame) {
@@ -845,16 +863,56 @@ void Renderer::setRenderTarget(std::shared_ptr<Texture> texture) {
   // Flush any accumulated batches to the current render target first
   renderCurrentBatches();
 
-  if (texture && texture->m_impl) {
-    m_impl->currentRenderTarget = texture->m_impl->texture;
-    m_impl->currentTargetWidth = texture->m_impl->width;
-    m_impl->currentTargetHeight = texture->m_impl->height;
-  } else {
-    m_impl->currentRenderTarget = nullptr;
-    m_impl->currentTargetWidth = 0;
-    m_impl->currentTargetHeight = 0;
-  }
+  m_impl->bindTarget(std::move(texture));
   m_hasClearedThisFrame = false; // Reset clear flag for the new target
+}
+
+void Renderer::Impl::bindTarget(std::shared_ptr<Texture> texture) noexcept {
+  if (texture && texture->m_impl) {
+    currentRenderTarget = texture->m_impl->texture;
+    currentTargetWidth = texture->m_impl->width;
+    currentTargetHeight = texture->m_impl->height;
+    currentTargetTexture = std::move(texture);
+  } else {
+    currentRenderTarget = nullptr;
+    currentTargetWidth = 0;
+    currentTargetHeight = 0;
+    currentTargetTexture.reset();
+  }
+}
+
+std::shared_ptr<Texture> Renderer::getRenderTarget() const noexcept {
+  return m_impl ? m_impl->currentTargetTexture : nullptr;
+}
+
+void Renderer::pushRenderTarget(std::shared_ptr<Texture> texture) {
+  if (!m_impl) {
+    return;
+  }
+  // Flush first: pending draws may be what clears the outer target.
+  renderCurrentBatches();
+  m_impl->targetStack.push_back(
+      {m_impl->currentTargetTexture, m_hasClearedThisFrame});
+  setRenderTarget(std::move(texture));
+}
+
+void Renderer::popRenderTarget() {
+  if (!m_impl) {
+    return;
+  }
+  if (m_impl->targetStack.empty()) {
+    static bool loggedUnderflow = false;
+    if (!loggedUnderflow) {
+      LOG_WARN() << "popRenderTarget() without a matching pushRenderTarget()";
+      loggedUnderflow = true;
+    }
+    return;
+  }
+  renderCurrentBatches();
+  Impl::SavedTarget saved = std::move(m_impl->targetStack.back());
+  m_impl->targetStack.pop_back();
+  m_impl->bindTarget(std::move(saved.texture));
+  m_hasClearedThisFrame = saved.hasCleared;
 }
 
 void Renderer::getActiveTargetPixelSize(int& outW, int& outH) const noexcept {

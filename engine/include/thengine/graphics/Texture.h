@@ -19,6 +19,7 @@ class Texture {
   friend class ContentManager;
   friend class RenderTarget;
   friend class PostProcessBloom;
+  friend class FullscreenPass;
   friend class g3d::MeshRenderer3D;
 
 public:

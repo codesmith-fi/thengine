@@ -1,5 +1,6 @@
 #include "SandboxGame.h"
 #include "states/SandboxState.h"
+#include "states/PostProcessState.h"
 #include "thengine/DebugLogger.h"
 #include "thengine/graphics/Shader.h"
 #include "thengine/Input.h"
@@ -102,6 +103,7 @@ void SandboxGame::onLoadContent() {
 
   // Initialize and register SandboxState
   m_stateManager.addState(0, std::make_shared<SandboxState>(this));
+  m_stateManager.addState(1, std::make_shared<PostProcessState>(this));
   m_stateManager.activateState(0);
 }
 
@@ -109,6 +111,12 @@ bool SandboxGame::onUpdate(float deltaTime) {
   if (!m_hasLoggedUpdate) {
     LOG_INFO() << "SandboxGame updating! First frame delta time: " << deltaTime;
     m_hasLoggedUpdate = true;
+  }
+
+  // TAB switches between the 2D sandbox and the post-processing example.
+  if (thengine::Input::isKeyJustPressed(thengine::Key::Tab)) {
+    m_activeStateId = 1 - m_activeStateId;
+    m_stateManager.activateState(m_activeStateId);
   }
 
   return m_stateManager.update(deltaTime);

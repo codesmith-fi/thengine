@@ -11,7 +11,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 ### 2D Graphics & Effects
 - **SDL3 GPU Backend** — hardware-accelerated rendering with compiled SPIR-V (`.spv`) and DXIL (`.dxil`) shaders (Vulkan / D3D12).
 - **Batched Rendering** — `SpriteBatch` for textured quads and `VectorBatch` for crisp neon/vector primitives.
-- **Post-Processing** — offscreen `RenderTarget` support and multi-pass `PostProcessBloom`.
+- **Post-Processing** — offscreen `RenderTarget` support, custom-shader `FullscreenPass` and multi-pass `PostProcessBloom`.
 - **Fonts & Particles** — TrueType font rendering (`SpriteFont`), 2D `ParticleSystem` with emitters and effects.
 - **2D Visibility & Lighting** — `Camera2D`, 2D light sources, and `VisibilitySolver` for line-of-sight / shadow casting.
 
@@ -36,7 +36,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 
 ## Included Applications
 
-- **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers.
+- **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers, plus a post-processing example (`TAB`): a 3D scene rendered offscreen and drawn through a vignette `FullscreenPass`.
 - **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
 
 ---
