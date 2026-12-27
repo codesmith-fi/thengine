@@ -251,17 +251,10 @@ SDL_GPUTextureFormat Renderer::Impl::selectDepthFormat() {
   return SDL_GPU_TEXTUREFORMAT_INVALID;
 }
 
-SDL_GPUTexture* Renderer::Impl::ensureDepthTexture(Uint32 width, Uint32 height) {
+std::shared_ptr<DepthBuffer> Renderer::Impl::createDepthBuffer(Uint32 width, Uint32 height) {
   if (!device || width == 0 || height == 0) {
     return nullptr;
   }
-
-  if (depthTexture && depthWidth == width && depthHeight == height) {
-    return depthTexture;
-  }
-
-  releaseDepthTexture();
-
   SDL_GPUTextureFormat fmt = selectDepthFormat();
   if (fmt == SDL_GPU_TEXTUREFORMAT_INVALID) {
     return nullptr;
@@ -277,25 +270,40 @@ SDL_GPUTexture* Renderer::Impl::ensureDepthTexture(Uint32 width, Uint32 height) 
   info.num_levels = 1;
   info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-  depthTexture = SDL_CreateGPUTexture(device, &info);
-  if (!depthTexture) {
+  auto buffer = std::make_shared<DepthBuffer>();
+  buffer->device = device;
+  buffer->width = width;
+  buffer->height = height;
+  buffer->texture = SDL_CreateGPUTexture(device, &info);
+  if (!buffer->texture) {
     LOG_ERROR() << "Failed to create depth texture (" << width << "x" << height
                 << "): " << SDL_GetError();
     return nullptr;
   }
-
-  depthWidth = width;
-  depthHeight = height;
-  return depthTexture;
+  return buffer;
 }
 
-void Renderer::Impl::releaseDepthTexture() {
-  if (device && depthTexture) {
-    SDL_ReleaseGPUTexture(device, depthTexture);
+SDL_GPUTexture* Renderer::Impl::acquireDepthTexture(Uint32 width, Uint32 height,
+                                                    bool& clearDepth) {
+  const auto fits = [&](const std::shared_ptr<DepthBuffer>& d) {
+    return d && d->width == width && d->height == height;
+  };
+
+  // Preserving depth: continue the latest pass, whichever target it drew to.
+  if (clearDepth || !fits(activeDepth)) {
+    std::shared_ptr<DepthBuffer>& own =
+        currentTargetTexture ? currentTargetTexture->m_impl->depth : swapchainDepth;
+    if (!fits(own)) {
+      own = createDepthBuffer(width, height);
+      clearDepth = true;
+    }
+    activeDepth = own;
   }
-  depthTexture = nullptr;
-  depthWidth = 0;
-  depthHeight = 0;
+  if (!activeDepth) {
+    return nullptr;
+  }
+  targetHasDepth = true;
+  return activeDepth->texture;
 }
 
 Renderer::Renderer(void *window)
@@ -370,6 +378,8 @@ Renderer::~Renderer() {
   if (m_impl) {
     m_impl->targetStack.clear();
     m_impl->bindTarget(nullptr);
+    m_impl->activeDepth.reset();
+    m_impl->swapchainDepth.reset();
   }
   cleanupPipeline();
 
@@ -499,7 +509,6 @@ void Renderer::cleanupPipeline() {
     SDL_ReleaseGPUTransferBuffer(m_impl->device, m_impl->transferBuffer);
     m_impl->transferBuffer = nullptr;
   }
-  m_impl->releaseDepthTexture();
 }
 
 bool Renderer::beginFrame() {
@@ -547,6 +556,7 @@ bool Renderer::beginFrame() {
   m_impl->swapchainWidth = swapW;
   m_impl->swapchainHeight = swapH;
   m_hasClearedThisFrame = false;
+  m_impl->targetHasDepth = false;
   return true;
 }
 
@@ -864,6 +874,7 @@ void Renderer::setRenderTarget(std::shared_ptr<Texture> texture) {
   renderCurrentBatches();
 
   m_impl->bindTarget(std::move(texture));
+  m_impl->targetHasDepth = false;
   m_hasClearedThisFrame = false; // Reset clear flag for the new target
 }
 
@@ -892,7 +903,8 @@ void Renderer::pushRenderTarget(std::shared_ptr<Texture> texture) {
   // Flush first: pending draws may be what clears the outer target.
   renderCurrentBatches();
   m_impl->targetStack.push_back(
-      {m_impl->currentTargetTexture, m_hasClearedThisFrame});
+      {m_impl->currentTargetTexture, m_hasClearedThisFrame,
+       m_impl->activeDepth, m_impl->targetHasDepth});
   setRenderTarget(std::move(texture));
 }
 
@@ -913,6 +925,12 @@ void Renderer::popRenderTarget() {
   m_impl->targetStack.pop_back();
   m_impl->bindTarget(std::move(saved.texture));
   m_hasClearedThisFrame = saved.hasCleared;
+  // Give the outer target its own depth back. If it had no 3D pass yet, keep the
+  // nested depth so a clearDepth == false pass can continue from it.
+  if (saved.targetHasDepth) {
+    m_impl->activeDepth = std::move(saved.activeDepth);
+  }
+  m_impl->targetHasDepth = saved.targetHasDepth;
 }
 
 void Renderer::getActiveTargetPixelSize(int& outW, int& outH) const noexcept {

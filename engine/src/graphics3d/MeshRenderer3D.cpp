@@ -629,8 +629,9 @@ void MeshRenderer3D::end() {
         return;
     }
 
-    SDL_GPUTexture* depthTex = m_renderer.m_impl->ensureDepthTexture(
-        static_cast<Uint32>(targetW), static_cast<Uint32>(targetH));
+    bool clearDepth = m_clearDepth;
+    SDL_GPUTexture* depthTex = m_renderer.m_impl->acquireDepthTexture(
+        static_cast<Uint32>(targetW), static_cast<Uint32>(targetH), clearDepth);
     if (!depthTex) {
         return;
     }
@@ -703,11 +704,11 @@ void MeshRenderer3D::end() {
     SDL_GPUDepthStencilTargetInfo depthTarget = {};
     depthTarget.texture = depthTex;
     depthTarget.clear_depth = 0.0f;
-    depthTarget.load_op = m_clearDepth ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+    depthTarget.load_op = clearDepth ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
     depthTarget.store_op = SDL_GPU_STOREOP_STORE;
     depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    depthTarget.cycle = m_clearDepth;
+    depthTarget.cycle = clearDepth;
 
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(
         m_renderer.m_impl->cmdBuf, &colorTarget, 1, &depthTarget);

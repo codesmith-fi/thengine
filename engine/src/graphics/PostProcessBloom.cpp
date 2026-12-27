@@ -131,6 +131,7 @@ struct PostProcessBloom::Impl {
   /** Target active at begin(); null = swapchain. */
   std::shared_ptr<Texture> priorTarget;
   bool priorHasCleared = false;
+  bool priorHasDepth = false;
   bool enabled = true;
   bool gravityLensEnabled = false;
   bool blackHoleEffectEnabled = false;
@@ -678,6 +679,7 @@ void PostProcessBloom::begin() {
   m_impl->renderer->flush();
   m_impl->priorTarget = m_impl->renderer->getRenderTarget();
   m_impl->priorHasCleared = m_impl->renderer->m_hasClearedThisFrame;
+  m_impl->priorHasDepth = m_impl->renderer->m_impl->targetHasDepth;
 
   m_impl->renderer->setRenderTarget(m_impl->sceneRT->getTexture());
   m_impl->capturing = true;
@@ -921,6 +923,7 @@ void PostProcessBloom::end() {
     // Nothing was composited: hand the prior target back exactly as it was.
     if (ri) {
       ri->bindTarget(std::move(m_impl->priorTarget));
+      ri->targetHasDepth |= m_impl->priorHasDepth;
       renderer.m_hasClearedThisFrame = m_impl->priorHasCleared;
     }
     m_impl->priorTarget.reset();
@@ -1047,6 +1050,7 @@ void PostProcessBloom::end() {
                            sizeof(cp), true);
     runScreenDeathBlur();
     ri->bindTarget(std::move(m_impl->priorTarget));
+    ri->targetHasDepth |= m_impl->priorHasDepth;
     renderer.m_hasClearedThisFrame = true;
     return;
   }
@@ -1132,6 +1136,7 @@ void PostProcessBloom::end() {
 
   // Restore prior render target (or swapchain) without clearing again
   ri->bindTarget(std::move(m_impl->priorTarget));
+  ri->targetHasDepth |= m_impl->priorHasDepth;
   renderer.m_hasClearedThisFrame = true;
 }
 

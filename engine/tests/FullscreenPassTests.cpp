@@ -9,6 +9,9 @@
 #include "thengine/graphics/RenderTarget.h"
 #include "thengine/graphics/Shader.h"
 #include "thengine/graphics/Texture.h"
+#include "thengine/graphics3d/Mesh3D.h"
+#include "thengine/graphics3d/MeshRenderer3D.h"
+#include "thengine/graphics3d/Primitives3D.h"
 
 #include <SDL3/SDL.h>
 
@@ -120,6 +123,18 @@ protected:
         m_bloom = std::make_unique<PostProcessBloom>(r);
         m_bloom->setIntensity(0.0f); // passthrough composite
 
+        m_mesh = std::make_unique<g3d::MeshRenderer3D>(r);
+        auto cube = g3d::Primitives3D::createCube(1.0f);
+        m_cube = g3d::Mesh3D::create(r, std::move(cube.vertices), std::move(cube.indices));
+        CHECK(m_mesh->isReady() && m_cube);
+        for (auto& target : m_depth) {
+            target = RenderTarget::create(r, 64, 48);
+            CHECK(target);
+        }
+
+        m_smallDepth = RenderTarget::create(r, 32, 24);
+        CHECK(m_smallDepth);
+
         // No frame is open yet.
         const Params p = tint(1, 1, 1);
         CHECK(!fill(*m_opaque, p));
@@ -142,6 +157,11 @@ protected:
         CHECK(near(readPixel(r, *m_blend->getTexture(), 8, 8), {51, 102, 102}));
         // Bloom composited into the offscreen target that was active at begin().
         CHECK(near(readPixel(r, *m_bloomOut->getTexture(), 32, 24), {0, 0, 204}));
+        // Depth: a far cube drawn last must stay hidden behind the near depth.
+        CHECK(isRed(readPixel(r, *m_depth[0]->getTexture(), 32, 24)));
+        CHECK(near(readPixel(r, *m_depth[1]->getTexture(), 32, 24), {0, 0, 0}));
+        CHECK(near(readPixel(r, *m_depth[2]->getTexture(), 32, 24), {0, 0, 0}));
+        CHECK(isRed(readPixel(r, *m_depth[3]->getTexture(), 32, 24)));
         return false;
     }
 
@@ -183,6 +203,8 @@ protected:
         CHECK(fill(*m_additive, tint(0, 0, 0.5f, 1)));
         r.popRenderTarget();
 
+        renderDepthCases(r);
+
         // Bloom returns to the active target and nests with push/pop.
         r.pushRenderTarget(m_bloomOut->getTexture());
         m_bloom->begin();
@@ -197,6 +219,70 @@ protected:
     void onReleaseContent() override {}
 
 private:
+    static bool isRed(Rgb c) {
+        if (c.r <= c.g + 20) {
+            std::fprintf(stderr, "got %d,%d,%d expected red\n", c.r, c.g, c.b);
+        }
+        return c.r > c.g + 20;
+    }
+
+    // Draws one cube covering the target center, red when near.
+    void cube(float distance, bool clear) {
+        g3d::Camera3D camera;
+        camera.position = Vector3(0.0f, 0.0f, 0.0f);
+        camera.setPerspective(1.0f, 64.0f / 48.0f, 0.1f, 100.0f);
+        g3d::Material3D material;
+        material.baseColor = distance < 10.0f ? Color(255, 0, 0, 255) : Color(0, 255, 0, 255);
+        material.emissive = 1.0f;
+        CHECK(m_mesh->begin(camera, clear, clear));
+        m_mesh->drawMesh(*m_cube,
+                         Matrix4x4::createTranslation(0.0f, 0.0f, -distance) *
+                             Matrix4x4::createScale(distance, distance, 1.0f),
+                         material);
+        m_mesh->end();
+    }
+
+    void renderDepthCases(Renderer& r) {
+        const auto scratch = m_depth[4]->getTexture();
+        const Params black = tint(0, 0, 0);
+
+        // 0: a same-size nested target must not touch the outer depth.
+        r.pushRenderTarget(m_depth[0]->getTexture());
+        cube(5.0f, true);
+        r.pushRenderTarget(scratch);
+        cube(60.0f, true);
+        r.popRenderTarget();
+        cube(30.0f, false);
+        r.popRenderTarget();
+
+        // 1: setRenderTarget() keeps sharing depth between same-size targets
+        // (scene into a texture, then depth-tested effects on another target).
+        r.setRenderTarget(scratch);
+        cube(5.0f, true);
+        r.setRenderTarget(m_depth[1]->getTexture());
+        CHECK(fill(*m_opaque, black));
+        cube(30.0f, false);
+        r.setRenderTarget(nullptr);
+
+        // 2: the same flow with push/pop, outer target without earlier 3D.
+        r.pushRenderTarget(m_depth[2]->getTexture());
+        CHECK(fill(*m_opaque, black));
+        r.pushRenderTarget(scratch);
+        cube(5.0f, true);
+        r.popRenderTarget();
+        cube(30.0f, false);
+        r.popRenderTarget();
+
+        // 3: a target of another size in between keeps the depth, too.
+        r.setRenderTarget(m_depth[3]->getTexture());
+        cube(5.0f, true);
+        r.setRenderTarget(m_smallDepth->getTexture());
+        cube(60.0f, true);
+        r.setRenderTarget(m_depth[3]->getTexture());
+        cube(30.0f, false);
+        r.setRenderTarget(nullptr);
+    }
+
     bool fill(FullscreenPass& pass, const Params& p) {
         return pass.draw({m_gray, m_gray, m_gray, m_gray}, &p, sizeof(p));
     }
@@ -207,6 +293,10 @@ private:
     std::shared_ptr<Texture> m_gray;
     std::shared_ptr<RenderTarget> m_outer, m_nested, m_blend, m_bloomOut;
     std::unique_ptr<PostProcessBloom> m_bloom;
+    std::unique_ptr<g3d::MeshRenderer3D> m_mesh;
+    std::shared_ptr<g3d::Mesh3D> m_cube;
+    std::array<std::shared_ptr<RenderTarget>, 5> m_depth;
+    std::shared_ptr<RenderTarget> m_smallDepth;
 };
 
 bool gpuAvailable(const char* videoDriver) {

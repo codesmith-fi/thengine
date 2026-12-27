@@ -16,6 +16,23 @@
 
 namespace thengine {
 
+// Depth texture of one render target (RAII).
+struct DepthBuffer {
+    SDL_GPUDevice* device = nullptr;
+    SDL_GPUTexture* texture = nullptr;
+    Uint32 width = 0;
+    Uint32 height = 0;
+
+    DepthBuffer() = default;
+    DepthBuffer(const DepthBuffer&) = delete;
+    DepthBuffer& operator=(const DepthBuffer&) = delete;
+    ~DepthBuffer() {
+        if (device && texture) {
+            SDL_ReleaseGPUTexture(device, texture);
+        }
+    }
+};
+
 struct Renderer::Impl {
     SDL_Window* window = nullptr;
     SDL_GPUDevice* device = nullptr;
@@ -36,6 +53,8 @@ struct Renderer::Impl {
     struct SavedTarget {
         std::shared_ptr<Texture> texture;
         bool hasCleared = false;
+        std::shared_ptr<DepthBuffer> activeDepth;
+        bool targetHasDepth = false;
     };
     std::vector<SavedTarget> targetStack; // reserved in initPipeline()
 
@@ -48,15 +67,21 @@ struct Renderer::Impl {
     SDL_GPUSampler* sampler = nullptr;
     SDL_GPUSampler* linearSampler = nullptr;
 
-    // On-demand depth buffer for the isolated GPU 3D pipeline (follows swapchain/RT size).
-    SDL_GPUTexture* depthTexture = nullptr;
-    Uint32 depthWidth = 0;
-    Uint32 depthHeight = 0;
+    // Depth for the 3D pipeline. Every render target owns its depth buffer
+    // (Texture::Impl::depth; the swapchain's is here), created on first 3D use.
+    std::shared_ptr<DepthBuffer> swapchainDepth;
+    // Depth used by the latest 3D pass. Passes with clearDepth == false continue
+    // it even after setRenderTarget() to another target of the same size: games
+    // depend on that. pushRenderTarget()/popRenderTarget() save and restore it.
+    std::shared_ptr<DepthBuffer> activeDepth;
+    bool targetHasDepth = false; // a 3D pass ran since the target was set
     SDL_GPUTextureFormat depthFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 
     SDL_GPUTextureFormat selectDepthFormat();
-    SDL_GPUTexture* ensureDepthTexture(Uint32 width, Uint32 height);
-    void releaseDepthTexture();
+    std::shared_ptr<DepthBuffer> createDepthBuffer(Uint32 width, Uint32 height);
+    // Depth texture for a 3D pass on the active target. Sets clearDepth when the
+    // buffer is new and has no contents to preserve. Returns null on failure.
+    SDL_GPUTexture* acquireDepthTexture(Uint32 width, Uint32 height, bool& clearDepth);
 
     SDL_GPUGraphicsPipeline* createGraphicsPipeline(SDL_GPUShader* vertShader,
                                                     SDL_GPUShader* fragShader,
@@ -76,6 +101,7 @@ struct Texture::Impl {
     int height = 0;
     std::string path;
     bool linearFilter = false;
+    std::shared_ptr<DepthBuffer> depth; // only for 3D render targets
 };
 
 struct Shader::Impl {

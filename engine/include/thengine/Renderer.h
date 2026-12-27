@@ -123,7 +123,10 @@ public:
 
   /**
    * Return to the target that was active at the matching pushRenderTarget().
-   * Its contents are kept: it is not cleared again if it was already drawn to.
+   * Its contents are kept: it is not cleared again if it was already drawn to,
+   * and its 3D depth is unaffected by what the nested target drew. If it had no
+   * 3D pass before the push, a MeshRenderer3D pass with clearDepth = false
+   * continues from the nested target's depth instead (same size only).
    * Pushes left open when the frame ends are unwound by endFrame().
    */
   void popRenderTarget();
