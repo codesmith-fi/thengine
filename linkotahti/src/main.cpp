@@ -10,7 +10,10 @@
 #include "thengine/Input.h"
 #include "thengine/Renderer.h"
 #include "thengine/Sound.h"
+#include "thengine/graphics/FullscreenPass.h"
 #include "thengine/graphics/PostProcessBloom.h"
+#include "thengine/graphics/RenderTarget.h"
+#include "thengine/graphics/Shader.h"
 #include "thengine/graphics/SpriteBatch.h"
 #include "thengine/graphics/SpriteFont.h"
 #include "thengine/graphics/Texture.h"
@@ -87,6 +90,12 @@ protected:
         m_bloom->setIntensity(0.85f);
         m_camera.setPosition({linkotahti::kWidth / 2, linkotahti::kHeight / 2});
         m_camera.setMaxShake(24.0f);
+        // Without the shader the water is drawn as plain dots.
+        if (auto shader = te::Shader::loadFromFile(r, "assets/shaders/water.frag", 1, 0)) {
+            te::FullscreenPassOptions options;
+            options.blendMode = te::BlendMode::Alpha;
+            m_waterPass = te::FullscreenPass::create(r, shader, options);
+        }
         m_font = m_content->loadFont("assets/fonts/DejaVuSansMono.ttf", 24.0f);
         m_bigFont = m_content->loadFont("assets/fonts/DejaVuSansMono.ttf", 72.0f, 1024, 1024);
         m_ok = m_dot && m_glow && m_font && m_bigFont;
@@ -207,6 +216,8 @@ protected:
         m_scale = std::min(w / linkotahti::kWidth, h / linkotahti::kHeight);
         m_camera.setZoom(m_scale);
 
+        const bool liquid = m_screen == Screen::Puzzle && drawWaterField(w, h);
+
         // Glows and shapes go through bloom; texts are drawn on top, sharp.
         m_bloom->begin();
         r.clear(6, 8, 18, 255);
@@ -217,6 +228,7 @@ protected:
             sprite(m_dot, s.pos, s.size, fade(kDim, 0.2f + 0.15f * std::sin(m_time * 1.3f + s.pos.x)));
         for (const auto& halo : m_halos) sprite(m_glow, halo.pos, halo.size, halo.color);
         m_batch->end();
+        if (liquid) m_waterPass->draw({m_waterField->getTexture()});
 
         m_vectors->begin(m_camera);
         switch (m_screen) {
@@ -689,11 +701,31 @@ private:
         }
     }
 
+    // A soft dot for each particle, added up in an offscreen texture that the
+    // water shader then cuts into one surface. False when there is no water.
+    bool drawWaterField(int w, int h) {
+        if (!m_waterPass || m_puzzle.water.particles.empty()) return false;
+        te::Renderer& r = getRenderer();
+        if (!m_waterField || m_waterField->getWidth() != w || m_waterField->getHeight() != h) {
+            m_waterField = te::RenderTarget::create(r, w, h);
+            if (!m_waterField) return false;
+        }
+        r.setRenderTarget(m_waterField->getTexture());
+        r.clear(0, 0, 0, 255);
+        m_batch->begin();
+        for (const auto& drop : m_puzzle.water.particles) {
+            sprite(m_glow, vec(drop.position), drop.radius * 6.4f, kWhite);
+        }
+        m_batch->end();
+        r.setRenderTarget(nullptr);
+        return true;
+    }
+
     void drawPuzzleShapes() {
         const auto& p = m_puzzle;
         auto& b = *m_vectors;
         drawFrame({60, 90, 190});
-        p.water.render(b);
+        if (!m_waterPass) p.water.render(b);
         for (const auto& w : p.walls) {
             b.fillRect({w.x, w.y}, {w.x + w.width, w.y + w.height}, {70, 90, 170, 90});
             b.drawRect({w.x, w.y}, {w.x + w.width, w.y + w.height}, 3.0f, {120, 150, 255});
@@ -776,6 +808,8 @@ private:
     std::shared_ptr<te::Texture> m_dot, m_glow;
     std::unique_ptr<te::VectorBatch> m_vectors;
     std::unique_ptr<te::PostProcessBloom> m_bloom;
+    std::shared_ptr<te::RenderTarget> m_waterField;
+    std::shared_ptr<te::FullscreenPass> m_waterPass;
     te::Camera2D m_camera;
     std::vector<Halo> m_halos;
     std::map<int, te::SoftBody2D> m_jellies; // one for each arcade enemy, by id

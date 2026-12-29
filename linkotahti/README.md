@@ -6,7 +6,7 @@ are in Finnish. It has two modes:
 
 - **Arcade:** swing the Glenz star on its rope through waves of jellies.
 - **Puzzle:** throw the star from a fixed launcher. The rope catches on posts, a valve fills a
-  tank that lifts a float switch (`ParticleFluid2D`), and jellies (`SoftBody2D`) block the way.
+  tank that lifts a float switch (`ParticleFluid2D`, drawn as one surface by a metaball shader), and jellies (`SoftBody2D`) block the way.
   Only a thrown star lights switches, and each level has a par of throws.
 
 ```bash
@@ -45,3 +45,6 @@ Levels are in `src/Puzzle.cpp`. After changing one, run
 `Puzzle::solution`.
 
 The sprites, sounds and music are generated: `python3 linkotahti/tools/make_assets.py`.
+
+After changing `assets/shaders/water.frag`, rebuild its `.spv` (`glslangValidator -V`) and `.dxil`
+(`spirv-cross --hlsl --shader-model 60`, then `dxc -T ps_6_0 -E main`).
