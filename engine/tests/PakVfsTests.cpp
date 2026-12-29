@@ -256,6 +256,37 @@ void testCorruptionAndErrorHandling(const fs::path& tmpDir) {
     }
 }
 
+// A broken .ogg must fail cleanly, both as a loose file and as a PAK slice.
+void testCorruptStreamingAudio(const fs::path& tmpDir) {
+    AudioSystem audio;
+    if (!audio.initialize()) {
+        return;
+    }
+    const std::vector<uint8_t> garbage(4096, 'x');
+    const fs::path loose = tmpDir / "bad.ogg";
+    writeFileRaw(loose, garbage);
+
+    auto& vfs = VirtualFileSystem::global();
+    vfs.unmountAll();
+    vfs.setMode(MountMode::LooseFirst);
+    CHECK(!audio.playMusicStream(loose.string()), "broken loose OGG is rejected");
+
+    PakWriter writer;
+    std::string err;
+    CHECK(writer.addMemory("assets/audio/bad.ogg", garbage, CompressionPolicy::None, false, &err),
+          "add bad.ogg: " + err);
+    const fs::path pak = tmpDir / "bad_audio.pak";
+    CHECK(writer.writeToFile(pak.string(), {}, nullptr, &err), "write bad_audio.pak: " + err);
+    vfs.setMode(MountMode::PakOnly);
+    CHECK(vfs.mountPak(pak.string()).ok, "mount bad_audio.pak");
+    CHECK(!audio.playMusicStream("assets/audio/bad.ogg"), "broken OGG in PAK is rejected");
+    CHECK(!audio.isMusicPlaying(), "nothing plays after a rejected stream");
+
+    vfs.unmountAll();
+    vfs.setMode(MountMode::LooseFirst);
+    audio.shutdown();
+}
+
 void testDeterminismAndPriorityOverrides(const fs::path& tmpDir) {
     // Same inputs added in different orders -> byte-for-byte identical PAKs
     PakWriter w1, w2;
@@ -635,6 +666,7 @@ int main(int argc, char** argv) {
     testPathNormalization();
     testSingleEntryReadDoesNotReadWholePak(tmpDir);
     testCorruptionAndErrorHandling(tmpDir);
+    testCorruptStreamingAudio(tmpDir);
     testDeterminismAndPriorityOverrides(tmpDir);
     testAllResourceTypesLooseVsPak(tmpDir, pngPath, ttfPath, spvPath, oggPath);
     testAssetPackerCliAndDemoProfile(tmpDir, packerExe);

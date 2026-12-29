@@ -23,25 +23,27 @@ option(BUILD_ENGINE "Build thengine static library" ON)
 option(BUILD_SANDBOX "Build sandbox executable" ON)
 option(BUILD_VECTORBOX "Build vectorbox executable" ON)
 
-set(THENGINE_USE_PAK_ASSETS "AUTO" CACHE STRING
-    "Use PAK archives instead of loose assets (AUTO = ON in Release, OFF in Debug; or ON/OFF)")
-set_property(CACHE THENGINE_USE_PAK_ASSETS PROPERTY STRINGS AUTO ON OFF)
+# Opt-in: PAK mode makes the engine loaders read only from paks/*.pak, so a game
+# must pack its assets (thengine_add_asset_packs) before turning it on.
+set(THENGINE_USE_PAK_ASSETS "OFF" CACHE STRING
+    "Use PAK archives instead of loose assets (OFF, ON, or AUTO = ON in Release builds)")
+set_property(CACHE THENGINE_USE_PAK_ASSETS PROPERTY STRINGS OFF ON AUTO)
 
 set(THENGINE_ASSET_PROFILE "full" CACHE STRING
     "Asset manifest profile to pack when PAK assets are enabled (e.g. full, demo)")
 
 string(TOUPPER "${THENGINE_USE_PAK_ASSETS}" _thengine_pak_mode)
+set(_thengine_pak_effective OFF)
 if(_thengine_pak_mode STREQUAL "AUTO")
     if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
-        set(THENGINE_USE_PAK_ASSETS_EFFECTIVE ON)
-    else()
-        set(THENGINE_USE_PAK_ASSETS_EFFECTIVE OFF)
+        set(_thengine_pak_effective ON)
     endif()
-elseif(_thengine_pak_mode STREQUAL "ON" OR _thengine_pak_mode STREQUAL "TRUE" OR _thengine_pak_mode STREQUAL "1")
-    set(THENGINE_USE_PAK_ASSETS_EFFECTIVE ON)
-else()
-    set(THENGINE_USE_PAK_ASSETS_EFFECTIVE OFF)
+elseif(THENGINE_USE_PAK_ASSETS)
+    set(_thengine_pak_effective ON)
 endif()
+# Cached so that a parent project (FetchContent, add_subdirectory) sees it too.
+set(THENGINE_USE_PAK_ASSETS_EFFECTIVE ${_thengine_pak_effective} CACHE INTERNAL
+    "PAK assets are enabled for this build")
 message(STATUS "thengine PAK assets: ${THENGINE_USE_PAK_ASSETS_EFFECTIVE} (mode=${THENGINE_USE_PAK_ASSETS}, profile=${THENGINE_ASSET_PROFILE})")
 
 # Propagate THENGINE_BUILD_TESTS into CTest's BUILD_TESTING variable.

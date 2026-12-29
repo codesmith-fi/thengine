@@ -2,7 +2,9 @@
 
 `thengine` ships a deterministic binary archive format (`THPK v1`), a standalone host CLI packer (`thengine_asset_packer`), and a read-only Virtual File System (`thengine::vfs::VirtualFileSystem`) so release builds do not distribute a browsable `assets/` directory.
 
-Games keep using their existing `"assets/..."` paths unchanged across Debug (loose files) and Release (`PakOnly`).
+Games keep using their existing `"assets/..."` paths unchanged across loose-file and PAK builds.
+
+**PAK mode is opt-in.** `THENGINE_USE_PAK_ASSETS` is `OFF` by default. A game that packs its assets turns it on: `ON`, or `AUTO` for `PakOnly` in Release builds and loose files in Debug.
 
 ---
 
@@ -22,10 +24,10 @@ Games keep using their existing `"assets/..."` paths unchanged across Debug (loo
 
 ### Automatic Mounts in `Game::run()`
 Before `onPreWindowCreate()`, window icon loading, and `Renderer` initialization:
-- **Release (`THENGINE_USE_PAK_ASSETS=ON` / `AUTO` in Release):**
+- **PAK mode (`THENGINE_USE_PAK_ASSETS=ON`, or `AUTO` in a Release build):**
   - `VirtualFileSystem::global()` is set to `MountMode::PakOnly` (never reads loose `assets/` from disk, never extracts `.pak` files to disk).
   - All `*.pak` files in `<exe_dir>/paks/` (falling back to `<exe_dir>/`) are mounted in deterministic lexicographical order.
-- **Debug (`THENGINE_USE_PAK_ASSETS=OFF` / `AUTO` in Debug):**
+- **Loose mode (`OFF`, the default, or `AUTO` in a Debug build):**
   - `VirtualFileSystem::global()` is set to `MountMode::LooseFirst`.
   - `<exe_dir>/assets` is mounted at priority `10` and any `<exe_dir>/paks/*.pak` at priority `0`, so loose files override PAKs during development.
 
@@ -73,6 +75,9 @@ Create a manifest file (see [sandbox/assets_manifest.json](file:///home/erno/Pro
 
 In your game's `CMakeLists.txt`:
 ```cmake
+# Before FetchContent_MakeAvailable(thengine) / add_subdirectory(thengine):
+set(THENGINE_USE_PAK_ASSETS "AUTO" CACHE STRING "")
+
 if(THENGINE_USE_PAK_ASSETS_EFFECTIVE)
     thengine_add_asset_packs(
         TARGET my_game

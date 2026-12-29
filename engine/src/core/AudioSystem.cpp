@@ -107,11 +107,10 @@ struct StreamingMusicDecoder {
             if (slice->length <= static_cast<uint64_t>(std::numeric_limits<unsigned int>::max())) {
                 std::FILE* f = vfs::detail::openPhysicalSliceAsCFile(*slice);
                 if (f) {
+                    // close_on_free=1: stb_vorbis owns f, and closes it also
+                    // when opening fails.
                     vorbis = stb_vorbis_open_file_section(
                         f, 1, &vorbisErr, nullptr, static_cast<unsigned int>(slice->length));
-                    if (!vorbis) {
-                        std::fclose(f);
-                    }
                 }
             }
         }

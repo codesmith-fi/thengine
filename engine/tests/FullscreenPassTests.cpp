@@ -2,6 +2,7 @@
 // FullscreenPass. Draws offscreen and reads pixels back. Skipped (exit code 77)
 // when the machine has no usable GPU device.
 #include "../src/graphics/GpuPimpl.h"
+#include "thengine/vfs/VirtualFileSystem.h"
 #include "thengine/Game.h"
 #include "thengine/Renderer.h"
 #include "thengine/graphics/FullscreenPass.h"
@@ -100,6 +101,11 @@ public:
     bool finished = false;
 
 protected:
+    // The test reads the loose assets copied next to it, also in a PAK build.
+    void onPreWindowCreate() override {
+        vfs::VirtualFileSystem::global().setMode(vfs::MountMode::LooseFirst);
+    }
+
     void onLoadContent() override {
         Renderer& r = getRenderer();
         auto frag = Shader::loadFromFile(r, m_shaderPath, 4, 1);
