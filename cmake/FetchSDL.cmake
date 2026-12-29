@@ -1,6 +1,8 @@
 include(FetchContent)
 
-set(THENGINE_SDL3_TAG "release-3.4.22" CACHE STRING "Git tag/commit for libsdl-org/SDL")
+# The 3.6 beta: SDL_GPU gained its WebGPU backend there. Move to release-3.6.x once it is out.
+# A build folder configured earlier keeps its cached tag until THENGINE_SDL3_TAG is unset.
+set(THENGINE_SDL3_TAG "preview-3.5.2" CACHE STRING "Git tag/commit for libsdl-org/SDL")
 set(THENGINE_SDL3_IMAGE_TAG "release-3.4.10" CACHE STRING "Git tag/commit for libsdl-org/SDL_image")
 
 set(_thengine_saved_shared_libs "${BUILD_SHARED_LIBS}")

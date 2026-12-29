@@ -69,7 +69,7 @@ thengine/
 - **C++20** compiler (GCC, Clang, or MSVC)
 - **CMake** >= 3.24
 - **Ninja** (optional, used automatically by the build scripts when available)
-- **SDL3** and **SDL3_image** — fetched and built automatically via CMake `FetchContent` by default (`THENGINE_FETCH_SDL=ON`, pinned to `SDL3 release-3.4.22` and `SDL3_image release-3.4.10`; requires internet on first configure). Set `-DTHENGINE_FETCH_SDL=OFF` to use a system/prefix install instead.
+- **SDL3** and **SDL3_image** — fetched and built automatically via CMake `FetchContent` by default (`THENGINE_FETCH_SDL=ON`, pinned to `SDL3 preview-3.5.2`, the 3.6 beta, and `SDL3_image release-3.4.10`; requires internet on first configure). Set `-DTHENGINE_FETCH_SDL=OFF` to use a system/prefix install instead.
 - **Windows cross-compile from Linux:** `x86_64-w64-mingw32-g++` (`mingw-w64`) — no prebuilt MinGW SDL3 package needed when `THENGINE_FETCH_SDL=ON`
 
 ---
