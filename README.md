@@ -41,7 +41,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 ## Included Applications
 
 - **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers, plus a post-processing example (`TAB`): a 3D scene rendered offscreen and drawn through a vignette `FullscreenPass`.
-- **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics ([README](linkotahti/README.md)).
+- **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics. Also runs in the browser, see [Web build](#web-build-linkotähti) ([README](linkotahti/README.md)).
 - **`ottiaiset`** — a sandbox of critters in water and on land that evolve by natural selection ([README](ottiaiset/README.md)).
 - **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
 
@@ -116,6 +116,29 @@ cmake --build build -j
 | `THENGINE_BUILD_TESTS` | `ON` | Build CTest unit test suites |
 | `THENGINE_FETCH_SDL` | `ON` | Fetch and build SDL3 + SDL3_image via `FetchContent` |
 | `THENGINE_PREFER_SDL_STATIC` | `OFF` | Link `SDL3::SDL3-static` and `SDL3_image::SDL3_image-static` when available |
+
+### Web Build (Linkotähti)
+
+Linkotähti also builds for the browser with Emscripten and WebGPU. The other demo applications have no web build yet.
+
+**Requirements:** [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (tested with 7.0.5), CMake, Ninja and a browser with WebGPU.
+
+```bash
+# Once: install the Emscripten SDK
+git clone https://github.com/emscripten-core/emsdk.git ~/emsdk
+~/emsdk/emsdk install latest
+~/emsdk/emsdk activate latest
+
+# In each new shell
+source ~/emsdk/emsdk_env.sh
+
+./build_web.sh   # -> build-web/linkotahti/
+python3 -m http.server -d build-web/linkotahti 8000
+```
+
+Then open <http://localhost:8000/linkotahti.html>. The page has to come from a web server; opening the file directly does not work. On Linux, Chrome may need `--enable-unsafe-webgpu --ignore-gpu-blocklist --enable-features=Vulkan`. To publish the game, copy the files in `build-web/linkotahti/` to any static web server with HTTPS.
+
+The WGSL shaders are checked in. After changing a GLSL shader, regenerate them with `python3 tools/build_wgsl.py` (needs `glslangValidator` and [naga-cli](https://crates.io/crates/naga-cli): `cargo install naga-cli`).
 
 ---
 
