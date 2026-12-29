@@ -1,5 +1,9 @@
 # thengine
 
+<p align="center">
+  <img src="assets/thengine_logo_slogan.png" width="460" alt="thengine — Accidentally I just engine! It started with landing gear.">
+</p>
+
 A modern, cross-platform **C++20** 2D/3D game engine built on top of **SDL3** (`SDL_GPU`), designed for high-frame-rate rendering, clean architecture, and minimal external dependencies.
 
 The only external dependencies are **SDL3** and **SDL3_image** — audio decoding (`stb_vorbis`), font rasterization (`stb_truetype`), and JSON (`nlohmann/json`) are self-contained.
@@ -38,6 +42,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 
 - **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers, plus a post-processing example (`TAB`): a 3D scene rendered offscreen and drawn through a vignette `FullscreenPass`.
 - **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics ([README](linkotahti/README.md)).
+- **`ottiaiset`** — a sandbox of critters in water and on land that evolve by natural selection ([README](ottiaiset/README.md)).
 - **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
 
 ---
@@ -49,6 +54,7 @@ thengine/
 ├── engine/         # Core static library (libthengine.a), shaders, and unit tests
 ├── sandbox/        # 2D sandbox test application
 ├── linkotahti/     # Demo game (PAK assets, audio, input, vectors, physics)
+├── ottiaiset/      # Evolution sandbox
 ├── vectorbox/      # Vector graphics & physics playground
 ├── cmake/          # Cross-compilation toolchain files (MinGW-w64)
 ├── docs/           # Architecture and performance guidelines
@@ -106,6 +112,7 @@ cmake --build build -j
 | `BUILD_SANDBOX` | `ON` | Build the `sandbox` executable |
 | `BUILD_VECTORBOX` | `ON` | Build the `vectorbox` executable |
 | `BUILD_LINKOTAHTI` | `ON` in this repository, `OFF` in a game | Build the Linkotähti demo game |
+| `BUILD_OTTIAISET` | `ON` in this repository, `OFF` in a game | Build the Öttiäiset evolution sandbox |
 | `THENGINE_BUILD_TESTS` | `ON` | Build CTest unit test suites |
 | `THENGINE_FETCH_SDL` | `ON` | Fetch and build SDL3 + SDL3_image via `FetchContent` |
 | `THENGINE_PREFER_SDL_STATIC` | `OFF` | Link `SDL3::SDL3-static` and `SDL3_image::SDL3_image-static` when available |

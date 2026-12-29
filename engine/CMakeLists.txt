@@ -63,6 +63,8 @@ set(THENGINE_SOURCES
     src/graphics3d/Starfield3D.cpp
     src/input/Input.cpp
     src/animation/RigidAnimation.cpp
+    src/animation/PoseMixer.cpp
+    src/animation/AnimationMachine.cpp
     src/animation/InverseKinematics.cpp
     src/animation/SkinnedModel.cpp
     src/math/Matrix4x4.cpp
@@ -211,6 +213,16 @@ if(BUILD_TESTING)
     target_link_libraries(thengine_skin_tests PRIVATE thengine)
     target_compile_features(thengine_skin_tests PRIVATE cxx_std_20)
     add_test(NAME thengine_skin_tests COMMAND thengine_skin_tests "${CMAKE_CURRENT_SOURCE_DIR}/../animbox/assets")
+
+    add_executable(thengine_machine_tests tests/AnimationMachineTests.cpp)
+    target_link_libraries(thengine_machine_tests PRIVATE thengine)
+    target_compile_features(thengine_machine_tests PRIVATE cxx_std_20)
+    add_test(NAME thengine_machine_tests COMMAND thengine_machine_tests)
+
+    add_executable(thengine_mixer_tests tests/PoseMixerTests.cpp)
+    target_link_libraries(thengine_mixer_tests PRIVATE thengine)
+    target_compile_features(thengine_mixer_tests PRIVATE cxx_std_20)
+    add_test(NAME thengine_mixer_tests COMMAND thengine_mixer_tests)
 
     add_executable(thengine_ik_tests tests/IKTests.cpp)
     target_link_libraries(thengine_ik_tests PRIVATE thengine)

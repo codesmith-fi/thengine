@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "sources": [
+    { "root": "@thengine/engine/assets", "prefix": "assets" },
+    { "root": "assets", "prefix": "assets", "allow_override": true }
+  ],
+  "global_exclude": ["**/*.vert", "**/*.frag"],
+  "licenses": [
+    { "src": "@thengine/LICENSE.md", "dst": "thengine-LICENSE.md" },
+    { "src": "licenses/DejaVu-font.txt" }
+  ],
+  "profiles": { "full": { "exclude": [] } },
+  "packs": [
+    { "name": "core.pak", "include": ["assets/**"] }
+  ]
+}
