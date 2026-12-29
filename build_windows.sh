@@ -125,6 +125,7 @@ if [[ -n "$SDL_PREFIX" && -d "${SDL_PREFIX}/bin" ]]; then
             cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/sandbox/" 2>/dev/null || true
             cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/vectorbox/" 2>/dev/null || true
             cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/linkotahti/" 2>/dev/null || true
+            cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/ottiaiset/" 2>/dev/null || true
         fi
     done
 fi
@@ -136,3 +137,4 @@ echo "  AnimBox:   ${BUILD_DIR}/animbox/animbox.exe"
 echo "  Sandbox:   ${BUILD_DIR}/sandbox/sandbox.exe"
 echo "  Vectorbox: ${BUILD_DIR}/vectorbox/vectorbox.exe"
 echo "  Linkotähti: ${BUILD_DIR}/linkotahti/linkotahti.exe"
+echo "  Öttiäiset: ${BUILD_DIR}/ottiaiset/ottiaiset.exe"
