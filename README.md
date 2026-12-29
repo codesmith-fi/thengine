@@ -25,6 +25,14 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 - **Procedural Geometry & LOD** — `Primitives3D`, planetary `CubeSphereQuadtree` LOD, `Starfield3D`, `ParticleSystem3D`, and `WireframeProjector3D`.
 - See [docs/Architecture.md](docs/Architecture.md) for the 3D performance and zero-allocation frame-loop guidelines.
 
+### Animation & 3D Models (`animation`)
+- **glTF 2.0 Models** — `loadSkinnedModel` reads `.gltf` and `.glb` files with several meshes, base colour textures (embedded or separate PNG/JPEG) and meshes attached to bones, from loose files or PAK archives. `SkinnedMesh3D` uploads and draws them.
+- **Skeletal Animation** — GPU skinning with up to 64 bones and four influences per vertex. `loadClips` adds animations from separate files by bone name, and items such as weapons can follow a bone.
+- **Rigid Animation** — keyframed part hierarchies (`RigidClip`, `RigidPlayer`) for machinery such as landing gear, with looping, seeking and reverse playback.
+- **Blending & State Machines** — `PoseMixer` with interruptible cross-fades and masked override/additive layers, and `AnimationMachine` with parameters, events and prioritized transitions.
+- **Inverse Kinematics** — two-bone (`solveTwoBone`) and FABRIK (`solveFabrik`) solvers.
+- See [docs/RigidAnimation.md](docs/RigidAnimation.md) for usage and the supported glTF subset.
+
 ### Physics (2D & 3D)
 - **2D Physics** — rigid bodies (`PhysicsBody2D`), collision detection (`Collision2D`), soft bodies (`SoftBody2D`), fluid particles (`ParticleFluid2D`), and interactive spring-grid distortion (`WarpGrid`).
 - **3D Physics** — `PhysicsWorld3D`, `RigidBody3D`, and `Collision3D`.
@@ -41,6 +49,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 ## Included Applications
 
 - **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers, plus a post-processing example (`TAB`): a 3D scene rendered offscreen and drawn through a vignette `FullscreenPass`.
+- **`animbox`** — 3D animation and model examples, switched with `TAB`: a landing gear state machine, inverse kinematics for legs and a tracking arm, skinned fish, a turret with blended layers, and textured glTF characters (`--robot`).
 - **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics. Also runs in the browser, see [Web build](#web-build-linkotähti) ([README](linkotahti/README.md)).
 - **`ottiaiset`** — a sandbox of critters in water and on land that evolve by natural selection ([README](ottiaiset/README.md)).
 - **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
@@ -52,6 +61,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 ```text
 thengine/
 ├── engine/         # Core static library (libthengine.a), shaders, and unit tests
+├── animbox/        # 3D animation and glTF model examples
 ├── sandbox/        # 2D sandbox test application
 ├── linkotahti/     # Demo game (PAK assets, audio, input, vectors, physics)
 ├── ottiaiset/      # Evolution sandbox
@@ -111,6 +121,7 @@ cmake --build build -j
 | `BUILD_ENGINE` | `ON` | Build the `thengine` static library |
 | `BUILD_SANDBOX` | `ON` | Build the `sandbox` executable |
 | `BUILD_VECTORBOX` | `ON` | Build the `vectorbox` executable |
+| `BUILD_ANIMBOX` | `ON` in this repository, `OFF` in a game | Build the AnimBox animation examples |
 | `BUILD_LINKOTAHTI` | `ON` in this repository, `OFF` in a game | Build the Linkotähti demo game |
 | `BUILD_OTTIAISET` | `ON` in this repository, `OFF` in a game | Build the Öttiäiset evolution sandbox |
 | `THENGINE_BUILD_TESTS` | `ON` | Build CTest unit test suites |
@@ -150,6 +161,7 @@ Assets (shaders, fonts, textures) are automatically copied next to each executab
 # Run applications (e.g. from build-linux-release/)
 ./build-linux-release/sandbox/sandbox
 ./build-linux-release/vectorbox/vectorbox
+./build-linux-release/animbox/animbox
 
 # Run unit tests
 ctest --test-dir build-linux-release --output-on-failure
