@@ -8,6 +8,140 @@ Games keep using their existing `"assets/..."` paths unchanged across loose-file
 
 ---
 
+## Quick start: a new game
+
+Four files give a game loose assets in Debug and PAK archives in Release. Needs CMake 3.24+, a C++20 compiler and network access on the first configure.
+
+```
+my_game/
+  CMakeLists.txt
+  assets_manifest.json
+  src/main.cpp
+  assets/              your files: assets/data/, assets/images/, assets/fonts/, assets/audio/
+```
+
+`CMakeLists.txt`:
+<!-- file: CMakeLists.txt -->
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_game LANGUAGES CXX C)
+
+# Turn PAK mode on. Must come before thengine is added. AUTO = PAK in Release, loose in Debug.
+set(THENGINE_USE_PAK_ASSETS "AUTO" CACHE STRING "OFF, ON or AUTO")
+set(BUILD_SANDBOX OFF CACHE BOOL "" FORCE)
+set(BUILD_VECTORBOX OFF CACHE BOOL "" FORCE)
+set(THENGINE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+
+include(FetchContent)
+FetchContent_Declare(thengine
+    GIT_REPOSITORY https://github.com/codesmith-fi/thengine.git
+    GIT_TAG master)  # pin a commit for releases
+FetchContent_MakeAvailable(thengine)
+
+add_executable(my_game src/main.cpp)
+target_link_libraries(my_game PRIVATE thengine::thengine)
+target_compile_features(my_game PRIVATE cxx_std_20)
+
+if(THENGINE_USE_PAK_ASSETS_EFFECTIVE)
+    thengine_add_asset_packs(
+        TARGET my_game
+        MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/assets_manifest.json"
+        PROFILE "${THENGINE_ASSET_PROFILE}"
+        OUTPUT_DIR "$<TARGET_FILE_DIR:my_game>/paks"
+        LICENSES_DIR "$<TARGET_FILE_DIR:my_game>/licenses"
+        CLEAN_LOOSE_ASSETS)
+else()
+    # Loose files next to the executable. Engine shaders first, so the game can override them.
+    add_custom_target(my_game_assets
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${thengine_SOURCE_DIR}/engine/assets" "$<TARGET_FILE_DIR:my_game>/assets"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:my_game>/assets"
+        VERBATIM)
+    add_dependencies(my_game my_game_assets)
+endif()
+```
+
+`assets_manifest.json`. `@thengine` is the engine's source tree; the engine's shaders must be packed with the game. Each file goes into the first pack that includes it, so the catch-all `core.pak` is last:
+<!-- file: assets_manifest.json -->
+```json
+{
+  "version": 1,
+  "sources": [
+    { "root": "@thengine/engine/assets", "prefix": "assets" },
+    { "root": "assets", "prefix": "assets", "allow_override": true }
+  ],
+  "global_exclude": ["**/*.vert", "**/*.frag", "**/*.xcf", "**/*.psd", "**/*.blend", "**/.DS_Store"],
+  "licenses": [
+    { "src": "@thengine/LICENSE.md", "dst": "thengine-LICENSE.md" }
+  ],
+  "profiles": {
+    "full": { "exclude": [] },
+    "demo": { "exclude": ["assets/full_only/**"] }
+  },
+  "packs": [
+    { "name": "audio.pak", "compression": "none", "include": ["assets/audio/**"] },
+    { "name": "graphics.pak", "include": ["assets/images/**"] },
+    { "name": "core.pak", "include": ["assets/**"] }
+  ]
+}
+```
+
+`licenses` copies only what you list. Add the licenses of your fonts, art and third-party libraries (SDL3, SDL3_image, zstd).
+
+`src/main.cpp`:
+<!-- file: src/main.cpp -->
+```cpp
+#include "thengine/Game.h"
+#include "thengine/vfs/VirtualFileSystem.h"
+
+#include <iostream>
+#include <string>
+
+class MyGame : public thengine::Game {
+public:
+    MyGame() : Game("My Game", 1280, 720) {}
+
+protected:
+    void onLoadContent() override {
+        std::string text;
+        std::string error;
+        auto& vfs = thengine::vfs::VirtualFileSystem::global();
+        if (vfs.readText("assets/data/hello.txt", text, &error)) {
+            std::cout << text << std::endl;
+        } else {
+            std::cerr << error << std::endl;
+        }
+    }
+};
+
+int main() {
+    MyGame game;
+    return game.run();
+}
+```
+
+Create `assets/data/hello.txt`, then:
+
+```bash
+cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-debug
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release
+```
+
+The release build has `paks/` and `licenses/` next to the executable and no `assets/`. Ship those three.
+
+### Rules for game code
+
+- Use relative `assets/...` paths. PAK mode rejects absolute paths and `..`.
+- Match the file name's case exactly. PAK lookups are case sensitive, loose files on Windows are not.
+- Read your own data with `VirtualFileSystem` (`readText`, `readBytes`, `listFiles`, `openStream`), not `std::ifstream` or `std::filesystem`.
+- Write saves, settings and logs under `Game::getWritablePrefPath()` and read them with normal file functions.
+- Set `CMAKE_BUILD_TYPE`: with `AUTO`, a build without it uses loose files.
+
+---
+
 ## 1. Archive Format (`THPK v1`)
 
 - **Fixed 36-byte little-endian header**: magic `"THPK"`, version `1`, flags (`0`, reserved for optional future signing), `entryCount`, `indexOffset`, `indexSize`, and `indexCrc32`.
@@ -66,36 +200,12 @@ std::string saveDir = thengine::Game::getWritablePrefPath("YourOrg", "YourGame")
 
 ## 3. Game Integration with CMake (`assets_manifest.json`)
 
-Create a manifest file (see [sandbox/assets_manifest.json](file:///home/erno/Projects/code/thengine/sandbox/assets_manifest.json) for a full example) defining:
-- `sources`: ordered asset roots (e.g. `engine/assets` first, game `assets` second with `"allow_override": true`).
-- `global_exclude`: editor sources and uncompiled shaders (`**/*.xcf`, `**/*.psd`, `**/*.vert`, `**/*.frag`).
-- `profiles`: `full` and `demo` (e.g. `"demo": { "exclude": ["assets/full_only/**"] }`).
-- `packs`: split by update frequency/type, e.g. `core.pak`, `graphics.pak`, `audio.pak`.
-- `licenses`: license files copied uncompressed and readable to `licenses/`.
-
-In your game's `CMakeLists.txt`:
-```cmake
-# Before FetchContent_MakeAvailable(thengine) / add_subdirectory(thengine):
-set(THENGINE_USE_PAK_ASSETS "AUTO" CACHE STRING "")
-
-if(THENGINE_USE_PAK_ASSETS_EFFECTIVE)
-    thengine_add_asset_packs(
-        TARGET my_game
-        MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/assets_manifest.json"
-        PROFILE "${THENGINE_ASSET_PROFILE}"   # "full" or "demo"
-        OUTPUT_DIR "$<TARGET_FILE_DIR:my_game>/paks"
-        LICENSES_DIR "$<TARGET_FILE_DIR:my_game>/licenses"
-        CLEAN_LOOSE_ASSETS
-    )
-else()
-    # Debug: copy loose assets for fast iteration
-    add_custom_command(TARGET my_game POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${CMAKE_CURRENT_SOURCE_DIR}/assets
-            $<TARGET_FILE_DIR:my_game>/assets
-    )
-endif()
-```
+The [quick start](#quick-start-a-new-game) has a complete `CMakeLists.txt` and manifest. The manifest fields:
+- `sources`: ordered asset roots: the engine's (`@thengine/engine/assets`) first, then the game's with `"allow_override": true`.
+- `global_exclude`: editor sources and uncompiled shaders.
+- `profiles`: `full` and `demo`; each may `exclude` more files. Choose with `-DTHENGINE_ASSET_PROFILE=demo`.
+- `packs`: each has `name`, `include`, and optionally `exclude` and `compression`. A file goes into the first pack that includes it.
+- `licenses`: files copied readable to `licenses/`.
 
 Packing runs on every build of the game target, so an edited asset is repacked without a relink. The packer fails when a file from `sources` is in no pack; leave a file out on purpose with `global_exclude` or the profile's `exclude`. It also removes packs that an earlier run of the same manifest wrote and the current one does not (recorded in `paks/.<manifest>.packs`, which need not be shipped).
 
@@ -107,7 +217,7 @@ cmake -S . -B build-demo    -DCMAKE_BUILD_TYPE=Release -DTHENGINE_ASSET_PROFILE=
 
 ### `thengine_asset_packer` CLI
 ```bash
-thengine_asset_packer --manifest assets_manifest.json --profile full --output-dir dist/paks --licenses-dir dist/licenses
+thengine_asset_packer --manifest assets_manifest.json --profile full --output-dir dist/paks --licenses-dir dist/licenses --thengine-dir path/to/thengine
 thengine_asset_packer --list dist/paks/core.pak
 thengine_asset_packer --verify dist/paks/core.pak
 ```
@@ -131,12 +241,12 @@ my_game/
 `Game::run()` resolves `paks/` relative to `SDL_GetBasePath()`, so launching from any working directory works.
 
 ### Windows (MinGW Cross-Build)
-1. Build the host-native packer first (`./build_linux.sh --release`), or pass `-DTHENGINE_ASSET_PACKER_EXECUTABLE=/path/to/thengine_asset_packer`.
-2. Run `./build_windows.sh --release` (automatically detects `build-linux-release/tools/asset_packer/thengine_asset_packer`).
+1. The packer runs on the build machine, so make a native Linux release build first.
+2. Configure the Windows build with `-DTHENGINE_ASSET_PACKER_EXECUTABLE=<linux build>/_deps/thengine-build/tools/asset_packer/thengine_asset_packer`. (In the thengine repository itself, `./build_windows.sh --release` finds the packer in `build-linux-release/`.)
 3. Ship `my_game.exe`, `paks/*.pak`, and `licenses/` (plus SDL DLLs if dynamically linked). Do not ship `assets/`.
 
 ### Flatpak
-- Flatpak builds run offline inside the sandbox: pre-stage or use the runtime's `libzstd` and configure with:
+- Flatpak builds run offline inside the sandbox: pre-stage the thengine source (`-DFETCHCONTENT_SOURCE_DIR_THENGINE=...`), provide SDL3, SDL3_image and `libzstd` from the runtime or manifest, and configure with:
   ```bash
   -DTHENGINE_FETCH_SDL=OFF -DTHENGINE_FETCH_ZSTD=OFF -DCMAKE_BUILD_TYPE=Release
   ```

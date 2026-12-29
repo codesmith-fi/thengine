@@ -132,7 +132,8 @@ void printUsage(const char* argv0) {
         << ", zstd=" << (isZstdSupported() ? "enabled" : "disabled") << ")\n\n"
         << "Usage:\n"
         << "  " << argv0 << " --manifest <manifest.json> --output-dir <dir> "
-           "[--profile <name>] [--licenses-dir <dir>] [--base-dir <dir>]\n"
+           "[--profile <name>] [--licenses-dir <dir>] [--base-dir <dir>] "
+           "[--thengine-dir <dir>]\n"
         << "  " << argv0 << " --input <dir> --output <file.pak> "
            "[--prefix <vdir>] [--compress auto|zstd|none] [--level <1-19>]\n"
         << "  " << argv0 << " --list <file.pak>\n"
@@ -237,11 +238,31 @@ int runDirectoryPack(const std::string& inputDir,
     return 0;
 }
 
+/** A leading "@thengine" in a manifest path stands for the thengine source tree. */
+bool resolveManifestPath(const std::string& raw, const fs::path& baseDir,
+                         const std::string& thengineDir, fs::path& out) {
+    constexpr std::string_view kToken = "@thengine";
+    if (raw.rfind(kToken, 0) == 0 && (raw.size() == kToken.size() || raw[kToken.size()] == '/')) {
+        if (thengineDir.empty()) {
+            std::cerr << "Error: '" << raw << "' needs --thengine-dir\n";
+            return false;
+        }
+        out = utf8ToPath(thengineDir + raw.substr(kToken.size()));
+        return true;
+    }
+    out = utf8ToPath(raw);
+    if (out.is_relative()) {
+        out = baseDir / out;
+    }
+    return true;
+}
+
 int runManifestPack(const std::string& manifestPath,
                     const std::string& outputDir,
                     const std::string& profileName,
                     const std::string& licensesDir,
-                    const std::string& baseDirOverride) {
+                    const std::string& baseDirOverride,
+                    const std::string& thengineDir) {
     const fs::path manifestFs = utf8ToPath(manifestPath);
     std::ifstream in(manifestFs);
     if (!in.is_open()) {
@@ -314,9 +335,9 @@ int runManifestPack(const std::string& manifestPath,
             return 1;
         }
 
-        fs::path rootPath = utf8ToPath(rootRel);
-        if (rootPath.is_relative()) {
-            rootPath = baseDir / rootPath;
+        fs::path rootPath;
+        if (!resolveManifestPath(rootRel, baseDir, thengineDir, rootPath)) {
+            return 1;
         }
 
         std::error_code ec;
@@ -497,9 +518,10 @@ int runManifestPack(const std::string& manifestPath,
             return 1;
         }
         for (const auto& lic : doc["licenses"]) {
-            fs::path srcPath = utf8ToPath(lic.at("src").get<std::string>());
-            if (srcPath.is_relative()) {
-                srcPath = baseDir / srcPath;
+            fs::path srcPath;
+            if (!resolveManifestPath(lic.at("src").get<std::string>(), baseDir, thengineDir,
+                                     srcPath)) {
+                return 1;
             }
             const std::string dstName = lic.value("dst", pathToUtf8(srcPath.filename()));
             const fs::path dstPath = licDirFs / utf8ToPath(dstName);
@@ -532,6 +554,7 @@ int main(int argc, char** argv) {
     std::string profileName = "full";
     std::string licensesDir;
     std::string baseDirOverride;
+    std::string thengineDir;
     std::string inputDir;
     std::string outputPak;
     std::string prefix;
@@ -564,6 +587,8 @@ int main(int argc, char** argv) {
             if (!nextArg(licensesDir)) return 1;
         } else if (arg == "--base-dir") {
             if (!nextArg(baseDirOverride)) return 1;
+        } else if (arg == "--thengine-dir") {
+            if (!nextArg(thengineDir)) return 1;
         } else if (arg == "--input") {
             mode = "dir";
             if (!nextArg(inputDir)) return 1;
@@ -601,7 +626,8 @@ int main(int argc, char** argv) {
             std::cerr << "Error: --manifest requires --output-dir\n";
             return 1;
         }
-        return runManifestPack(manifestPath, outputDir, profileName, licensesDir, baseDirOverride);
+        return runManifestPack(manifestPath, outputDir, profileName, licensesDir, baseDirOverride,
+                               thengineDir);
     }
     if (mode == "dir") {
         if (inputDir.empty() || outputPak.empty()) {

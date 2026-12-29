@@ -680,6 +680,23 @@ void testPackerStaleAndUnmatched(const fs::path& tmpDir, const fs::path& packerE
     CHECK(!fs::exists(out / "extra.pak"), "stale extra.pak removed");
     CHECK(fs::exists(out / "data.pak"), "data.pak kept");
     CHECK(fs::exists(out / "dlc.pak"), "a pack the manifest never wrote is kept");
+
+    // "@thengine" stands for the directory given with --thengine-dir.
+    writeTextFile(dir / "engine/engine/assets/shaders/x.spv", "spv");
+    writeTextFile(dir / "t.json",
+                  R"({"sources":[{"root":"@thengine/engine/assets","prefix":"assets"}],)"
+                  R"("packs":[{"name":"core.pak","include":["assets/**"]}]})");
+    const std::string q = "\"";
+    std::string cmd = q + packerExe.string() + q + " --manifest " + q +
+                      (dir / "t.json").string() + q + " --output-dir " + q + out.string() + q;
+    const std::string withDir = cmd + " --thengine-dir " + q + (dir / "engine").string() + q;
+#ifdef _WIN32
+    CHECK(std::system((q + cmd + q).c_str()) != 0, "@thengine without --thengine-dir fails");
+    CHECK(std::system((q + withDir + q).c_str()) == 0, "@thengine resolves");
+#else
+    CHECK(std::system(cmd.c_str()) != 0, "@thengine without --thengine-dir fails");
+    CHECK(std::system(withDir.c_str()) == 0, "@thengine resolves");
+#endif
 }
 
 int main(int argc, char** argv) {

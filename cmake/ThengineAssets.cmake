@@ -1,5 +1,8 @@
 include_guard(GLOBAL)
 
+# The thengine source tree, for "@thengine" in asset manifests.
+set(_THENGINE_ASSETS_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." CACHE INTERNAL "")
+
 # Allow cross-compilation builds (e.g. Linux -> Windows MinGW) to provide a
 # host-native thengine_asset_packer executable.
 set(THENGINE_ASSET_PACKER_EXECUTABLE "" CACHE FILEPATH
@@ -45,6 +48,7 @@ function(thengine_add_asset_packs)
         --manifest "${ARG_MANIFEST}"
         --profile "${ARG_PROFILE}"
         --output-dir "${ARG_OUTPUT_DIR}"
+        --thengine-dir "${_THENGINE_ASSETS_ROOT}"
     )
     if(ARG_LICENSES_DIR)
         list(APPEND _cmd --licenses-dir "${ARG_LICENSES_DIR}")
