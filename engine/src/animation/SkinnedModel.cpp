@@ -207,7 +207,8 @@ struct Source {
     void primitive(const Json& p, ModelPart part, std::optional<size_t> node, size_t skinJoints,
                    SkinnedModel& m, const vfs::VirtualFileSystem& fs) {
         const auto& a = p.at("attributes");
-        require(p.value("mode",4)==4 && !a.contains("JOINTS_1") && !p.contains("targets"), "expected skinned triangles");
+        require(p.value("mode",4)==4 && !a.contains("JOINTS_1"), "expected skinned triangles");
+        if (p.contains("targets")) LOG_WARN() << "glTF: morph targets of " << part.name << " ignored";
         auto pos = access(a.at("POSITION"),"VEC3",3);
         auto norm = access(a.at("NORMAL"),"VEC3",3);
         require(pos.count==norm.count,"attribute count mismatch");
@@ -336,17 +337,28 @@ struct Source {
         rest = parts;
         animated.assign(parts.size(),false);
         m.clips.emplace("@rest",std::make_shared<RigidClip>(1,parts));
+        m.skeleton = std::move(parts);
+        m.nodes.resize(nodes.size());
+        for (size_t i=0; i<nodes.size(); ++i) m.nodes[remap[i]] = nodes.at(i).value("name",std::string{});
+        animations(m,{remap.begin(),remap.end()});
+    }
+
+    // Adds the clips. to: glTF node -> part of the model, -1 = not in the model.
+    void animations(SkinnedModel& m, const std::vector<int>& to, bool keepExisting = false) {
         if (!doc.contains("animations")) return;
         for (const auto& anim : doc.at("animations")) {
-            auto tracks = parts;
+            auto name = anim.value("name","clip"+std::to_string(m.clips.size()));
+            if (keepExisting && m.clips.contains(name)) continue;
+            auto tracks = m.skeleton;
             double end = 0;
             for (const auto& ch : anim.at("channels")) {
                 const auto& s = anim.at("samplers").at(ch.at("sampler").get<size_t>());
                 require(s.value("interpolation","LINEAR")=="LINEAR","expected LINEAR sampler");
                 const auto& target = ch.at("target");
-                const size_t moved = remap.at(target.at("node").get<size_t>());
-                auto& part = tracks.at(moved);
-                animated.at(moved) = true;
+                const int moved = to.at(target.at("node").get<size_t>());
+                if (moved<0) continue;
+                auto& part = tracks.at(size_t(moved));
+                if (!animated.empty()) animated.at(size_t(moved)) = true;
                 auto path = target.at("path").get<std::string>();
                 bool rot = path=="rotation";
                 require(rot || path=="translation" || path=="scale","unsupported track");
@@ -360,7 +372,6 @@ struct Source {
                     else (path=="scale"?part.scales:part.positions).push_back({time,v.vec(i)});
                 }
             }
-            auto name = anim.value("name","clip"+std::to_string(m.clips.size()));
             require(m.clips.emplace(name,std::make_shared<RigidClip>(end>0?end:1,std::move(tracks))).second,
                     "duplicate clip name");
         }
@@ -379,6 +390,28 @@ SkinnedModel loadSkinnedModel(const std::string& path, const vfs::VirtualFileSys
     } catch (const std::exception& e) {
         throw std::runtime_error(path + ": " + e.what());
     }
+}
+
+void loadClips(SkinnedModel& model, const std::string& path, const vfs::VirtualFileSystem& fs) {
+    try {
+        Source src;
+        src.open(path,fs);
+        std::vector<int> to;
+        for (const auto& node : src.doc.at("nodes")) to.push_back(model.node(node.value("name",std::string{})));
+        require(std::any_of(to.begin(),to.end(),[](int i) { return i>=0; }),"no bone names in common");
+        SkinnedModel result; // Leaves the model alone if a clip is malformed.
+        result.skeleton = model.skeleton;
+        result.clips = model.clips;
+        src.animations(result,to,true);
+        model.clips = std::move(result.clips);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(path + ": " + e.what());
+    }
+}
+
+int SkinnedModel::node(std::string_view name) const {
+    const auto found = name.empty() ? nodes.end() : std::find(nodes.begin(),nodes.end(),name);
+    return found==nodes.end() ? -1 : int(found-nodes.begin());
 }
 
 void SkinnedModel::palette(std::span<const Matrix4x4> pose, BonePalette& output) const {

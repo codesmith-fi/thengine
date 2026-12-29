@@ -5,6 +5,7 @@
 #include <array>
 #include <map>
 #include <string>
+#include <string_view>
 
 namespace thengine::animation {
 inline constexpr std::size_t MaxBones = 64;
@@ -40,6 +41,13 @@ struct SkinnedModel {
     std::map<std::string, std::shared_ptr<const RigidClip>> clips;
     std::vector<ModelPart> parts;
     std::vector<ModelTexture> textures;
+    // Every node in pose order: its name, and its parent and rest pose.
+    std::vector<std::string> nodes;
+    std::vector<Part> skeleton;
+
+    // Index into a resolved pose, for example to hang a weapon from "handslot.r".
+    // -1 when there is no such node.
+    int node(std::string_view name) const;
 
     // Output belongs to the calling instance. World placement is applied at draw time.
     void palette(std::span<const Matrix4x4> pose, BonePalette& output) const;
@@ -49,5 +57,11 @@ struct SkinnedModel {
 // cannot be read is logged and its parts keep their plain colour.
 // g3d::SkinnedMesh3D uploads and draws the result.
 SkinnedModel loadSkinnedModel(const std::string& path,
+    const vfs::VirtualFileSystem& fs = vfs::VirtualFileSystem::global());
+
+// Adds the clips of another glTF file with the same bone names, for packs that keep
+// animations apart from the characters. A clip name the model already has is
+// skipped, and so are tracks of nodes it does not have. Throws like loadSkinnedModel.
+void loadClips(SkinnedModel& model, const std::string& path,
     const vfs::VirtualFileSystem& fs = vfs::VirtualFileSystem::global());
 }

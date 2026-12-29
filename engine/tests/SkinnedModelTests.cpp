@@ -167,6 +167,29 @@ void verifyRobot(const VirtualFileSystem& loose) {
     CHECK(model.parts.size()==2 && model.textures.size()==1);
     CHECK(close(posed(model,"@rest",part(model,"Robot_Hat").firstVertex),corner));
 
+    // Clips from another file, matched by bone name: the order of nodes may differ.
+    Glb character(bytes);
+    character.doc.erase("animations");
+    model = load(character);
+    CHECK(model.clips.size()==1 && model.node("handslot.r")>=0 && model.node("tail")==-1 && model.node("")==-1);
+    CHECK(model.skeleton.size()==model.nodes.size());
+    loadClips(model,"assets/models/robot.glb",loose);
+    CHECK(model.clips.size()==3);
+    for (const char* clip : {"Walk","Wave"})
+        for (uint32_t v=0; v<model.vertices.size(); v+=7) CHECK(close(posed(model,clip,v),posed(robot,clip,v)));
+    const auto kept = model.clips.at("Walk");
+    loadClips(model,"assets/models/robot.glb",loose);
+    CHECK(model.clips.size()==3 && model.clips.at("Walk")==kept);
+    bool refused = false;
+    try { loadClips(model,path,loose); } // Has a "body", which the robot lacks.
+    catch (const std::runtime_error&) { refused = true; }
+    CHECK(refused && model.clips.size()==3);
+
+    // Morph targets are ignored, the base shape stays.
+    Glb morph(bytes);
+    morph.doc["meshes"][0]["primitives"][0]["targets"] = {{{"POSITION",0}}};
+    CHECK(load(morph).vertices.size()==robot.vertices.size());
+
     // A mirrored mesh keeps its triangles facing outwards.
     Glb mirror(bytes);
     mirror.doc["nodes"][hatNode]["scale"] = {-1.1,1.0,1.1};

@@ -90,7 +90,8 @@ the model. Include both files and the shader binaries in the asset manifest.
   and inverse bind matrices. Apply the instance transform separately.
 * glTF 2.0 JSON with one relative external binary buffer, or GLB 2.0 with
   JSON and BIN chunks. Use simple relative paths without percent escapes.
-  No data URIs, sparse accessors, required extensions or morph targets.
+  No data URIs, sparse accessors or required extensions. Morph targets are
+  ignored: the base shape is drawn.
 * FLOAT POSITION and NORMAL, float or normalized integer WEIGHTS_0 and
   texture coordinates, unsigned byte/short JOINTS_0 and unsigned
   byte/short/int indices. Weights are normalized on import.
@@ -143,6 +144,12 @@ body->draw(meshes, pipelines, world, palette);
 * The sampler's magFilter and wrapS choose nearest or linear filtering and
   repeat or clamp for both axes. Mipmaps are always made. Colours are used as
   stored, without sRGB conversion, like every other texture in the engine.
+* Packs such as KayKit keep the animations in files of their own. After loading
+  the character, call `loadClips(model, "assets/models/Rig_Medium_General.glb")`
+  for each file. Tracks find their bones by name.
+* To hang a separately loaded weapon from a bone, draw it with the character's
+  world matrix times the resolved pose of `model.node("handslot.r")`. Pose
+  indices follow `model.nodes`, not the joint order.
 * Not supported: normal, metallic, roughness, occlusion and emissive maps, alpha
   modes, and KHR_texture_transform. Alpha is not tested or blended.
 * mesh3d_textured.frag also works with mesh3d.vert, for a static Mesh3D that
