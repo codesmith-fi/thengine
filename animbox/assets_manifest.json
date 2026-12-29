@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "default_compression": "auto",
+  "zstd_level": 6,
+  "sources": [
+    {"root": "assets", "prefix": "assets", "allow_override": false},
+    {
+      "root": "../engine/assets",
+      "prefix": "assets",
+      "allow_override": false
+    }
+  ],
+  "global_exclude": [
+    "**/*.xcf",
+    "**/*.psd",
+    "**/*.blend",
+    "**/*.vert",
+    "**/*.frag",
+    "**/.DS_Store"
+  ],
+  "licenses": [
+    {
+      "src": "../LICENSE.md",
+      "dst": "thengine-LICENSE.md"
+    },
+    {
+      "src": "../licenses/SDL3-LICENSE.txt",
+      "dst": "SDL3-LICENSE.txt"
+    },
+    {
+      "src": "../licenses/SDL3_image-LICENSE.txt",
+      "dst": "SDL3_image-LICENSE.txt"
+    },
+    {
+      "src": "../licenses/zstd-LICENSE.txt",
+      "dst": "zstd-LICENSE.txt"
+    }
+  ],
+  "profiles": {
+    "full": {
+      "exclude": []
+    },
+    "demo": {
+      "exclude": []
+    }
+  },
+  "packs": [
+    {
+      "name": "core.pak",
+      "compression": "auto",
+      "include": [
+        "assets/shaders/**/*.spv",
+        "assets/shaders/**/*.dxil",
+        "assets/shaders/**/*.msl",
+        "assets/models/**",
+        "assets/fonts/**",
+        "assets/data/**"
+      ]
+    }
+  ]
+}

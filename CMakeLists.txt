@@ -27,6 +27,7 @@ set(_thengine_top_level OFF)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(_thengine_top_level ON)
 endif()
+option(BUILD_ANIMBOX "Build animation sandbox" ${_thengine_top_level})
 option(BUILD_LINKOTAHTI "Build the Linkotähti demo game" ${_thengine_top_level})
 
 # Opt-in: PAK mode makes the engine loaders read only from paks/*.pak, so a game
@@ -59,7 +60,7 @@ set(BUILD_TESTING ${THENGINE_BUILD_TESTS})
 # subdirectory tests for all enabled targets.
 include(CTest)
 
-if((BUILD_SANDBOX OR BUILD_VECTORBOX OR BUILD_LINKOTAHTI) AND NOT BUILD_ENGINE)
+if((BUILD_ANIMBOX OR BUILD_SANDBOX OR BUILD_VECTORBOX OR BUILD_LINKOTAHTI) AND NOT BUILD_ENGINE)
     message(FATAL_ERROR
         "BUILD_ENGINE=OFF but a target is ON: link requires thengine. "
         "Set BUILD_ENGINE=ON or disable dependent targets.")
@@ -91,6 +92,9 @@ if(BUILD_ENGINE)
 endif()
 if(THENGINE_BUILD_TOOLS AND BUILD_ENGINE AND THENGINE_PAK_TOOLING)
     add_subdirectory(tools/asset_packer)
+endif()
+if(BUILD_ANIMBOX)
+    add_subdirectory(animbox)
 endif()
 if(BUILD_SANDBOX)
     add_subdirectory(sandbox)

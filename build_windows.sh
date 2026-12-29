@@ -10,7 +10,7 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [--DEBUG | --RELEASE | -DEBUG | -RELEASE]
 
-Cross-compile thengine, sandbox, and vectorbox for Windows (x86_64 MinGW-w64).
+Cross-compile thengine, animbox, sandbox, and vectorbox for Windows (x86_64 MinGW-w64).
 Defaults to Release if no build type flag is provided.
 
 Environment variables:
@@ -121,6 +121,7 @@ cmake --build "$BUILD_DIR" --parallel "$(nproc)"
 if [[ -n "$SDL_PREFIX" && -d "${SDL_PREFIX}/bin" ]]; then
     for dll in SDL3.dll SDL3_image.dll; do
         if [[ -f "${SDL_PREFIX}/bin/${dll}" ]]; then
+            cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/animbox/" 2>/dev/null || true
             cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/sandbox/" 2>/dev/null || true
             cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/vectorbox/" 2>/dev/null || true
             cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/linkotahti/" 2>/dev/null || true
@@ -131,6 +132,7 @@ fi
 echo ""
 echo "Windows ${BUILD_TYPE} build complete:"
 echo "  Engine:    ${BUILD_DIR}/engine/libthengine.a"
+echo "  AnimBox:   ${BUILD_DIR}/animbox/animbox.exe"
 echo "  Sandbox:   ${BUILD_DIR}/sandbox/sandbox.exe"
 echo "  Vectorbox: ${BUILD_DIR}/vectorbox/vectorbox.exe"
 echo "  Linkotähti: ${BUILD_DIR}/linkotahti/linkotahti.exe"
