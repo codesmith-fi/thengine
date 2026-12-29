@@ -10,7 +10,7 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [--DEBUG | --RELEASE | -DEBUG | -RELEASE]
 
-Build thengine, sandbox, vectorbox, and tests for Linux.
+Build thengine, animbox, sandbox, vectorbox, and tests for Linux.
 Defaults to Release if no build type flag is provided.
 EOF
 }
@@ -56,6 +56,7 @@ cmake --build "$BUILD_DIR" --parallel "$(nproc)"
 echo ""
 echo "Linux ${BUILD_TYPE} build complete:"
 echo "  Engine:    ${BUILD_DIR}/engine/libthengine.a"
+echo "  AnimBox:   ${BUILD_DIR}/animbox/animbox"
 echo "  Sandbox:   ${BUILD_DIR}/sandbox/sandbox"
 echo "  Vectorbox: ${BUILD_DIR}/vectorbox/vectorbox"
 echo "  Linkotähti: ${BUILD_DIR}/linkotahti/linkotahti"

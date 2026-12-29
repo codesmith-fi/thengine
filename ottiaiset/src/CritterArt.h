@@ -24,7 +24,8 @@ private:
 };
 
 [[nodiscard]] thengine::Color familyColour(float hue);
-// Drawn `scale` times its true radius; `pos` may run ahead of the critter.
-void drawCritter(thengine::VectorBatch& batch, const Critter& critter, thengine::Vector2 pos, float scale);
+// Drawn `scale` times its true radius, `ahead` world units further along its
+// course than the simulation has it.
+void drawCritter(thengine::VectorBatch& batch, const Critter& critter, float ahead, float scale);
 
 } // namespace ottiaiset

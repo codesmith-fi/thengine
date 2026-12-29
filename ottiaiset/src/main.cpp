@@ -251,7 +251,7 @@ private:
             // Run ahead by the part of a step not yet simulated.
             const float ahead = m_paused ? 0.0f : c.speed * m_clock;
             const Vector2 pos{c.pos.x + std::cos(c.heading) * ahead, c.pos.y + std::sin(c.heading) * ahead};
-            ot::drawCritter(b, c, pos, kDrawScale);
+            ot::drawCritter(b, c, ahead, kDrawScale);
             if (c.id == m_selected) {
                 b.drawCircle(pos, c.radius() * kDrawScale * 2.2f, 2.0f, kWhite, 28);
                 b.drawCircle(pos, 30.0f + 190.0f * c.genes[ot::kSense], 1.0f, {235, 240, 255, 60}, 48);

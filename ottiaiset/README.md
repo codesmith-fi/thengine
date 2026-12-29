@@ -48,5 +48,6 @@ A child is a mutated copy of its mother, or a mix with a close relative standing
 ## Code
 
 `src/Genome.h` and `src/Ecosystem.*` are plain C++ with no engine or drawing, so another game
-can use them. `src/CritterArt.*` draws the genes on the body. The tests run the world without a
+can use them. `src/CritterArt.*` draws the genes on the body; legs plant their feet
+and bend with the engine's two-bone IK (`thengine/animation/InverseKinematics.h`). The tests run the world without a
 window; `thengine_ottiaiset_tests --report SEED SECONDS` prints how one develops.
