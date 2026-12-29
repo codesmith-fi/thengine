@@ -108,3 +108,40 @@ the model. Include both files and the shader binaries in the asset manifest.
 Run `ctest --test-dir build -R skin` for the CPU import and pose tests.
 To validate a packaged AnimBox build, run
 `build/engine/thengine_skin_tests animbox/assets build/animbox/paks/core.pak`.
+
+## Mixing animation (TASK-285)
+
+Run `./build/animbox/animbox --turret` or cycle with Tab. The blue carriage
+moves along a rail. Press G to fade to the opposite travel clip over 0.7 seconds.
+Press G again mid-transition to interrupt. The turret tracks the red sphere
+while the barrel recoils automatically. Space pauses the whole scene.
+
+Include `thengine/animation/PoseMixer.h`. Construct PoseMixer once from the
+initial local pose. Supply poses in the same part order and hierarchy. Clip
+players keep their own clocks. To switch, call startFade(seconds) once and
+advance both players while fading. A zero duration switches on the next update.
+
+```cpp
+mixer.update(dt, current.local(), next.local());
+mixer.apply(aim, {1, jointMask});
+mixer.apply(recoil, {strength, barrelMask, reference});
+rig.resolve(mixer.local(), world, shipWorld);
+```
+
+After the update that finishes a fade, promote the target player to current
+for subsequent frames. Without a pending fade only the source is sampled by
+the mixer. Both clips move during a normal smoothstep fade. Interrupting a
+fade snapshots the last blended base before layers, then fades from that
+snapshot towards the new target. Reapply layers every frame in call order.
+
+Each part receives the layer weight times its mask value (both clamped to
+0–1). An empty mask includes all parts. Override interpolates translation
+and scale linearly and uses shortest-arc quaternion slerp. Supplying a
+reference switches to additive mode. Translation and scale add the weighted
+difference. For local rotations the operation is
+`base * slerp(identity, inverse(reference) * layer, weight)`.
+
+Use applyLayer directly for standalone poses. For IK, resolve the mixed local
+pose to joint centers, solve in a common frame, then apply the solved joint
+orientations before final world or skin palette evaluation. The caller owns
+the conversion from joint positions to rig-specific rotations.

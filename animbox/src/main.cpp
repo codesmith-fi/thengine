@@ -11,6 +11,7 @@
 #include <string_view>
 #include "IKDemo.h"
 #include "FishDemo.h"
+#include "TurretDemo.h"
 
 namespace {
 using namespace thengine;
@@ -34,6 +35,7 @@ class AnimBox final : public Game {
     RigidPlayer gear{landingGear()};
     float elapsed = 0;
     int scene = 0;
+    demo::TurretDemo turret;
     std::unique_ptr<demo::FishDemo> fish;
     float motion = 0;
     Camera3D camera;
@@ -59,8 +61,15 @@ public:
     }
 
     bool onUpdate(float dt) override {
-        if (Input::isKeyJustPressed(Key::Tab)) scene = (scene + 1) % (fish ? 4 : 3);
-        if (Input::isKeyJustPressed(Key::G)) gear.speed *= -1;
+        if (Input::isKeyJustPressed(Key::Tab)) {
+            scene = (scene + 1) % 5;
+            if (scene == 3 && !fish) scene = 4;
+        }
+        if (Input::isKeyJustPressed(Key::G)) {
+            if (scene == 4) turret.reverse();
+            else gear.speed *= -1;
+        }
+        if (scene == 4 && !gear.paused) turret.update(dt);
         if (Input::isKeyJustPressed(Key::Space)) gear.paused = !gear.paused;
         gear.advance(dt);
         if (scene == 3 && !gear.paused) fish->advance(dt);
@@ -95,9 +104,11 @@ public:
             return;
         }
         if (scene != 0) {
-            demo::renderIK(scene, motion, [&](bool ball, const M& frame, Vector3 size, Color color) {
+            auto primitive = [&](bool ball, const M& frame, Vector3 size, Color color) {
                 draw(ball ? *sphere : *cube, frame, size, color);
-            });
+            };
+            if (scene == 4) turret.render(primitive);
+            else demo::renderIK(scene, motion, primitive);
             meshes->end();
             return;
         }
@@ -123,5 +134,5 @@ public:
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
-    return AnimBox(mode == "--legs" ? 1 : mode == "--arm" ? 2 : mode == "--fish" ? 3 : 0).run();
+    return AnimBox(mode == "--legs" ? 1 : mode == "--arm" ? 2 : mode == "--fish" ? 3 : mode == "--turret" ? 4 : 0).run();
 }
