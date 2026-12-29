@@ -1,7 +1,7 @@
 #include "thengine/Game.h"
 #include "thengine/Input.h"
 #include "thengine/Renderer.h"
-#include "thengine/animation/RigidAnimation.h"
+#include "thengine/animation/AnimationMachine.h"
 #include "thengine/graphics3d/Camera3D.h"
 #include "thengine/graphics3d/Mesh3D.h"
 #include "thengine/graphics3d/MeshRenderer3D.h"
@@ -12,27 +12,16 @@
 #include "IKDemo.h"
 #include "FishDemo.h"
 #include "TurretDemo.h"
+#include "GearGraph.h"
 
 namespace {
 using namespace thengine;
 using namespace thengine::animation;
 using namespace thengine::g3d;
 
-std::shared_ptr<const RigidClip> landingGear() {
-    auto angle = [](float radians) { return Quaternion::fromAxisAngle({0, 0, 1}, radians); };
-    Part upper, lower;
-    upper.rest.position = {0, -0.5f, 0};
-    upper.pivot = {0, 0.5f, 0};
-    upper.rotations = {{0, angle(1.48f)}, {2, angle(0.26f)}};
-    lower.parent = 0;
-    lower.rest.position = {0, -1, 0};
-    lower.pivot = upper.pivot;
-    lower.rotations = {{0.35, angle(-2.66f)}, {2, angle(-0.55f)}};
-    return std::make_shared<RigidClip>(2, std::vector<Part>{upper, lower});
-}
-
 class AnimBox final : public Game {
-    RigidPlayer gear{landingGear()};
+    AnimationMachine gear{demo::gearGraph()};
+    bool deploy = true;
     float elapsed = 0;
     int scene = 0;
     demo::TurretDemo turret;
@@ -67,10 +56,11 @@ public:
         }
         if (Input::isKeyJustPressed(Key::G)) {
             if (scene == 4) turret.reverse();
-            else gear.speed *= -1;
+            else if (scene == 0) deploy = !deploy;
         }
         if (scene == 4 && !gear.paused) turret.update(dt);
         if (Input::isKeyJustPressed(Key::Space)) gear.paused = !gear.paused;
+        gear.setParameter(0, deploy);
         gear.advance(dt);
         if (scene == 3 && !gear.paused) fish->advance(dt);
         if (!gear.paused) motion += dt;

@@ -145,3 +145,40 @@ Use applyLayer directly for standalone poses. For IK, resolve the mixed local
 pose to joint centers, solve in a common frame, then apply the solved joint
 orientations before final world or skin palette evaluation. The caller owns
 the conversion from joint positions to rig-specific rotations.
+
+## Animation state machines (TASK-286)
+
+Start AnimBox without arguments. The first scene uses the four states in
+`animbox/src/GearGraph.h`. The initial deployment request takes Stowed to
+Opening and then Extended. Press G to retract via Closing. Press G halfway
+through either movement to reverse at the same clip time. Space pauses the
+gear. G while paused changes the requested position for the next unpaused step.
+
+Include `thengine/animation/AnimationMachine.h`. Share a const AnimationGraph
+across instances. Each AnimationMachine owns its clock, pose buffers, Boolean
+parameters and pending events. State indices follow declaration order. All
+clips must use the same part order, pivots and hierarchy. Construction checks
+part counts, state indices, input slots and timing values.
+
+```cpp
+// Construct once per ship. The game decides whether deployment is allowed.
+thengine::animation::AnimationMachine gear(sharedGraph);
+gear.setParameter(0, deploymentAllowed && requested);
+if (!gear.advance(dt)) reportTransitionCycle();
+auto transforms = gear.resolve(shipWorld);
+```
+
+- A positive speed starts at zero, a negative speed at clip end. Zero holds
+  holdPhase in [0,1]. Looping and held states never signal Finished.
+- ParameterOn and ParameterOff test persistent Boolean slots. fire(id) queues
+  an Event bit. Repeated fires coalesce. A selected event is consumed once.
+  Unused events expire after the next unpaused advance, including advance(0).
+- Conditions are checked before moving and at clip boundaries. Higher priority
+  wins, then earlier declaration. Unused seconds carry into the next state.
+  After 64 transitions in one call a further transition returns false, keeping
+  the last pose and discarding the remaining time. Check this return value.
+- preservePhase copies normalized clip time. Use it with zero fade for exact
+  reversal of a shared clip. A positive fade blends from a snapshot of the
+  last base pose into the moving destination. Interruptions restart from the
+  current blend. Apply additional layers or IK to local() after advance and
+  before resolve. These edits are separate from the transition snapshot.
