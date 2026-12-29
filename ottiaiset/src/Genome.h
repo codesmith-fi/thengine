@@ -13,8 +13,13 @@ namespace ottiaiset {
 // Every critter has exactly these, each in [0, 1].
 enum Gene : std::size_t {
     kSize,      // small .. big
+    kSlender,   // body proportions: round .. long
     kMuscle,    // speed, paid for in energy
-    kFins,      // 0 legs .. 1 fins
+    kLegs,      // 0 to 4 pairs
+    kJoints,    // 1 to 4 bones in a leg
+    kLegLength, // short .. long
+    kRhythm,    // slow, long steps .. quick, short ones
+    kFins,      // tail and side fins
     kGills,     // 0 lungs .. 1 gills
     kSense,     // how far it sees
     kDiet,      // 0 plants .. 1 meat
@@ -28,8 +33,10 @@ enum Gene : std::size_t {
 };
 
 inline constexpr std::array<const char*, kGeneCount> kGeneNames{
-    "koko", "lihakset", "evät", "kidukset", "aisti", "lihansyönti",
-    "arkuus", "vesihakuisuus", "lisääntymiskynnys", "hoiva", "vaeltelu", "väri"};
+    "koko",       "pitkulaisuus", "lihakset",    "jalkaparit",    "nivelet",
+    "jalan pituus", "askeltiheys", "evät",        "kidukset",      "aisti",
+    "lihansyönti", "arkuus",       "vesihakuisuus", "lisääntymiskynnys", "hoiva",
+    "vaeltelu",   "väri"};
 
 using Genome = std::array<float, kGeneCount>;
 

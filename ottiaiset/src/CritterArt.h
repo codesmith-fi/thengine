@@ -25,7 +25,7 @@ private:
 
 [[nodiscard]] thengine::Color familyColour(float hue);
 // Drawn `scale` times its true radius, `ahead` world units further along its
-// course than the simulation has it.
-void drawCritter(thengine::VectorBatch& batch, const Critter& critter, float ahead, float scale);
+// course than the simulation has it. `wet`: it is in the water.
+void drawCritter(thengine::VectorBatch& batch, const Critter& critter, bool wet, float ahead, float scale);
 
 } // namespace ottiaiset

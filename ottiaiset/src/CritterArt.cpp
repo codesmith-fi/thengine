@@ -25,21 +25,39 @@ Color groundColour(float height) {
     return mix({42, 62, 34}, {20, 36, 24}, (height - 0.07f) * 1.6f);
 }
 
-// One leg: the foot goes where the gait wants it, and two-bone IK finds the knee.
+// One leg of one to four bones: the foot goes where the gait wants it, and the
+// engine's IK finds the joints in between.
 void drawLeg(thengine::VectorBatch& batch, Vector2 hip, Vector2 foot, Vector2 outward, Vector2 kneeSide,
-             float bone, float width, Color color) {
+             float total, int bones, float width, Color color) {
     using thengine::Vector3;
-    const std::array<Vector3, 3> rest{Vector3{hip.x, hip.y, 0},
-                                      Vector3{hip.x + outward.x * bone, hip.y + outward.y * bone, 0},
-                                      Vector3{hip.x + outward.x * bone * 2, hip.y + outward.y * bone * 2, 0}};
-    std::array<Vector3, 3> leg{};
-    thengine::animation::IKOptions options;
-    options.pole = {kneeSide.x, kneeSide.y, 0};
-    thengine::animation::solveTwoBone(rest, {foot.x, foot.y, 0}, leg, options);
-    const Vector2 knee{leg[1].x, leg[1].y}, end{leg[2].x, leg[2].y};
-    batch.drawLine(hip, knee, width, color);
-    batch.drawLine(knee, end, width * 0.7f, color);
-    batch.fillCircle(end, width * 0.7f, color, 6);
+    std::array<Vector3, 5> rest{}, leg{};
+    const std::size_t joints = static_cast<std::size_t>(bones) + 1;
+    // A slight zigzag to start from, so every joint knows which way to fold.
+    const float bone = total / static_cast<float>(bones);
+    for (std::size_t i = 0; i < joints; ++i) {
+        const float along = bone * static_cast<float>(i);
+        const float zig = i % 2 == 1 ? bone * 0.3f : 0.0f;
+        rest[i] = {hip.x + outward.x * along + kneeSide.x * zig, hip.y + outward.y * along + kneeSide.y * zig, 0};
+    }
+    if (bones == 1) {
+        leg = rest;
+        leg[1] = {foot.x, foot.y, 0};
+    } else {
+        thengine::animation::IKOptions options;
+        options.pole = {kneeSide.x, kneeSide.y, 0};
+        options.iterations = 6;
+        options.tolerance = 0.1f;
+        const std::span<const Vector3> base(rest.data(), joints);
+        const std::span<Vector3> out(leg.data(), joints);
+        if (bones == 2) thengine::animation::solveTwoBone(base, {foot.x, foot.y, 0}, out, options);
+        else thengine::animation::solveFabrik(base, {foot.x, foot.y, 0}, out, options);
+    }
+    for (std::size_t i = 1; i < joints; ++i) {
+        const float taper = 1.0f - 0.45f * static_cast<float>(i - 1) / static_cast<float>(bones);
+        batch.drawLine({leg[i - 1].x, leg[i - 1].y}, {leg[i].x, leg[i].y}, width * taper, color);
+        if (i + 1 < joints) batch.fillCircle({leg[i].x, leg[i].y}, width * 0.55f, color, 6);
+    }
+    batch.fillCircle({leg[joints - 1].x, leg[joints - 1].y}, width * 0.6f, color, 6);
 }
 
 } // namespace
@@ -108,30 +126,34 @@ Color familyColour(float hue) {
                              0.62f + 0.38f * std::cos(a - 4.189f));
 }
 
-void drawCritter(thengine::VectorBatch& batch, const Critter& c, float ahead, float scale) {
+void drawCritter(thengine::VectorBatch& batch, const Critter& c, bool wet, float ahead, float scale) {
     const Genome& g = c.genes;
+    const Body& build = c.body;
     const float r = c.radius() * scale;
     const float fins = g[kFins];
     const Vector2 f{std::cos(c.heading), std::sin(c.heading)}, s{-f.y, f.x};
     const Vector2 pos = Vector2{c.pos.x, c.pos.y} + f * ahead;
     const auto at = [&](float along, float across) { return pos + f * (along * r) + s * (across * r); };
-    // The simulation turns 2.2 radians of gait for every radius travelled.
-    const float stride = c.stride + ahead / c.radius() * 2.2f;
+    // The simulation turns half a gait cycle for every step taken.
+    const float stride = c.stride + ahead / c.stepLength() * kPi;
     const Color skin = familyColour(g[kHue]);
     const Color dim = mix(skin, {20, 20, 30}, 0.35f);
-    const float length = 0.95f + 0.45f * fins, width = 0.72f - 0.22f * fins;
+    const float length = build.length, width = build.width;
+    // Swimmers and crawlers wriggle; the wave grows towards the tail.
+    const Gait gait = gaitIn(build, wet);
+    const float wriggle = gait == Gait::Walk ? 0.0f : (gait == Gait::Crawl ? 0.55f : 0.25f) * g[kSlender];
+    const auto spine = [&](float t) { // -1 tail .. 1 head
+        return wriggle * (1.0f - t) * 0.5f * std::sin(stride + t * 3.0f);
+    };
 
-    // Legs, the longer the less of a fish it is. Each foot stays put on the
-    // ground while the body passes over it, then swings forward; neighbours and
-    // opposite legs take turns.
-    if (fins < 0.65f) {
-        const int pairs = g[kSize] > 0.4f ? 3 : 2;
-        const float reach = 0.7f + 0.9f * (1.0f - fins);
-        // Ground covered in half a gait cycle, in drawn radii: a planted foot
-        // drifts back exactly this far.
-        const float step = kPi / 2.2f / scale;
+    // Legs. Each foot stays put on the ground while the body passes over it,
+    // then swings forward; neighbours and opposite legs take turns.
+    if (build.legPairs > 0) {
+        const int pairs = build.legPairs;
+        // A planted foot drifts back one step, in drawn radii.
+        const float step = build.step / scale;
         for (int i = 0; i < pairs; ++i) {
-            const float along = 0.55f - 1.1f * i / (pairs - 1.0f);
+            const float along = pairs == 1 ? 0.0f : (0.62f - 1.24f * i / (pairs - 1.0f)) * length;
             for (int side : {-1, 1}) {
                 const float turn = (stride + (i + (side > 0 ? 1 : 0)) * kPi) / (2.0f * kPi);
                 const float phase = turn - std::floor(turn);
@@ -140,30 +162,44 @@ void drawCritter(thengine::VectorBatch& batch, const Critter& c, float ahead, fl
                 const float slide = planted ? 0.5f - t : -0.5f + t * t * (3.0f - 2.0f * t);
                 const float lift = planted ? 0.0f : std::sin(t * kPi);
                 const float sideways = static_cast<float>(side);
-                drawLeg(batch, at(along, sideways * width * 0.6f),
-                        at(along + slide * step, sideways * (width + reach * (0.75f - 0.15f * lift))),
-                        s * sideways, f * (i == 0 ? 1.0f : -1.0f), r * (0.3f + reach * 0.45f), r * 0.16f, dim);
+                const float root = spine(along / length);
+                drawLeg(batch, at(along, root + sideways * width * 0.6f),
+                        at(along + slide * step,
+                           root + sideways * (width * 0.6f + build.legLength * (0.85f - 0.15f * lift))),
+                        s * sideways, f * (along >= 0.0f ? 1.0f : -1.0f), r * build.legLength * 1.15f,
+                        build.bones, r * 0.17f, dim);
             }
         }
     }
     // Tail and side fins.
     if (fins > 0.3f) {
-        const float wag = 0.5f * std::sin(stride * 1.4f);
+        const float wag = 0.5f * std::sin(stride * 1.4f) + spine(-1.0f);
         const Color web = skin.withAlpha(0.7f);
-        batch.drawTriangle(at(-length * 0.8f, 0), at(-length - fins, wag + 0.6f * fins),
+        batch.drawTriangle(at(-length * 0.85f, spine(-0.85f)), at(-length - fins, wag + 0.6f * fins),
                            at(-length - fins, wag - 0.6f * fins), web);
         for (float side : {-1.0f, 1.0f})
             batch.drawTriangle(at(0.25f, side * width * 0.7f), at(-0.45f, side * (width + 0.75f * fins)),
                                at(-0.35f, side * width * 0.7f), web);
     }
 
-    Vector2 body[12];
-    for (int i = 0; i < 12; ++i) {
-        const float a = i * 2.0f * kPi / 12.0f;
-        body[i] = at(std::cos(a) * length, std::sin(a) * width);
+    // The body, as slices along a spine so that it can bend.
+    constexpr int kSlices = 9;
+    Vector2 left[kSlices], right[kSlices], outline[2 * kSlices];
+    for (int i = 0; i < kSlices; ++i) {
+        const float a = kPi * i / (kSlices - 1.0f);
+        const float t = -std::cos(a);
+        const float half = width * std::max(0.12f, std::sin(a));
+        left[i] = at(t * length, spine(t) - half);
+        right[i] = at(t * length, spine(t) + half);
+        outline[i] = left[i];
+        outline[2 * kSlices - 1 - i] = right[i];
     }
-    batch.fillPolygon(body, 12, mix({14, 16, 26}, skin, 0.7f));
-    batch.drawPolyline(body, 12, std::max(1.2f, r * 0.11f), skin, true);
+    const Color flesh = mix({14, 16, 26}, skin, 0.7f);
+    for (int i = 1; i < kSlices; ++i) {
+        batch.drawTriangle(left[i - 1], left[i], right[i], flesh);
+        batch.drawTriangle(left[i - 1], right[i], right[i - 1], flesh);
+    }
+    batch.drawPolyline(outline, 2 * kSlices, std::max(1.2f, r * 0.11f), skin, true);
 
     // Gills: red feathers behind the head.
     if (g[kGills] > 0.5f) {

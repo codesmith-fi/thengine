@@ -251,7 +251,7 @@ private:
             // Run ahead by the part of a step not yet simulated.
             const float ahead = m_paused ? 0.0f : c.speed * m_clock;
             const Vector2 pos{c.pos.x + std::cos(c.heading) * ahead, c.pos.y + std::sin(c.heading) * ahead};
-            ot::drawCritter(b, c, ahead, kDrawScale);
+            ot::drawCritter(b, c, m_world.terrain().water(c.pos), ahead, kDrawScale);
             if (c.id == m_selected) {
                 b.drawCircle(pos, c.radius() * kDrawScale * 2.2f, 2.0f, kWhite, 28);
                 b.drawCircle(pos, 30.0f + 190.0f * c.genes[ot::kSense], 1.0f, {235, 240, 255, 60}, 48);
@@ -303,10 +303,10 @@ private:
     void drawPanel() {
         if (m_panel == 2) return;
         const float u = m_u, x = m_width - 352 * u, y = 12 * u;
-        box(x, y, 340 * u, 440 * u);
+        box(x, y, 340 * u, 526 * u);
         if (m_panel == 0) drawElements(x, y);
         else drawGeneHistory(x, y);
-        drawPopulation(x, y + 296 * u);
+        drawPopulation(x, y + 382 * u);
     }
 
     // What the genes of water and land dwellers are on average, side by side.
@@ -324,7 +324,7 @@ private:
         text({x + 196 * u, y + 24 * u}, 14, kWater, "vesi");
         text({x + 256 * u, y + 24 * u}, 14, kLand, "maa");
         for (std::size_t i = 0; i < ot::kHue; ++i) {
-            const float row = y + (46 + 21 * static_cast<float>(i)) * u;
+            const float row = y + (48 + 20 * static_cast<float>(i)) * u;
             text({x + 12 * u, row + 4 * u}, 13, kDim, ot::kGeneNames[i]);
             m_vectors->fillRect({x + 180 * u, row - 7 * u},
                                 {x + (180 + 150 * wet[i] / std::max(1, wets)) * u, row - 1 * u}, kWater);
@@ -351,7 +351,7 @@ private:
         text({x + 12 * u, y + 24 * u}, 15, kWhite, "Geenien kehitys (0-1)");
         struct Curve { std::size_t gene; te::Color color; float (*value)(const ot::Sample&); };
         const Curve curves[6] = {{ot::kSize, {255, 255, 255}, mean<ot::kSize>},
-                                 {ot::kMuscle, {255, 180, 60}, mean<ot::kMuscle>},
+                                 {ot::kLegs, {255, 180, 60}, mean<ot::kLegs>},
                                  {ot::kFins, kWater, mean<ot::kFins>},
                                  {ot::kGills, {255, 110, 190}, mean<ot::kGills>},
                                  {ot::kDiet, kHunter, mean<ot::kDiet>},
@@ -382,7 +382,7 @@ private:
         if (index < 0) return;
         const ot::Critter& c = m_world.critters()[static_cast<std::size_t>(index)];
         const float u = m_u, x = 12 * u, y = 156 * u;
-        box(x, y, 330 * u, 416 * u);
+        box(x, y, 330 * u, 506 * u);
         static constexpr const char* kMoods[] = {"harhailee", "hakee kasvia", "saalistaa", "pakenee",
                                                  "haukkoo happea"};
         text({x + 12 * u, y + 24 * u}, 15, ot::familyColour(c.genes[ot::kHue]), "Öttiäinen %u",
@@ -395,10 +395,18 @@ private:
             m_vectors->drawRect({x + 180 * u, row - 5 * u}, {x + 318 * u, row + 5 * u}, 1.0f, kEdge);
             m_vectors->fillRect({x + 180 * u, row - 5 * u}, {x + (180 + 138 * value) * u, row + 5 * u}, color);
         };
-        bar(y + 72 * u, "energia", c.energy / c.maxEnergy(), {255, 190, 60});
-        bar(y + 92 * u, "happi", c.oxygen, {120, 200, 255});
+        static constexpr const char* kGaits[] = {"ui", "kävelee", "ryömii"};
+        const ot::Gait gait = ot::gaitIn(c.body, m_world.terrain().water(c.pos));
+        if (c.body.legPairs > 0)
+            text({x + 12 * u, y + 66 * u}, 13, kWhite, "%s, %d jalkaparia, %d niveltä, massa %.1f",
+                 kGaits[static_cast<int>(gait)], c.body.legPairs, c.body.bones, static_cast<double>(c.body.mass));
+        else
+            text({x + 12 * u, y + 66 * u}, 13, kWhite, "%s, jalaton, massa %.1f", kGaits[static_cast<int>(gait)],
+                 static_cast<double>(c.body.mass));
+        bar(y + 90 * u, "energia", c.energy / c.maxEnergy(), {255, 190, 60});
+        bar(y + 108 * u, "happi", c.oxygen, {120, 200, 255});
         for (std::size_t i = 0; i < ot::kGeneCount; ++i)
-            bar(y + (124 + 23 * static_cast<float>(i)) * u, ot::kGeneNames[i], c.genes[i],
+            bar(y + (136 + 21 * static_cast<float>(i)) * u, ot::kGeneNames[i], c.genes[i],
                 ot::familyColour(c.genes[ot::kHue]));
     }
 

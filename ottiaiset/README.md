@@ -26,13 +26,18 @@ cmake --build build-linux-release --target ottiaiset
 
 ## Genes
 
-Every critter has the same twelve, each from 0 to 1.
+Every critter has the same seventeen, each from 0 to 1. `src/Body.h` turns them into a body.
 
 | Gene | Effect | Price |
 | --- | --- | --- |
-| koko (size) | harder to eat, can eat the smaller, more storage | upkeep grows with the square, slower |
-| lihakset (muscle) | speed | energy, with the cube |
-| evät (fins) | legs at 0, fins at 1: speed on land or in water | half of each is worse than either |
+| koko (size) | harder to eat, can eat the smaller, more storage, more mass | upkeep grows with the square, slower |
+| pitkulaisuus (slender) | long body: wriggles well on its belly and swims a little better | |
+| lihakset (muscle) | speed | energy, with the cube, times mass |
+| jalkaparit (leg pairs) | 0 to 4; two or three balance best | weight and upkeep, drag in water |
+| nivelet (joints) | 1 to 4 bones in a leg; more reach | upkeep for every bone |
+| jalan pituus (leg length) | longer strides | weight, slow to swing |
+| askeltiheys (rhythm) | quick steps or long slow ones; must suit the leg length | quick steps burn energy |
+| evät (fins) | tail and side fins: faster in water | in the way on land |
 | kidukset (gills) | lungs at 0, gills at 1: where it can breathe | in between it runs out of air in both |
 | aisti (sense) | how far it sees | energy |
 | lihansyönti (diet) | plants at 0, meat at 1 | in between gets little out of either |
@@ -43,11 +48,13 @@ Every critter has the same twelve, each from 0 to 1.
 | vaeltelu (wander) | how often it turns | |
 | väri (hue) | colour only, so it shows family and drift | |
 
+In water a critter swims. On land it walks or crawls, whichever its body does faster.
+
 A child is a mutated copy of its mother, or a mix with a close relative standing nearby.
 
 ## Code
 
 `src/Genome.h` and `src/Ecosystem.*` are plain C++ with no engine or drawing, so another game
 can use them. `src/CritterArt.*` draws the genes on the body; legs plant their feet
-and bend with the engine's two-bone IK (`thengine/animation/InverseKinematics.h`). The tests run the world without a
+and bend with the engine's IK (`thengine/animation/InverseKinematics.h`). The tests run the world without a
 window; `thengine_ottiaiset_tests --report SEED SECONDS` prints how one develops.

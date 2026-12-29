@@ -3,6 +3,7 @@
 // leaves young with slightly different genes. Plain C++, no engine.
 #pragma once
 
+#include "Body.h"
 #include "Genome.h"
 
 #include <vector>
@@ -40,6 +41,7 @@ enum class Mood : std::uint8_t { Wander, Feed, Hunt, Flee, Gasp };
 
 struct Critter {
     Genome genes{};
+    Body body; // built from the genes at birth
     Vec pos;
     float heading = 0.0f;
     float speed = 0.0f;   // now, world units per second
@@ -58,6 +60,8 @@ struct Critter {
     bool dead = false;
 
     [[nodiscard]] float radius() const { return 4.0f + 11.0f * genes[kSize]; }
+    // Cuts one full step cycle per two steps: stride grows by pi per step.
+    [[nodiscard]] float stepLength() const { return body.step * radius(); }
     [[nodiscard]] float maxEnergy() const { return 50.0f + 60.0f * genes[kSize] * genes[kSize] + 50.0f * genes[kSize]; }
 };
 

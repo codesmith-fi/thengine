@@ -12,14 +12,6 @@ constexpr float kPlantsPerSecond = 50.0f;
 
 float length(Vec v) { return std::sqrt(v.x * v.x + v.y * v.y); }
 Vec operator-(Vec a, Vec b) { return {a.x - b.x, a.y - b.y}; }
-float square(float v) { return v * v; }
-
-// How well it gets along here: fins in water, legs on land. Squared, so that
-// half of each is worse than either.
-float footing(const Genome& g, bool water) {
-    const float fit = water ? g[kFins] : 1.0f - g[kFins];
-    return 0.2f + 0.8f * fit * fit;
-}
 
 // Oxygen gained (or lost) per second.
 float breathing(const Genome& g, bool water) {
@@ -191,6 +183,7 @@ void Ecosystem::reset(std::uint64_t seed, int founders) {
             if (m_terrain.water(c.pos) == aquatic) break;
         }
         c.heading = m_rng.range(-kPi, kPi);
+        c.body = buildBody(c.genes);
         c.energy = c.maxEnergy() * 0.6f;
         c.age = m_rng.range(0.0f, 20.0f);
         c.think = m_rng.range(0.0f, 0.3f);
@@ -309,7 +302,7 @@ void Ecosystem::look(Critter& c, int self) {
 void Ecosystem::move(Critter& c) {
     const Genome& g = c.genes;
     const bool wet = m_terrain.water(c.pos);
-    float pace = (18.0f + 80.0f * g[kMuscle]) * footing(g, wet) * (1.1f - 0.3f * g[kSize]); // the big are slower
+    float pace = (18.0f + 80.0f * g[kMuscle]) * paceFactor(c.body, wet) * (1.1f - 0.3f * g[kSize]); // the big are slower
     if (c.mood == Mood::Wander) pace *= 0.45f;
     if (c.mood == Mood::Flee || c.mood == Mood::Hunt) pace *= 1.3f;
     c.speed = pace;
@@ -324,13 +317,14 @@ void Ecosystem::move(Critter& c) {
     if (next.x < 4.0f || next.x > kWorldWidth - 4.0f) c.heading = kPi - c.heading;
     if (next.y < 4.0f || next.y > kWorldHeight - 4.0f) c.heading = -c.heading;
     c.pos = {std::clamp(next.x, 4.0f, kWorldWidth - 4.0f), std::clamp(next.y, 4.0f, kWorldHeight - 4.0f)};
-    c.stride += pace * kTick / c.radius() * 2.2f;
+    c.stride += pace * kTick / c.stepLength() * kPi;
 
-    // The bill: a body, its senses and muscles cost energy; so does moving.
-    const float bulk = 0.6f + g[kSize];
-    const float body = 0.3f + 1.8f * square(g[kSize]); // big is safe from hunters, but dear
+    // The bill: the body costs energy, and so does moving it.
     const float effort = c.mood == Mood::Wander ? 0.4f : c.mood == Mood::Flee || c.mood == Mood::Hunt ? 1.6f : 1.0f;
-    const float cost = body + 0.5f * g[kSense] + 4.0f * square(g[kMuscle]) * g[kMuscle] * bulk * effort;
+    // Swimming carries the weight; crawling rubs the belly.
+    const Gait gait = gaitIn(c.body, wet);
+    const float drag = gait == Gait::Swim ? 0.85f : gait == Gait::Walk ? 1.0f : 1.15f;
+    const float cost = c.body.upkeep + c.body.effort * drag * effort;
     c.energy -= cost * kTick;
     c.oxygen = std::clamp(c.oxygen + breathing(g, wet) * kTick, 0.0f, 1.0f);
     if (c.oxygen <= 0.0f) c.energy -= c.maxEnergy() * 0.12f * kTick;
@@ -388,6 +382,7 @@ void Ecosystem::breed(std::size_t index) {
     Critter child;
     child.genes = mate >= 0 ? crossover(g, m_critters[static_cast<std::size_t>(mate)].genes, m_rng) : g;
     mutate(child.genes, m_rng);
+    child.body = buildBody(child.genes);
     const float gift = mother.energy * (0.2f + 0.4f * g[kCare]);
     mother.energy -= gift + 6.0f; // the six is the price of a birth
     child.energy = std::min(child.maxEnergy(), gift);

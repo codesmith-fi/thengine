@@ -54,6 +54,23 @@ void report(std::uint64_t seed, float seconds) {
     byElement(eco, wet, dry, wets, drys);
     std::printf("water n=%d fins %.2f gills %.2f | land n=%d fins %.2f gills %.2f\n", wets, wet[kFins],
                 wet[kGills], drys, dry[kFins], dry[kGills]);
+    for (int land = 0; land < 2; ++land) {
+        int n = 0, pairs[5] = {}, bones[5] = {}, crawl = 0;
+        float len = 0, cad = 0, slim = 0;
+        for (const Critter& c : eco.critters()) {
+            if (eco.terrain().water(c.pos) == static_cast<bool>(land)) continue;
+            ++n;
+            ++pairs[c.body.legPairs];
+            if (c.body.legPairs) ++bones[c.body.bones];
+            crawl += gaitIn(c.body, false) == Gait::Crawl;
+            len += c.body.legLength;
+            cad += c.body.cadence;
+            slim += c.genes[kSlender];
+        }
+        std::printf("%s pairs0-4 %d/%d/%d/%d/%d bones1-4 %d/%d/%d/%d crawlers %d leg %.2f cadence %.2f slender %.2f\n",
+                    land ? "land " : "water", pairs[0], pairs[1], pairs[2], pairs[3], pairs[4], bones[1], bones[2],
+                    bones[3], bones[4], crawl, len / std::max(1, n), cad / std::max(1, n), slim / std::max(1, n));
+    }
     const Deaths& d = eco.deaths();
     std::printf("births %d, starved %d, suffocated %d, eaten %d, old %d, %.0fx real time\n", eco.births(),
                 d.starved, d.suffocated, d.eaten, d.old, seconds / real);
@@ -72,6 +89,15 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 2000; ++i) {
         mutate(g, rng);
         for (float v : g) CHECK(v >= 0.0f && v <= 1.0f);
+    }
+
+    // Bodies stay within what can be drawn and walked.
+    for (int i = 0; i < 2000; ++i) {
+        for (float& v : g) v = rng.unit();
+        const Body body = buildBody(g);
+        CHECK(body.legPairs >= 0 && body.legPairs <= 4 && body.bones >= 1 && body.bones <= 4);
+        CHECK(body.step > 0.0f && body.mass > 0.0f && body.upkeep > 0.0f);
+        CHECK(body.legPairs > 0 || body.walk == 0.0f);
     }
 
     // The same seed gives the same world.
@@ -108,6 +134,10 @@ int main(int argc, char** argv) {
         CHECK(wets > 10 && drys > 10);
         CHECK(wet[kGills] > dry[kGills] + 0.3f);
         CHECK(wet[kFins] > dry[kFins] + 0.2f);
+        float wetWalk = 0, dryWalk = 0;
+        for (const Critter& c : a.critters())
+            (a.terrain().water(c.pos) ? wetWalk : dryWalk) += std::max(c.body.walk, c.body.crawl);
+        CHECK(dryWalk / drys > wetWalk / wets); // land has bred better movers on land
         CHECK(a.historySize() > 100);
         std::printf("seed %u: population %d..%d, now %d, generation %d\n", static_cast<unsigned>(seed),
                     smallest, biggest, last.population, last.generation);
