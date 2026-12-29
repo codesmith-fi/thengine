@@ -28,9 +28,13 @@ constexpr float kRecallDelay = 0.5f;  // a double click does not call the star s
 constexpr float kPreviewTime = 2.2f;  // how far ahead the aim line looks
 constexpr float kStep = 1.0f / 240.0f;
 constexpr int kRopeNodes = 40;
-constexpr int kLevelCount = 3;
+constexpr int kLevelCount = 5;
+constexpr float kGooRadius = 16.0f;
+constexpr float kGooReach = 100.0f;   // a goo ball grabs anything this close (gap between rims)
+constexpr float kBubbleRadius = 22.0f;
+constexpr float kBumperSpeed = 1100.0f; // a jelly bumper throws the star away at least this fast
 
-enum class TargetKind { Switch, Valve, Float };
+enum class TargetKind { Switch, Valve, Float, Goo }; // Goo: lit by a goo ball, not the star
 
 struct Target {
     TargetKind kind = TargetKind::Switch;
@@ -47,7 +51,29 @@ struct Jelly {
     bool popped = false;
 };
 
-enum class EventType { Launch, Hit, Wrong, Valve, Pop, Bounce, Splash, Solved };
+// A goo ball stuck to the world: it wobbles around the spot where it took hold,
+// and the rope and the star treat it as one more post.
+struct Goo {
+    Vector2 pos, vel, home;
+    std::vector<Vector2> links; // the spots it holds on to
+};
+
+// DreamBlast-style: three or more touching balls of one colour burst when the
+// thrown star hits one of them. They also dam water.
+struct Bubble {
+    Vector2 pos;
+    int colour = 0;
+    bool popped = false;
+};
+
+// A jelly bumper: the star springs off it at speed. It wobbles but never moves.
+struct Bumper {
+    Vector2 pos;
+    float radius = 40.0f;
+    thengine::SoftBody2D body;
+};
+
+enum class EventType { Launch, Hit, Wrong, Valve, Pop, Bounce, Splash, Stick, Boing, Solved };
 
 struct Event {
     EventType type;
@@ -57,12 +83,15 @@ struct Event {
 struct Throw {
     float angle = 0.0f; // radians, +y is down
     float power = 0.5f; // 0..1
+    bool goo = false;   // throw a goo ball instead of the star
 };
 
 // What a throw would do: where the star goes and which targets it would light.
 struct Preview {
     std::vector<Vector2> path; // one point for each 1/60 s
     std::vector<int> lights;   // indices into targets
+    bool sticks = false;       // a goo ball would take hold at the end of the path
+    std::vector<int> pops;     // indices into bubbles
 };
 
 class Puzzle {
@@ -98,6 +127,11 @@ public:
     std::vector<Rectangle> walls;
     std::vector<Target> targets;
     std::vector<Jelly> jellies;
+    std::vector<Goo> goo;
+    std::vector<Bubble> bubbles;
+    std::vector<Bumper> bumpers;
+    int gooLeft = 0;              // goo balls still to throw
+    bool gooFlying = false;       // the thing in the air is a goo ball
     thengine::ParticleFluid2D water;
     thengine::PhysicsBody2D buoy; // carries the Float target
     Vector2 tap;                  // where the valve pours from
@@ -106,6 +140,8 @@ public:
 private:
     void step(float dt);
     void stepRope(float dt);
+    void stepGoo(float dt);
+    void burstAt(int index);
     void stepWater(float dt);
     void bounceStar(Vector2 normal, float depth, float restitution);
 
@@ -115,6 +151,11 @@ private:
     float m_accumulator = 0.0f;
     float m_waterClock = 0.0f;
     float m_pourLeft = 0.0f;
+    float m_railX = 0.0f;       // where the float rides
+    float m_armHeight = 0.0f;   // the float counts once it is above this
+    float m_gooTime = 0.0f;
+    Goo m_hold; // the last spot where the flying goo ball had something in reach
+    bool m_keepAwake = false;
     bool m_hasBuoy = false;
     bool m_inWater = false;
     bool m_solvedSent = false;

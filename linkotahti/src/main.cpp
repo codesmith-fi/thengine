@@ -65,6 +65,9 @@ Vec vec(Vector2 p) { return {p.x, p.y}; }
 const te::Color kGold{255, 215, 90};
 const te::Color kPink{255, 90, 180};
 const te::Color kCyan{80, 230, 255};
+const te::Color kGoo{150, 255, 90};
+const te::Color kJello{255, 120, 220};
+const te::Color kBubbleColors[3]{{255, 90, 90}, {90, 220, 120}, {255, 205, 70}};
 
 class LinkoGame : public te::Game {
 public:
@@ -112,6 +115,7 @@ protected:
             m_dash = sound("dash.wav");
             m_waveSound = sound("wave.wav");
             m_overSound = sound("over.wav");
+            m_boing = sound("boing.wav");
             m_audio.playMusicStream("assets/audio/music.wav", true, 0.4f);
         }
 
@@ -576,6 +580,7 @@ private:
         m_demo = pz::Puzzle::solution(level);
         m_demoStep = 0;
         m_preview = {};
+        m_aim.goo = false;
         m_puzzleClock = m_solvedTime = m_flash = 0.0f;
         m_wait = 1.5f;
         m_screen = Screen::Puzzle;
@@ -590,6 +595,17 @@ private:
         if (Input::isKeyJustPressed(Key::R) || Input::isGamepadButtonJustPressed(GamepadButton::B)) {
             startPuzzle(m_puzzle.level);
             return;
+        }
+        for (int i = 0; i < pz::kLevelCount; ++i) {
+            if (Input::isKeyJustPressed(static_cast<Key>(static_cast<int>(Key::Digit1) + i))) {
+                startPuzzle(i);
+                return;
+            }
+        }
+        if (m_puzzle.gooLeft > 0 && !m_autoplay &&
+            (Input::isKeyJustPressed(Key::G) || Input::isMouseButtonJustPressed(te::MouseButton::Right) ||
+             Input::isGamepadButtonJustPressed(GamepadButton::LeftShoulder))) {
+            m_aim.goo = !m_aim.goo;
         }
         const bool launch = Input::isKeyJustPressed(Key::Space) || Input::isKeyJustPressed(Key::Enter) ||
                             Input::isMouseButtonJustPressed(te::MouseButton::Left) ||
@@ -696,6 +712,15 @@ private:
                 burst(at, kCyan, 16, 260);
                 play(m_dash, 0.4f);
                 break;
+            case EventType::Stick:
+                burst(at, kGoo, 18, 180);
+                play(m_dash, 0.5f);
+                break;
+            case EventType::Boing:
+                burst(at, kJello, 30, 380);
+                m_camera.addTrauma(0.3f);
+                play(m_boing, 0.9f);
+                break;
             case EventType::Solved: play(m_waveSound, 0.8f); break;
             }
         }
@@ -721,6 +746,15 @@ private:
         return true;
     }
 
+    void drawGoo(Vector2 at) {
+        auto& b = *m_vectors;
+        b.fillCircle(at, pz::kGooRadius, fade(kGoo, 0.8f), 20);
+        for (float side : {-6.0f, 6.0f}) {
+            b.fillCircle(at + Vector2(side, -3.0f), 4.5f, kWhite, 10);
+            b.fillCircle(at + Vector2(side, -2.0f), 2.0f, {20, 30, 30}, 8);
+        }
+    }
+
     void drawPuzzleShapes() {
         const auto& p = m_puzzle;
         auto& b = *m_vectors;
@@ -740,6 +774,19 @@ private:
         for (const auto& j : p.jellies)
             if (!j.popped) linkotahti::drawJelly(b, j.body, kPink);
 
+        for (const auto& bumper : p.bumpers) linkotahti::drawJelly(b, bumper.body, kJello);
+        for (const auto& g : p.goo) {
+            for (const auto& link : g.links) b.drawLine(g.pos, link, 6.0f, fade(kGoo, 0.55f));
+        }
+        for (const auto& g : p.goo) drawGoo(g.pos);
+        for (const auto& ball : p.bubbles) {
+            if (ball.popped) continue;
+            const te::Color c = kBubbleColors[ball.colour % 3];
+            b.fillCircle(ball.pos, pz::kBubbleRadius - 1.0f, fade(c, 0.55f), 24);
+            linkotahti::drawRing(b, ball.pos, pz::kBubbleRadius - 2.0f, 3.0f, c);
+            b.fillCircle(ball.pos + Vector2(-6.0f, -7.0f), 4.0f, fade(kWhite, 0.7f), 8);
+        }
+
         for (const auto& t : p.targets) {
             const te::Color c = t.active ? kCyan : t.armed ? kWhite : te::Color{110, 110, 140};
             const float radius = pz::kTargetRadius;
@@ -755,8 +802,13 @@ private:
             b.drawLine(v2(m_trail[i - 1]), v2(m_trail[i]), 3.0f + 12.0f * k, fade(kGold, 0.4f * k));
         }
         const bool lit = !p.flying || p.litTime > 0.0f;
-        linkotahti::drawGlenz(b, p.star.position, pz::kStarRadius + 4.0f, 1.9f, m_time, lit ? kGold : kDim,
-                              lit ? kPink : kDim);
+        const bool gooBall = p.flying ? p.gooFlying : m_aim.goo && p.gooLeft > 0;
+        if (gooBall) {
+            drawGoo(p.star.position);
+        } else {
+            linkotahti::drawGlenz(b, p.star.position, pz::kStarRadius + 4.0f, 1.9f, m_time, lit ? kGold : kDim,
+                                  lit ? kPink : kDim);
+        }
         // The ship sits under the waiting star, so it is drawn on top and larger.
         drawShip(vec(p.ship), m_aim.angle, p.flying ? 17.0f : 28.0f, p.flying ? kShipColor : kWhite);
 
@@ -770,6 +822,13 @@ private:
             const Vector2 at = p.targets[static_cast<std::size_t>(i)].pos;
             linkotahti::drawRing(b, at, pz::kTargetRadius + 9.0f + 2.0f * std::sin(m_time * 9.0f), 4.0f, kGold);
         }
+        // Where the goo would take hold, and which balls would burst.
+        if (m_preview.sticks && !path.empty())
+            linkotahti::drawRing(b, path.back(), pz::kGooRadius, 3.0f, kGoo);
+        for (int i : m_preview.pops) {
+            const Vector2 at = p.bubbles[static_cast<std::size_t>(i)].pos;
+            linkotahti::drawRing(b, at, pz::kBubbleRadius + 3.0f, 2.5f, kGold);
+        }
     }
 
     void drawPuzzleText() {
@@ -778,10 +837,15 @@ private:
         text(m_font, "Kenttä " + std::to_string(p.level + 1) + ": " + pz::Puzzle::name(p.level), {170, 30}, 1.0f, kWhite);
         text(m_font, "Heitot " + std::to_string(p.throws) + " / par " + std::to_string(pz::Puzzle::par(p.level)),
              {cx, 30}, 1.0f, kGold);
-        text(m_font, pz::Puzzle::hint(p.level), {cx, 64}, 0.8f, kDim);
+        text(m_font, pz::Puzzle::hint(p.level), {cx, 64}, 0.62f, kDim);
+        if (p.gooLeft > 0 || !p.goo.empty()) {
+            text(m_font, "Limapalloja " + std::to_string(p.gooLeft) + (m_aim.goo ? "   [LIMA]" : "   [TÄHTI]") +
+                             "   vaihda: G / hiiren oikea",
+                 {cx, 670}, 0.75f, m_aim.goo ? kGoo : kGold);
+        }
         for (const auto& t : p.targets)
             if (t.order > 0 && !t.active) text(m_font, std::to_string(t.order), {t.pos.x - 58, t.pos.y}, 1.0f, kWhite);
-        text(m_font, "Tähtää: hiiri / nuolet (Shift tarkka)   Heitä tai kelaa: klikkaus / välilyönti / A   R alusta   Esc valikko",
+        text(m_font, "Tähtää: hiiri / nuolet (Shift tarkka)   Heitä tai kelaa: klikkaus / välilyönti / A   R alusta   1-5 kenttä   Esc valikko",
              {cx, 700}, 0.65f, kDim);
         if (p.solved()) {
             const int extra = p.throws - pz::Puzzle::par(p.level);
@@ -825,7 +889,7 @@ private:
     float m_width = 1280.0f, m_height = 720.0f;
     std::shared_ptr<te::SpriteFont> m_font, m_bigFont;
     te::AudioSystem m_audio;
-    std::shared_ptr<te::Sound> m_kill, m_clank, m_hurt, m_fling, m_dash, m_waveSound, m_overSound;
+    std::shared_ptr<te::Sound> m_kill, m_clank, m_hurt, m_fling, m_dash, m_waveSound, m_overSound, m_boing;
 
     std::mt19937 m_rng{42};
     std::vector<Particle> m_stars, m_particles;

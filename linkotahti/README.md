@@ -7,7 +7,9 @@ are in Finnish. It has two modes:
 - **Arcade:** swing the Glenz star on its rope through waves of jellies.
 - **Puzzle:** throw the star from a fixed launcher. The rope catches on posts, a valve fills a
   tank that lifts a float switch (`ParticleFluid2D`, drawn as one surface by a metaball shader), and jellies (`SoftBody2D`) block the way.
-  Only a thrown star lights switches, and each level has a par of throws.
+  Jelly bumpers fling the star away, goo balls stick to posts and each other, and three or more
+  balls of one colour burst when the star hits them. Only a thrown star lights switches (a goo
+  switch takes a goo ball), and each level has a par of throws.
 
 ```bash
 cmake -S . -B build-linux-release -DCMAKE_BUILD_TYPE=Release
@@ -34,7 +36,9 @@ In the puzzle mode:
 | --- | --- | --- |
 | Aim | mouse, or A/D turn and W/S power (Shift: fine) | left stick, d-pad |
 | Throw, or call the star back | left click, space, Enter | A |
+| Throw goo instead of the star (level 4) | G, right click | LB |
 | Restart level | R | B |
+| Jump to a level | 1–5 | |
 | To menu | Esc, Q | Start, Back |
 
 The dotted line shows the first two seconds of the throw, and a gold ring marks what it would

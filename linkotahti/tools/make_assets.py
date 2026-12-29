@@ -78,6 +78,11 @@ wav("dash.wav", 0.35 * sweep(200, 900, 0.18, 10))
 wav("wave.wav", np.concatenate([0.4 * sweep(f, f, 0.11, 9) for f in (440, 587, 880)]))
 wav("over.wav", np.concatenate([0.45 * sweep(f, f * 0.97, 0.28, 4, square) for f in (392, 311, 233, 155)]))
 
+# A rubbery "boooiiing": the pitch wobbles as it dies away.
+tt = t(0.6)
+wobble = 150 + 260 * tt + 90 * np.sin(2 * np.pi * 14 * tt) * np.exp(-tt * 3)
+wav("boing.wav", 0.7 * np.sin(2 * np.pi * np.cumsum(wobble) / RATE) * np.exp(-tt * 5) * np.minimum(tt * 300, 1))
+
 # Music: 8 bars at 120 bpm in A minor, loops seamlessly.
 BEAT = 0.5
 song = np.zeros(int(32 * BEAT * RATE))

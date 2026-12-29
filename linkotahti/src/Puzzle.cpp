@@ -17,7 +17,6 @@ constexpr float kWaterStep = 1.0f / 60.0f;
 constexpr float kRopeRadius = 3.0f;
 constexpr int kPourParticles = 600;
 constexpr float kPourSeconds = 3.0f;
-constexpr float kArmHeight = 570.0f; // the float counts once it is above this
 const thengine::Color kWaterColor{30, 100, 220, 170};
 
 float dot(Vector2 a, Vector2 b) { return a.x * b.x + a.y * b.y; }
@@ -33,10 +32,19 @@ Jelly makeJelly(Vector2 pos, float radius) {
     return j;
 }
 
+Bumper makeBumper(Vector2 pos, float radius) {
+    Bumper b;
+    b.pos = pos;
+    b.radius = radius;
+    b.body = SoftBody2D::createRegularPolygon(12, pos, radius, 0.12f, 90.0f, 1.2f);
+    b.body.nodes().back().setMass(0.0f);
+    return b;
+}
+
 } // namespace
 
 const char* Puzzle::name(int level) {
-    static const char* const names[kLevelCount] = {"Tolpat", "Nostovesi", "Hyytelövahdit"};
+    static const char* const names[kLevelCount] = {"Tolpat", "Nostovesi", "Hyytelövahdit", "Limasilta", "Pallopato"};
     return names[level];
 }
 
@@ -45,12 +53,14 @@ const char* Puzzle::hint(int level) {
         "Sytytä kytkimet järjestyksessä. Köysi kiertyy tolppien ympäri.",
         "Avaa hana, anna veden nostaa kellukytkin ja osu siihen.",
         "Puhkaise hyytelöt ja sytytä kytkimet.",
+        "G = lima. Lima venyy tolpasta niin pitkälle kuin yltää. Ketjuta limakytkimeen.",
+        "Osu samanvärisiin palloihin: pato aukeaa ja vesi nostaa kellun. Hyytelö: boing!",
     };
     return hints[level];
 }
 
 int Puzzle::par(int level) {
-    static const int pars[kLevelCount] = {3, 3, 3};
+    static const int pars[kLevelCount] = {3, 3, 3, 5, 5};
     return pars[level];
 }
 
@@ -58,7 +68,9 @@ std::vector<Throw> Puzzle::solution(int level) {
     switch (level) {
     case 0: return {{5.2360f, 0.625f}};
     case 1: return {{5.2360f, 0.875f}, {0.8727f, 0.875f}};
-    default: return {{0.9599f, 1.000f}, {1.1345f, 1.000f}};
+    case 2: return {{0.9599f, 1.000f}, {1.1345f, 1.000f}};
+    case 3: return {{5.4454f, 0.750f}, {5.3756f, 0.500f, true}, {5.4454f, 0.9167f, true}};
+    default: return {{5.7945f, 0.9167f}, {5.0265f, 0.8333f}, {5.9341f, 0.5833f}};
     }
 }
 
@@ -70,6 +82,14 @@ void Puzzle::load(int index) {
     targets.clear();
     jellies.clear();
     events.clear();
+    goo.clear();
+    bubbles.clear();
+    bumpers.clear();
+    gooLeft = 0;
+    gooFlying = m_keepAwake = false;
+    m_gooTime = 0.0f;
+    m_railX = 1025.0f;
+    m_armHeight = 570.0f;
     water.clear();
     water.gravity = kGravity;
     water.particleRadius = 5.0f;
@@ -102,7 +122,7 @@ void Puzzle::load(int index) {
         buoy.area = 3.14159f * 30.0f * 30.0f;
         m_hasBuoy = true;
         tap = {1025, 40};
-    } else {
+    } else if (level == 2) {
         ship = {240, 420};
         ropeLength = 1020.0f;
         posts = {{480, 230}, {760, 470}};
@@ -113,6 +133,36 @@ void Puzzle::load(int index) {
         for (int i = 0; i < 280; ++i) {
             water.spawnBurst({600.0f + (i % 28) * 10.5f, 710.0f - (i / 28) * 10.0f}, 1, kWaterColor, 1.0f);
         }
+    } else if (level == 3) {
+        ship = {230, 500};
+        ropeLength = 900.0f;
+        posts = {{520, 350}, {900, 460}};
+        walls = {{640, 520, 30, 200}};
+        targets = {{TargetKind::Goo, {700, 130}}, {TargetKind::Switch, {1120, 250}}};
+        gooLeft = 8;
+        bumpers = {makeBumper({1000, 640}, 46)};
+    } else {
+        ship = {340, 520};
+        ropeLength = 960.0f;
+        posts = {{520, 300}};
+        walls = {{850, 30, 30, 250}, {1144, 30, 30, 250}, {850, 560, 30, 160}, {1144, 560, 30, 160}};
+        targets = {{TargetKind::Switch, {620, 120}}, {TargetKind::Float, {1012, 690}, 0, false, false}};
+        static const int colours[2][6] = {{0, 0, 1, 1, 2, 2}, {0, 0, 1, 1, 2, 2}};
+        for (int row = 0; row < 2; ++row) {
+            for (int i = 0; i < 6; ++i) {
+                bubbles.push_back({{880.0f + 22.0f + 44.0f * i, 252.0f + 44.0f * row}, colours[row][i]});
+            }
+        }
+        bumpers = {makeBumper({560, 650}, 46), makeBumper({760, 90}, 34)};
+        m_railX = 1012.0f;
+        m_armHeight = 630.0f;
+        buoy = PhysicsBody2D({m_railX, 690}, 1.0f);
+        buoy.area = 3.14159f * 30.0f * 30.0f;
+        m_hasBuoy = true;
+        m_keepAwake = true;
+        for (int i = 0; i < 520; ++i) {
+            water.spawnBurst({886.0f + (i % 26) * 10.0f, 205.0f - (i / 26) * 9.0f}, 1, kWaterColor, 1.0f);
+        }
     }
 
     rope.assign(kRopeNodes, ship);
@@ -122,7 +172,10 @@ void Puzzle::load(int index) {
 }
 
 void Puzzle::recall() {
+    // A goo ball that never took hold comes back for another go.
+    if (flying && gooFlying) ++gooLeft;
     flying = false;
+    gooFlying = false;
     litTime = 0.0f;
     star = PhysicsBody2D(ship, 1.0f);
     star.linearDamping = 0.15f;
@@ -136,14 +189,22 @@ void Puzzle::launch(Throw t) {
     const float speed = kMinSpeed + std::clamp(t.power, 0.0f, 1.0f) * (kMaxSpeed - kMinSpeed);
     star.velocity = {std::cos(t.angle) * speed, std::sin(t.angle) * speed};
     flying = true;
-    litTime = kLitTime;
     ++throws;
+    if (t.goo && gooLeft > 0) {
+        --gooLeft;
+        gooFlying = true;
+        m_gooTime = 0.0f;
+        m_hold = {};
+    } else {
+        litTime = kLitTime;
+    }
     events.push_back({EventType::Launch, ship});
 }
 
 Preview Puzzle::preview(Throw t) const {
     Puzzle copy = *this;
     copy.water.clear();
+    copy.events.clear();
     copy.m_pourLeft = 0.0f;
     copy.m_accumulator = 0.0f;
     copy.launch(t);
@@ -151,10 +212,17 @@ Preview Puzzle::preview(Throw t) const {
     result.path.push_back(copy.star.position);
     for (int frame = 0; frame < static_cast<int>(kPreviewTime * 60.0f) && copy.flying; ++frame) {
         copy.update(1.0f / 60.0f);
+        if (copy.goo.size() > goo.size()) {
+            result.sticks = true;
+            result.path.push_back(copy.goo.back().home);
+        }
         if (copy.flying) result.path.push_back(copy.star.position);
     }
     for (std::size_t i = 0; i < targets.size(); ++i) {
         if (!targets[i].active && copy.targets[i].active) result.lights.push_back(static_cast<int>(i));
+    }
+    for (std::size_t i = 0; i < bubbles.size(); ++i) {
+        if (!bubbles[i].popped && copy.bubbles[i].popped) result.pops.push_back(static_cast<int>(i));
     }
     return result;
 }
@@ -202,6 +270,30 @@ void Puzzle::step(float dt) {
             if (Collision2D::checkCircleCircle(p, kPostRadius, star.position, kStarRadius, normal, depth))
                 bounceStar(normal, depth, 0.8f);
         }
+        for (Goo& g : goo) {
+            if (Collision2D::checkCircleCircle(g.pos, kGooRadius, star.position, kStarRadius, normal, depth)) {
+                g.vel += normal * (std::min(dot(star.velocity, normal), 0.0f) * 0.5f);
+                bounceStar(normal, depth, 0.8f);
+            }
+        }
+        for (Bumper& b : bumpers) {
+            if (!Collision2D::checkCircleCircle(b.pos, b.radius, star.position, kStarRadius, normal, depth)) continue;
+            star.position += normal * depth;
+            const float into = dot(star.velocity, normal);
+            if (into >= 0.0f) continue;
+            // Mirror the velocity off the surface, then fling it.
+            const Vector2 out = star.velocity - normal * (2.0f * into);
+            star.velocity = out.normalized() * std::max(out.length() * 1.15f, kBumperSpeed);
+            b.body.explodeFrom(star.position, 260.0f);
+            events.push_back({EventType::Boing, b.pos});
+        }
+        for (std::size_t i = 0; i < bubbles.size(); ++i) {
+            if (bubbles[i].popped ||
+                !Collision2D::checkCircleCircle(bubbles[i].pos, kBubbleRadius, star.position, kStarRadius, normal, depth))
+                continue;
+            bounceStar(normal, depth, 0.8f);
+            if (litTime > 0.0f) burstAt(static_cast<int>(i));
+        }
         for (const Rectangle& w : walls) {
             if (Collision2D::checkCircleAABB(star.position, kStarRadius, w, normal, depth))
                 bounceStar(normal, depth, 0.7f);
@@ -226,12 +318,14 @@ void Puzzle::step(float dt) {
         }
     }
 
+    for (Bumper& b : bumpers) b.body.update(dt);
+    stepGoo(dt);
     stepRope(dt);
 
     if (litTime > 0.0f) {
         litTime = std::max(0.0f, litTime - dt);
         for (Target& t : targets) {
-            if (t.active || !t.armed ||
+            if (t.active || !t.armed || t.kind == TargetKind::Goo ||
                 (t.pos - star.position).length() > kTargetRadius + kStarRadius) {
                 continue;
             }
@@ -271,7 +365,7 @@ void Puzzle::step(float dt) {
 // around. The star may be no farther from the last thing the rope touches than
 // the rope that is left.
 void Puzzle::stepRope(float dt) {
-    if (!flying) return;
+    if (!flying || gooFlying) return;
     const int last = kRopeNodes - 1;
 
     float used = 0.0f;
@@ -282,6 +376,24 @@ void Puzzle::stepRope(float dt) {
         bool hit = false;
         for (const Vector2& post : posts) {
             if (Collision2D::checkCircleCircle(post, kPostRadius, p, kRopeRadius, normal, depth)) {
+                p += normal * depth;
+                hit = true;
+            }
+        }
+        for (const Bumper& b : bumpers) {
+            if (Collision2D::checkCircleCircle(b.pos, b.radius, p, kRopeRadius, normal, depth)) {
+                p += normal * depth;
+                hit = true;
+            }
+        }
+        for (const Goo& g : goo) {
+            if (Collision2D::checkCircleCircle(g.pos, kGooRadius, p, kRopeRadius, normal, depth)) {
+                p += normal * depth;
+                hit = true;
+            }
+        }
+        for (const Bubble& b : bubbles) {
+            if (!b.popped && Collision2D::checkCircleCircle(b.pos, kBubbleRadius, p, kRopeRadius, normal, depth)) {
                 p += normal * depth;
                 hit = true;
             }
@@ -297,6 +409,15 @@ void Puzzle::stepRope(float dt) {
     const auto touching = [&](Vector2 p) {
         for (const Vector2& post : posts) {
             if ((p - post).length() < kPostRadius + kRopeRadius + 1.5f) return true;
+        }
+        for (const Bumper& b : bumpers) {
+            if ((p - b.pos).length() < b.radius + kRopeRadius + 1.5f) return true;
+        }
+        for (const Goo& g : goo) {
+            if ((p - g.pos).length() < kGooRadius + kRopeRadius + 1.5f) return true;
+        }
+        for (const Bubble& b : bubbles) {
+            if (!b.popped && (p - b.pos).length() < kBubbleRadius + kRopeRadius + 1.5f) return true;
         }
         for (const Rectangle& w : walls) {
             if (Collision2D::checkCircleAABB(p, kRopeRadius + 1.5f, w, normal, depth)) return true;
@@ -348,6 +469,62 @@ void Puzzle::stepRope(float dt) {
     if (litTime <= 0.0f && star.velocity.length() < 60.0f) recall();
 }
 
+void Puzzle::stepGoo(float dt) {
+    for (Goo& g : goo) {
+        g.vel += ((g.home - g.pos) * 140.0f - g.vel * 5.0f) * dt;
+        g.pos += g.vel * dt;
+    }
+    if (!flying || !gooFlying) return;
+    m_gooTime += dt;
+
+    std::vector<Vector2> links;
+    for (const Vector2& p : posts) {
+        if ((p - star.position).length() < kPostRadius + kGooRadius + kGooReach) links.push_back(p);
+    }
+    for (const Goo& g : goo) {
+        if ((g.home - star.position).length() < 2.0f * kGooRadius + kGooReach) links.push_back(g.home);
+    }
+    // It stretches as far as it can: it takes hold where it would lose the last thing in reach.
+    const bool slipping = links.empty() && !m_hold.links.empty();
+    if (!links.empty()) m_hold = {star.position, star.velocity * 0.3f, star.position, links};
+    if (slipping || (m_gooTime > 3.0f && !links.empty())) {
+        goo.push_back(m_hold);
+        star.position = m_hold.pos;
+        events.push_back({EventType::Stick, m_hold.pos});
+        for (Target& t : targets) {
+            if (t.kind == TargetKind::Goo && !t.active &&
+                (t.pos - m_hold.home).length() < kTargetRadius + kGooRadius + kGooReach) {
+                t.active = true;
+                events.push_back({EventType::Hit, t.pos});
+            }
+        }
+        gooFlying = false; // taken: nothing to give back
+        recall();
+    } else if (m_gooTime > 3.0f) {
+        recall();
+        --throws; // a miss is free
+    }
+}
+
+void Puzzle::burstAt(int index) {
+    std::vector<int> group{index};
+    for (std::size_t next = 0; next < group.size(); ++next) {
+        const Bubble& from = bubbles[static_cast<std::size_t>(group[next])];
+        for (std::size_t i = 0; i < bubbles.size(); ++i) {
+            const Bubble& other = bubbles[i];
+            if (!other.popped && other.colour == from.colour && (other.pos - from.pos).length() < 2.2f * kBubbleRadius &&
+                std::find(group.begin(), group.end(), static_cast<int>(i)) == group.end()) {
+                group.push_back(static_cast<int>(i));
+            }
+        }
+    }
+    if (group.size() < 3) return;
+    for (int i : group) {
+        bubbles[static_cast<std::size_t>(i)].popped = true;
+        events.push_back({EventType::Pop, bubbles[static_cast<std::size_t>(i)].pos});
+    }
+}
+
 void Puzzle::stepWater(float dt) {
     if (m_pourLeft > 0.0f) {
         m_pourLeft -= dt;
@@ -367,13 +544,26 @@ void Puzzle::stepWater(float dt) {
         m_obstacles.push_back({{w.x + w.width / 2, w.y + w.height / 2}, 0.0f, 0.0f, w.width / 2, w.height / 2});
     }
     PhysicsBody2D starProxy = star;
+    for (const Bubble& b : bubbles) {
+        // Square to the water, so the dam does not leak between the balls.
+        if (!b.popped) m_obstacles.push_back({b.pos, 0.0f, 0.0f, kBubbleRadius, kBubbleRadius});
+    }
+    if (m_keepAwake) {
+        // Sleeping drops would hang where the dam was.
+        for (auto& drop : water.particles) {
+            drop.isSleeping = false;
+            drop.sleepTimer = 0.0f;
+        }
+    }
     if (flying) m_obstacles.push_back({star.position, 0.0f, kStarRadius, 0.0f, 0.0f, &starProxy});
     if (m_hasBuoy) m_obstacles.push_back({buoy.position, 0.0f, 30.0f, 0.0f, 0.0f, &buoy});
     water.update(dt, m_obstacles, m_frame);
 
     const bool wet = starProxy.submergedParticleCount > 2;
     if (wet) {
-        star.velocity *= 0.97f;
+        // Water slows the star only where it is the obstacle: elsewhere a few stray
+        // drops would bend a throw away from what the aim line showed.
+        if (level == 1) star.velocity *= 0.97f;
         if (!m_inWater && star.velocity.length() > 200.0f) events.push_back({EventType::Splash, star.position});
     }
     m_inWater = wet;
@@ -384,12 +574,12 @@ void Puzzle::stepWater(float dt) {
         buoy.velocity *= 0.94f;
         buoy.velocity.x = 0.0f; // it rides a guide rail
         buoy.integrate(dt);
-        buoy.position = {1025.0f, std::clamp(buoy.position.y, 40.0f, kHeight - 30.0f)};
+        buoy.position = {m_railX, std::clamp(buoy.position.y, 40.0f, kHeight - 30.0f)};
         if (buoy.position.y >= kHeight - 30.0f) buoy.velocity.y = std::min(buoy.velocity.y, 0.0f);
         for (Target& t : targets) {
             if (t.kind != TargetKind::Float) continue;
             t.pos = buoy.position;
-            if (!t.active) t.armed = buoy.position.y < kArmHeight;
+            if (!t.active) t.armed = buoy.position.y < m_armHeight;
         }
     }
 }
