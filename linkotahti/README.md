@@ -48,6 +48,16 @@ Levels are in `src/Puzzle.cpp`. After changing one, run
 `thengine_linkotahti_puzzle_tests --solve` to search for throws that solve it, and put them in
 `Puzzle::solution`.
 
+## In the browser
+
+`./build_web.sh` (with an Emscripten SDK activated) builds a WebGPU version into
+`build-web/linkotahti/`; serve those files from any static web server. It needs a browser with
+WebGPU. `?kentta=4` in the address plays the known solutions from that level on. The high score is
+kept in the browser.
+
+The web build reads `.wgsl` shaders. After changing any GLSL shader, run
+`python3 tools/build_wgsl.py` next to rebuilding its `.spv` and `.dxil`.
+
 The sprites, sounds and music are generated: `python3 linkotahti/tools/make_assets.py`.
 
 After changing `assets/shaders/water.frag`, rebuild its `.spv` (`glslangValidator -V`) and `.dxil`

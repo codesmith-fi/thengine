@@ -32,6 +32,21 @@ else()
     add_dependencies(linkotahti linkotahti_assets)
 endif()
 
+if(EMSCRIPTEN)
+    # A page with the assets packed next to it. ASYNCIFY lets Game::run keep its
+    # loop and still hand control back to the browser each frame.
+    set_target_properties(linkotahti PROPERTIES SUFFIX ".html"
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html")
+    target_link_options(linkotahti PRIVATE
+        -sASYNCIFY
+        -sASYNCIFY_STACK_SIZE=65536
+        -sALLOW_MEMORY_GROWTH
+        -sSTACK_SIZE=1MB
+        -lidbfs.js
+        "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html"
+        "SHELL:--preload-file $<TARGET_FILE_DIR:linkotahti>/assets@/assets")
+endif()
+
 if(BUILD_TESTING)
     # The game rules, without engine or window.
     add_executable(thengine_linkotahti_tests tests/WorldTests.cpp src/World.cpp)

@@ -42,6 +42,11 @@ SDL_GPUShader *loadBloomShader(SDL_GPUDevice *device, const std::string &basePat
   } else if (supportedFormats & SDL_GPU_SHADERFORMAT_MSL) {
     path += ".msl";
     format = SDL_GPU_SHADERFORMAT_MSL;
+#ifdef __EMSCRIPTEN__
+  } else if (supportedFormats & SDL_GPU_SHADERFORMAT_WGSL) {
+    path += ".wgsl";
+    format = SDL_GPU_SHADERFORMAT_WGSL;
+#endif
   } else {
     return nullptr;
   }

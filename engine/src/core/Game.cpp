@@ -669,6 +669,12 @@ int Game::run() {
         SDL_DelayNS(kMinUncappedFrameNs - elapsedTimeNs);
       }
     }
+
+#ifdef __EMSCRIPTEN__
+    // The browser only presents, and only delivers input, when we give the
+    // thread back. With ASYNCIFY this sleep does that.
+    SDL_Delay(0);
+#endif
   }
 
   onReleaseContent();

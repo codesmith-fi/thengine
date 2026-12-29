@@ -48,6 +48,12 @@ std::shared_ptr<Shader> Shader::loadFromFile(Renderer& renderer,
             hasExtension = true;
             selectedFormat = SDL_GPU_SHADERFORMAT_DXIL;
         }
+#ifdef __EMSCRIPTEN__
+        if (ext == ".wgsl") {
+            hasExtension = true;
+            selectedFormat = SDL_GPU_SHADERFORMAT_WGSL;
+        }
+#endif
     }
 
     if (!hasExtension) {
@@ -60,6 +66,11 @@ std::shared_ptr<Shader> Shader::loadFromFile(Renderer& renderer,
         } else if (supportedFormats & SDL_GPU_SHADERFORMAT_MSL) {
             resolvedPath += ".msl";
             selectedFormat = SDL_GPU_SHADERFORMAT_MSL;
+#ifdef __EMSCRIPTEN__
+        } else if (supportedFormats & SDL_GPU_SHADERFORMAT_WGSL) {
+            resolvedPath += ".wgsl";
+            selectedFormat = SDL_GPU_SHADERFORMAT_WGSL;
+#endif
         } else {
             LOG_ERROR() << "No supported shader format for active GPU device.";
             return nullptr;

@@ -4,7 +4,7 @@
     { "root": "@thengine/engine/assets", "prefix": "assets" },
     { "root": "assets", "prefix": "assets", "allow_override": true }
   ],
-  "global_exclude": ["**/*.vert", "**/*.frag"],
+  "global_exclude": ["**/*.vert", "**/*.frag", "**/*.wgsl"],
   "licenses": [
     { "src": "@thengine/LICENSE.md", "dst": "thengine-LICENSE.md" },
     { "src": "licenses/DejaVu-font.txt" }

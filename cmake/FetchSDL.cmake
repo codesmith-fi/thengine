@@ -4,6 +4,10 @@ set(THENGINE_SDL3_TAG "release-3.4.22" CACHE STRING "Git tag/commit for libsdl-o
 set(THENGINE_SDL3_IMAGE_TAG "release-3.4.10" CACHE STRING "Git tag/commit for libsdl-org/SDL_image")
 
 set(_thengine_saved_shared_libs "${BUILD_SHARED_LIBS}")
+# The web build has no shared libraries.
+if(EMSCRIPTEN)
+    set(THENGINE_PREFER_SDL_STATIC ON CACHE BOOL "" FORCE)
+endif()
 if(THENGINE_PREFER_SDL_STATIC)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)

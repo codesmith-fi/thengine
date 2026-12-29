@@ -1,0 +1,512 @@
+diagnostic(off, derivative_uniformity);
+struct NeutronStarParams {
+    hdr0_: vec4<f32>,
+    body0_: vec4<f32>,
+}
+
+@group(3) @binding(0)
+var<uniform> params: NeutronStarParams;
+var<private> inUV_1: vec2<f32>;
+var<private> outFragColor: vec4<f32>;
+
+fn aces_tonemap_u0028_vf3_u003b(color: ptr<function, vec3<f32>>) -> vec3<f32> {
+    var c: vec3<f32>;
+
+    let _e112 = (*color);
+    c = max(vec3<f32>(0f, 0f, 0f), _e112);
+    let _e114 = c;
+    let _e115 = c;
+    let _e120 = c;
+    let _e121 = c;
+    return clamp(((_e114 * ((_e115 * 2.51f) + vec3(0.03f))) / ((_e120 * ((_e121 * 2.43f) + vec3(0.59f))) + vec3(0.14f))), vec3(0f), vec3(1f));
+}
+
+fn hash21_u0028_vf2_u003b(p: ptr<function, vec2<f32>>) -> f32 {
+    let _e111 = (*p);
+    (*p) = fract((_e111 * vec2<f32>(123.34f, 456.21f)));
+    let _e114 = (*p);
+    let _e115 = (*p);
+    let _e119 = (*p);
+    (*p) = (_e119 + vec2(dot(_e114, (_e115 + vec2(45.32f)))));
+    let _e123 = (*p)[0u];
+    let _e125 = (*p)[1u];
+    return fract((_e123 * _e125));
+}
+
+fn noise_u0028_vf2_u003b(p_1: ptr<function, vec2<f32>>) -> f32 {
+    var i: vec2<f32>;
+    var f: vec2<f32>;
+    var a: f32;
+    var param: vec2<f32>;
+    var b: f32;
+    var param_1: vec2<f32>;
+    var c_1: f32;
+    var param_2: vec2<f32>;
+    var d: f32;
+    var param_3: vec2<f32>;
+
+    let _e121 = (*p_1);
+    i = floor(_e121);
+    let _e123 = (*p_1);
+    f = fract(_e123);
+    let _e125 = f;
+    let _e126 = f;
+    let _e128 = f;
+    f = ((_e125 * _e126) * (vec2(3f) - (_e128 * 2f)));
+    let _e133 = i;
+    param = _e133;
+    let _e134 = hash21_u0028_vf2_u003b((&param));
+    a = _e134;
+    let _e135 = i;
+    param_1 = (_e135 + vec2<f32>(1f, 0f));
+    let _e137 = hash21_u0028_vf2_u003b((&param_1));
+    b = _e137;
+    let _e138 = i;
+    param_2 = (_e138 + vec2<f32>(0f, 1f));
+    let _e140 = hash21_u0028_vf2_u003b((&param_2));
+    c_1 = _e140;
+    let _e141 = i;
+    param_3 = (_e141 + vec2<f32>(1f, 1f));
+    let _e143 = hash21_u0028_vf2_u003b((&param_3));
+    d = _e143;
+    let _e144 = a;
+    let _e145 = b;
+    let _e147 = f[0u];
+    let _e149 = c_1;
+    let _e150 = d;
+    let _e152 = f[0u];
+    let _e155 = f[1u];
+    return mix(mix(_e144, _e145, _e147), mix(_e149, _e150, _e152), _e155);
+}
+
+fn fbm_u0028_vf2_u003b(p_2: ptr<function, vec2<f32>>) -> f32 {
+    var v: f32;
+    var a_1: f32;
+    var rot: mat2x2<f32>;
+    var i_1: i32;
+    var param_4: vec2<f32>;
+
+    v = 0f;
+    a_1 = 0.5f;
+    rot = mat2x2<f32>(vec2<f32>(0.8f, 0.6f), vec2<f32>(-0.6f, 0.8f));
+    i_1 = 0i;
+    loop {
+        let _e116 = i_1;
+        if (_e116 < 4i) {
+            let _e118 = a_1;
+            let _e119 = (*p_2);
+            param_4 = _e119;
+            let _e120 = noise_u0028_vf2_u003b((&param_4));
+            let _e122 = v;
+            v = (_e122 + (_e118 * _e120));
+            let _e124 = rot;
+            let _e125 = (*p_2);
+            (*p_2) = ((_e124 * _e125) * 2.05f);
+            let _e128 = a_1;
+            a_1 = (_e128 * 0.48f);
+            continue;
+        } else {
+            break;
+        }
+        continuing {
+            let _e130 = i_1;
+            i_1 = (_e130 + 1i);
+        }
+    }
+    let _e132 = v;
+    return _e132;
+}
+
+fn main_1() {
+    var res: vec2<f32>;
+    var u_time: f32;
+    var u_beamAngle: f32;
+    var bodyScreen: vec2<f32>;
+    var radiusPx: f32;
+    var uvMul: f32;
+    var local: f32;
+    var screen: vec2<f32>;
+    var localDisk: vec2<f32>;
+    var v_texCoord: vec2<f32>;
+    var uv: vec2<f32>;
+    var p_3: vec2<f32>;
+    var time: f32;
+    var cos_c: f32;
+    var sin_c: f32;
+    var r_screen: f32;
+    var r_safe: f32;
+    var R_star: f32;
+    var compactness: f32;
+    var R_apparent: f32;
+    var axis_angle: f32;
+    var cos_m: f32;
+    var sin_m: f32;
+    var xm: f32;
+    var ym: f32;
+    var rm: f32;
+    var rm_safe: f32;
+    var theta_m: f32;
+    var sin_th: f32;
+    var field_loops: f32;
+    var i_2: i32;
+    var R0_: f32;
+    var r_expected: f32;
+    var dist_loop: f32;
+    var line_vis: f32;
+    var shimmer: f32;
+    var field_col: vec3<f32>;
+    var beam_half: f32;
+    var beam_ratio: f32;
+    var beam_core: f32;
+    var beam_body: f32;
+    var beam_scatter: f32;
+    var north_mask: f32;
+    var south_mask: f32;
+    var beam_intensity: f32;
+    var shock_waves: f32;
+    var beam_col: vec3<f32>;
+    var corona_limb: f32;
+    var corona_mid: f32;
+    var corona_wide: f32;
+    var corona_turb: f32;
+    var param_5: vec2<f32>;
+    var corona_total: f32;
+    var corona_col: vec3<f32>;
+    var star_surface_col: vec3<f32>;
+    var cos_view: f32;
+    var surf_uv: vec2<f32>;
+    var clouds: f32;
+    var param_6: vec2<f32>;
+    var surface_pattern: f32;
+    var pole_n: vec2<f32>;
+    var pole_s: vec2<f32>;
+    var hot_n: f32;
+    var hot_s: f32;
+    var limb: f32;
+    var total_emission: f32;
+    var g_red: f32;
+    var on_star: f32;
+    var total_color: vec3<f32>;
+    var core_bloom: f32;
+    var core_glow: f32;
+    var star_core: f32;
+    var core_radius: f32;
+    var core_dist: f32;
+    var core_intensity: f32;
+    var final_color: vec3<f32>;
+    var param_7: vec3<f32>;
+    var alpha: f32;
+
+    let _e189 = params.hdr0_;
+    res = max(_e189.xy, vec2<f32>(1f, 1f));
+    let _e194 = params.hdr0_[2u];
+    u_time = _e194;
+    let _e197 = params.hdr0_[3u];
+    u_beamAngle = _e197;
+    let _e199 = params.body0_;
+    bodyScreen = _e199.xy;
+    let _e203 = params.body0_[2u];
+    radiusPx = max(_e203, 1f);
+    let _e207 = params.body0_[3u];
+    if (_e207 > 0f) {
+        let _e211 = params.body0_[3u];
+        local = _e211;
+    } else {
+        local = 3.6f;
+    }
+    let _e212 = local;
+    uvMul = _e212;
+    let _e213 = inUV_1;
+    let _e214 = res;
+    screen = (_e213 * _e214);
+    let _e216 = screen;
+    let _e217 = bodyScreen;
+    let _e219 = radiusPx;
+    localDisk = ((_e216 - _e217) / vec2(_e219));
+    let _e222 = localDisk;
+    v_texCoord = ((_e222 * 0.5f) + vec2(0.5f));
+    let _e226 = v_texCoord;
+    let _e229 = uvMul;
+    uv = ((_e226 - vec2(0.5f)) * _e229);
+    let _e231 = uv;
+    p_3 = _e231;
+    let _e232 = u_time;
+    time = _e232;
+    let _e233 = u_beamAngle;
+    cos_c = cos(_e233);
+    let _e235 = u_beamAngle;
+    sin_c = sin(_e235);
+    let _e237 = cos_c;
+    let _e238 = sin_c;
+    let _e240 = sin_c;
+    let _e241 = cos_c;
+    let _e245 = p_3;
+    p_3 = (mat2x2<f32>(vec2<f32>(_e237, -(_e238)), vec2<f32>(_e240, _e241)) * _e245);
+    let _e247 = p_3;
+    r_screen = length(_e247);
+    let _e249 = r_screen;
+    r_safe = max(_e249, 0.00001f);
+    R_star = 0.5f;
+    compactness = 0.33f;
+    let _e251 = R_star;
+    let _e252 = compactness;
+    R_apparent = (_e251 / sqrt((1f - _e252)));
+    axis_angle = 1.134464f;
+    let _e256 = axis_angle;
+    cos_m = cos(_e256);
+    let _e258 = axis_angle;
+    sin_m = sin(_e258);
+    let _e260 = sin_m;
+    let _e263 = p_3[0u];
+    let _e265 = cos_m;
+    let _e267 = p_3[1u];
+    xm = ((-(_e260) * _e263) + (_e265 * _e267));
+    let _e270 = cos_m;
+    let _e272 = p_3[0u];
+    let _e274 = sin_m;
+    let _e276 = p_3[1u];
+    ym = ((_e270 * _e272) + (_e274 * _e276));
+    let _e279 = xm;
+    let _e280 = ym;
+    rm = length(vec2<f32>(_e279, _e280));
+    let _e283 = rm;
+    rm_safe = max(_e283, 0.00001f);
+    let _e285 = xm;
+    let _e287 = ym;
+    theta_m = atan2(abs(_e285), _e287);
+    let _e289 = theta_m;
+    sin_th = max(abs(sin(_e289)), 0.0001f);
+    field_loops = 0f;
+    i_2 = 0i;
+    loop {
+        let _e293 = i_2;
+        if (_e293 < 6i) {
+            let _e295 = i_2;
+            R0_ = (0.7f + (f32(_e295) * 0.45f));
+            let _e299 = R0_;
+            let _e300 = sin_th;
+            let _e302 = sin_th;
+            r_expected = ((_e299 * _e300) * _e302);
+            let _e304 = rm_safe;
+            let _e305 = r_expected;
+            let _e308 = R0_;
+            dist_loop = (abs((_e304 - _e305)) / (0.035f + (0.015f * _e308)));
+            let _e312 = dist_loop;
+            let _e314 = dist_loop;
+            line_vis = exp(((-(_e312) * _e314) * 10f));
+            let _e318 = R_apparent;
+            let _e320 = R_apparent;
+            let _e322 = rm_safe;
+            let _e324 = line_vis;
+            line_vis = (_e324 * smoothstep((_e318 * 1.02f), (_e320 * 1.25f), _e322));
+            let _e326 = rm_safe;
+            let _e330 = line_vis;
+            line_vis = (_e330 * exp((-(_e326) * 0.32f)));
+            let _e332 = theta_m;
+            let _e334 = time;
+            let _e337 = i_2;
+            shimmer = (0.85f + (0.15f * sin((((_e332 * 6f) - (_e334 * 3f)) + f32(_e337)))));
+            let _e343 = line_vis;
+            let _e345 = shimmer;
+            let _e347 = field_loops;
+            field_loops = (_e347 + ((_e343 * 0.55f) * _e345));
+            continue;
+        } else {
+            break;
+        }
+        continuing {
+            let _e349 = i_2;
+            i_2 = (_e349 + 1i);
+        }
+    }
+    let _e351 = field_loops;
+    field_col = (vec3<f32>(0.15f, 0.45f, 1.05f) * _e351);
+    beam_half = 0.0418879f;
+    let _e353 = xm;
+    let _e355 = ym;
+    beam_ratio = (abs(_e353) / max(abs(_e355), 0.0001f));
+    let _e359 = beam_ratio;
+    beam_core = (exp((-(pow((_e359 / 0.011345127f), 2f)) * 9f)) * 8.5f);
+    let _e366 = beam_ratio;
+    let _e367 = beam_half;
+    beam_body = (exp((-(pow((_e366 / tan(_e367)), 2f)) * 4f)) * 3.5f);
+    let _e375 = beam_ratio;
+    beam_scatter = (exp((-(pow((_e375 / 0.113935605f), 2f)) * 2.2f)) * 0.25f);
+    let _e382 = R_apparent;
+    let _e384 = R_apparent;
+    let _e386 = ym;
+    north_mask = smoothstep((_e382 * 0.2f), (_e384 * 0.8f), _e386);
+    let _e388 = R_apparent;
+    let _e390 = R_apparent;
+    let _e392 = ym;
+    south_mask = smoothstep((_e388 * 0.2f), (_e390 * 0.8f), -(_e392));
+    let _e395 = beam_core;
+    let _e396 = beam_body;
+    let _e398 = beam_scatter;
+    let _e400 = north_mask;
+    let _e401 = south_mask;
+    beam_intensity = (((_e395 + _e396) + _e398) * (_e400 + _e401));
+    let _e404 = rm_safe;
+    let _e405 = R_apparent;
+    let _e410 = beam_intensity;
+    beam_intensity = (_e410 * exp((-((_e404 - _e405)) * 0.22f)));
+    let _e412 = rm_safe;
+    let _e414 = time;
+    let _e420 = rm_safe;
+    let _e422 = time;
+    shock_waves = ((0.82f + (0.14f * sin(((_e412 * 16f) - (_e414 * 8f))))) + (0.04f * sin(((_e420 * 38f) - (_e422 * 18f)))));
+    let _e428 = shock_waves;
+    let _e429 = beam_intensity;
+    beam_intensity = (_e429 * _e428);
+    let _e431 = beam_intensity;
+    let _e433 = beam_intensity;
+    let _e435 = beam_intensity;
+    beam_col = vec3<f32>((_e431 * 0.7f), (_e433 * 0.85f), (_e435 * 1.65f));
+    let _e438 = r_screen;
+    let _e439 = R_apparent;
+    corona_limb = (exp(-(pow(((_e438 - _e439) / 0.04f), 2f))) * 5f);
+    let _e446 = R_apparent;
+    let _e448 = r_screen;
+    let _e450 = corona_limb;
+    corona_limb = (_e450 * step((_e446 * 0.9f), _e448));
+    let _e452 = r_screen;
+    let _e453 = R_apparent;
+    corona_mid = (exp((-(max(0f, (_e452 - _e453))) * 4.5f)) * 2.2f);
+    let _e460 = r_screen;
+    let _e461 = R_apparent;
+    corona_wide = (exp((-(max(0f, (_e460 - _e461))) * 1.4f)) * 0.85f);
+    let _e468 = p_3;
+    let _e470 = time;
+    param_5 = ((_e468 * 2.5f) + vec2<f32>(0f, (_e470 * 0.05f)));
+    let _e474 = fbm_u0028_vf2_u003b((&param_5));
+    corona_turb = (0.88f + (0.12f * _e474));
+    let _e477 = corona_limb;
+    let _e478 = corona_mid;
+    let _e480 = corona_wide;
+    let _e482 = corona_turb;
+    corona_total = (((_e477 + _e478) + _e480) * _e482);
+    let _e484 = corona_total;
+    corona_col = (vec3<f32>(0.55f, 0.72f, 1.25f) * _e484);
+    star_surface_col = vec3<f32>(0f, 0f, 0f);
+    let _e486 = r_screen;
+    let _e487 = R_apparent;
+    if (_e486 <= _e487) {
+        star_surface_col = vec3<f32>(2.25f, 2.375f, 3f);
+        let _e489 = r_screen;
+        let _e490 = R_apparent;
+        cos_view = sqrt(max(0f, (1f - pow((_e489 / _e490), 2f))));
+        let _e496 = p_3;
+        let _e497 = R_apparent;
+        let _e500 = cos_view;
+        surf_uv = (((_e496 / vec2(_e497)) * (1f / max(0.18f, _e500))) * 2.5f);
+        let _e505 = time;
+        let _e508 = surf_uv[0u];
+        surf_uv[0u] = (_e508 + (_e505 * 0.08f));
+        let _e511 = surf_uv;
+        param_6 = _e511;
+        let _e512 = fbm_u0028_vf2_u003b((&param_6));
+        clouds = _e512;
+        let _e513 = clouds;
+        surface_pattern = (0.65f + (0.35f * smoothstep(0.3f, 0.7f, _e513)));
+        let _e517 = R_apparent;
+        let _e519 = cos_m;
+        let _e520 = sin_m;
+        pole_n = (vec2<f32>(_e519, _e520) * (_e517 * 0.22f));
+        let _e523 = pole_n;
+        pole_s = -(_e523);
+        let _e525 = p_3;
+        let _e526 = pole_n;
+        let _e528 = p_3;
+        let _e529 = pole_n;
+        hot_n = (exp((-(dot((_e525 - _e526), (_e528 - _e529))) / 0.03f)) * 5f);
+        let _e536 = p_3;
+        let _e537 = pole_s;
+        let _e539 = p_3;
+        let _e540 = pole_s;
+        hot_s = (exp((-(dot((_e536 - _e537), (_e539 - _e540))) / 0.03f)) * 3.5f);
+        let _e547 = cos_view;
+        limb = (0.8f + (0.45f * _e547));
+        let _e550 = limb;
+        let _e551 = surface_pattern;
+        let _e553 = hot_n;
+        let _e555 = hot_s;
+        total_emission = (((_e550 * _e551) + _e553) + _e555);
+        let _e557 = compactness;
+        g_red = sqrt((1f - _e557));
+        let _e560 = total_emission;
+        let _e561 = hot_n;
+        let _e562 = hot_s;
+        let _e567 = g_red;
+        let _e570 = total_emission;
+        let _e571 = hot_n;
+        let _e572 = hot_s;
+        let _e577 = g_red;
+        let _e580 = total_emission;
+        let _e581 = hot_n;
+        let _e582 = hot_s;
+        let _e587 = g_red;
+        let _e591 = star_surface_col;
+        star_surface_col = (_e591 + vec3<f32>((((_e560 * (0.6f + (0.25f * (_e561 + _e562)))) * _e567) * 1.2f), (((_e570 * (0.75f + (0.2f * (_e571 + _e572)))) * _e577) * 1.2f), (((_e580 * (1.35f + (0.3f * (_e581 + _e582)))) * _e587) * 1.2f)));
+    }
+    let _e593 = R_apparent;
+    let _e595 = R_apparent;
+    let _e597 = r_screen;
+    on_star = smoothstep((_e593 + 0.01f), (_e595 - 0.01f), _e597);
+    let _e599 = field_col;
+    let _e600 = beam_col;
+    let _e602 = corona_col;
+    let _e604 = star_surface_col;
+    let _e605 = on_star;
+    total_color = (((_e599 + _e600) + _e602) + (_e604 * _e605));
+    let _e608 = r_screen;
+    core_bloom = (exp((-(_e608) * 3.2f)) * 1.2f);
+    let _e613 = core_bloom;
+    let _e615 = total_color;
+    total_color = (_e615 + (vec3<f32>(0.8f, 0.95f, 1.4f) * _e613));
+    let _e617 = r_screen;
+    core_glow = (0.04f / (_e617 + 0.02f));
+    let _e620 = core_glow;
+    let _e622 = total_color;
+    total_color = (_e622 + (vec3<f32>(0.7f, 0.85f, 1f) * _e620));
+    let _e624 = r_screen;
+    let _e625 = r_screen;
+    star_core = (0.025f / ((_e624 * _e625) + 0.003f));
+    let _e629 = star_core;
+    let _e631 = total_color;
+    total_color = (_e631 + (vec3<f32>(0.9f, 0.95f, 1.3f) * _e629));
+    let _e633 = R_apparent;
+    core_radius = (_e633 * 0.45f);
+    let _e635 = p_3;
+    core_dist = length(_e635);
+    let _e637 = core_dist;
+    let _e638 = core_radius;
+    if (_e637 < _e638) {
+        let _e640 = core_radius;
+        let _e641 = core_dist;
+        core_intensity = smoothstep(_e640, 0f, _e641);
+        let _e643 = core_intensity;
+        let _e645 = total_color;
+        total_color = (_e645 + (vec3<f32>(25f, 28f, 32f) * _e643));
+    }
+    let _e647 = total_color;
+    param_7 = (_e647 * 0.82f);
+    let _e649 = aces_tonemap_u0028_vf3_u003b((&param_7));
+    final_color = _e649;
+    let _e650 = final_color;
+    alpha = clamp(length(_e650), 0f, 1f);
+    let _e653 = alpha;
+    let _e654 = r_screen;
+    alpha = max(_e653, smoothstep(0.4f, 0.05f, _e654));
+    let _e657 = final_color;
+    let _e658 = alpha;
+    outFragColor = vec4<f32>(_e657.x, _e657.y, _e657.z, clamp(_e658, 0f, 1f));
+    return;
+}
+
+@fragment
+fn main(@location(0) inUV: vec2<f32>) -> @location(0) vec4<f32> {
+    inUV_1 = inUV;
+    main_1();
+    let _e3 = outFragColor;
+    return _e3;
+}

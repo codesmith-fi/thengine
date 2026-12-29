@@ -27,7 +27,11 @@ static std::vector<uint8_t> readShaderBinary(const std::string& relativePath,
 // Device selection: Vulkan preferred when present; D3D12 when only DXIL works.
 static constexpr SDL_GPUShaderFormat kShippedShaderFormats =
     SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL |
-    SDL_GPU_SHADERFORMAT_MSL;
+    SDL_GPU_SHADERFORMAT_MSL
+#ifdef __EMSCRIPTEN__
+    | SDL_GPU_SHADERFORMAT_WGSL // the browser build: tools/build_wgsl.py
+#endif
+    ;
 
 static std::string describeShaderFormats(SDL_GPUShaderFormat formats) {
   std::string out;
@@ -46,6 +50,10 @@ static std::string describeShaderFormats(SDL_GPUShaderFormat formats) {
     append("MSL");
   if (formats & SDL_GPU_SHADERFORMAT_METALLIB)
     append("METALLIB");
+#ifdef __EMSCRIPTEN__
+  if (formats & SDL_GPU_SHADERFORMAT_WGSL)
+    append("WGSL");
+#endif
   if (out.empty())
     out = "none";
   return out;
@@ -67,6 +75,11 @@ static SDL_GPUShader* loadShaderFile(SDL_GPUDevice* device, const std::string& b
   } else if (supportedFormats & SDL_GPU_SHADERFORMAT_MSL) {
     path += ".msl";
     format = SDL_GPU_SHADERFORMAT_MSL;
+#ifdef __EMSCRIPTEN__
+  } else if (supportedFormats & SDL_GPU_SHADERFORMAT_WGSL) {
+    path += ".wgsl";
+    format = SDL_GPU_SHADERFORMAT_WGSL;
+#endif
   } else {
     LOG_ERROR() << "No usable shader format on GPU device (supported="
                 << describeShaderFormats(supportedFormats)
@@ -303,10 +316,23 @@ Renderer::Renderer(void *window)
     gpuDebugMode = (envDebug[0] == '1' || envDebug[0] == 't' || envDebug[0] == 'T');
   }
 
+#ifdef __EMSCRIPTEN__
+  // In a browser, mapping a GPU buffer has to give the thread back, and that
+  // ends the frame's swapchain texture mid-draw. SDL keeps upload buffers under
+  // a size limit on the CPU instead, so raise the limit above our vertex ring.
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_WGSL_BOOLEAN, true);
+  SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, gpuDebugMode);
+  SDL_SetNumberProperty(props, "SDL.internal.gpu.device.create.webgpu.pseudomapsizethreshold",
+                        1 << 28);
+  m_impl->device = SDL_CreateGPUDeviceWithProperties(props);
+  SDL_DestroyProperties(props);
+#else
   m_impl->device = SDL_CreateGPUDevice(kShippedShaderFormats,
                                  gpuDebugMode,
                                  nullptr // name (SDL_HINT_GPU_DRIVER / auto)
   );
+#endif
 
   if (!m_impl->device) {
     LOG_ERROR() << "Failed to create SDL_GPUDevice: " << SDL_GetError()
