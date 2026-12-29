@@ -2,6 +2,7 @@
 // selection. You watch; the world decides who has young.
 #include "CritterArt.h"
 #include "Ecosystem.h"
+#include "View3D.h"
 
 #include "thengine/ContentManager.h"
 #include "thengine/Game.h"
@@ -28,6 +29,7 @@ using te::Vector2;
 namespace {
 
 constexpr std::array<int, 6> kSpeeds{1, 2, 4, 8, 16, 64};
+constexpr ot::Orbit kLineUpView{0.0f, 25.0f, 0.0f, 0.75f, 720.0f};
 constexpr float kDrawScale = 1.5f; // critters are drawn larger than they are
 const te::Color kWhite{235, 240, 255}, kDim{145, 160, 190}, kWater{90, 180, 255}, kLand{170, 220, 90},
     kHunter{255, 90, 80}, kPanel{6, 10, 20, 215}, kEdge{90, 120, 170, 160};
@@ -37,6 +39,9 @@ struct Options {
     float warp = 0.0f;      // world seconds to run before showing
     int speed = 0;          // index into kSpeeds
     bool follow = false;    // start by following a hunter
+    bool flat = false;      // start in the 2D view
+    bool lineUp = false;    // start with the line-up
+    float distance = 0.0f;  // 3D camera distance
 };
 
 class Sandbox : public te::Game {
@@ -56,9 +61,15 @@ protected:
         m_bloom->setIntensity(0.55f);
         m_bloom->setThreshold(0.6f);
         m_font = m_content->loadFont("assets/fonts/DejaVuSansMono.ttf", 32.0f, 1024, 1024);
+        // Without its shaders the sandbox stays flat.
+        m_has3d = m_view.load(r);
+        m_3d = m_has3d && !m_options.flat;
+        m_lineUp.reserve(12);
         newWorld(m_options.seed);
         for (float t = 0.0f; t < m_options.warp; t += ot::kTick) m_world.step();
         if (m_options.follow) pickCritter(true);
+        if (m_options.distance > 0.0f) m_orbit.distance = m_options.distance;
+        if (m_options.lineUp && m_has3d) showLineUp();
     }
 
     bool onUpdate(float dt) override {
@@ -79,6 +90,14 @@ protected:
             }
         }
         if (Input::isKeyJustPressed(Key::R)) newWorld(0);
+        if (Input::isKeyJustPressed(Key::V) && m_has3d) {
+            m_3d = !m_3d;
+            m_lineUp.clear();
+        }
+        if (Input::isKeyJustPressed(Key::L) && m_has3d) {
+            if (m_lineUp.empty()) showLineUp();
+            else m_lineUp.clear();
+        }
         if (Input::isKeyJustPressed(Key::G)) m_panel = (m_panel + 1) % 3;
         if (Input::isKeyJustPressed(Key::Tab)) pickCritter(Input::isKeyPressed(Key::LeftShift));
         if (Input::isKeyJustPressed(Key::F)) m_follow = !m_follow;
@@ -87,6 +106,8 @@ protected:
             m_zoom = 1.0f;
             m_follow = false;
             m_centre = {ot::kWorldWidth / 2, ot::kWorldHeight / 2};
+            m_orbit = {};
+            m_orbit.distance = 2100.0f;
         }
 
         m_time += dt;
@@ -99,7 +120,8 @@ protected:
             }
             m_clock = std::min(m_clock, ot::kTick);
         }
-        look();
+        if (m_3d) look3d();
+        else look();
         return true;
     }
 
@@ -114,12 +136,24 @@ protected:
         m_camera.setZoom(scale);
         m_camera.setPosition(m_centre);
 
-        m_bloom->begin();
-        r.clear(4, 6, 12, 255);
-        m_vectors->begin(m_camera);
-        drawWorld();
-        m_vectors->end();
-        m_bloom->end();
+        if (m_3d) {
+            r.clear(26, 40, 66, 255);
+            const float aspect = m_width / m_height;
+            if (m_lineUp.empty()) {
+                static_cast<void>(m_view.aim(m_orbit, aspect));
+                m_view.draw(m_world, m_paused ? 0.0f : m_clock, m_time, m_selected);
+            } else {
+                static_cast<void>(m_view.aim(kLineUpView, aspect));
+                m_view.drawLineUp(m_lineUp, m_time);
+            }
+        } else {
+            m_bloom->begin();
+            r.clear(4, 6, 12, 255);
+            m_vectors->begin(m_camera);
+            drawWorld();
+            m_vectors->end();
+            m_bloom->end();
+        }
 
         // The display panels, in pixels, sharp on top.
         te::Camera2D screen;
@@ -127,9 +161,13 @@ protected:
         m_u = m_height / 900.0f;
         m_textCount = 0;
         m_vectors->begin(screen);
-        drawStatus();
-        drawPanel();
-        drawSelected();
+        if (m_3d && !m_lineUp.empty()) {
+            drawLineUpText();
+        } else {
+            drawStatus();
+            drawPanel();
+            drawSelected();
+        }
         m_vectors->end();
         m_batch->begin();
         for (std::size_t i = 0; i < m_textCount; ++i) {
@@ -142,7 +180,7 @@ protected:
 
 private:
     struct Text {
-        char chars[120];
+        char chars[160];
         Vector2 pos; // baseline, pixels
         float size;
         te::Color color;
@@ -154,6 +192,8 @@ private:
         m_seed = seed ? seed : (std::random_device{}() % 100000u) + 1u;
         m_world.reset(m_seed);
         m_ground.build(m_world.terrain());
+        if (m_has3d) m_view.build(getRenderer(), m_world.terrain());
+        m_lineUp.clear();
         m_selected = 0;
         m_follow = false;
         m_clock = 0.0f;
@@ -169,10 +209,119 @@ private:
                 m_selected = c.id;
                 m_follow = true;
                 m_zoom = std::max(m_zoom, 3.0f);
+                m_orbit.distance = std::min(m_orbit.distance, 220.0f);
+                m_orbit.x = c.pos.x;
+                m_orbit.z = c.pos.y;
                 return;
             }
         }
         if (hunter) pickCritter(false);
+    }
+
+    // Twelve critters as unlike each other as the world holds: each next one is
+    // the furthest from those already picked.
+    void showLineUp() {
+        const auto& all = m_world.critters();
+        m_lineUp.clear();
+        if (all.empty()) return;
+        m_lineUp.push_back(all.front());
+        while (m_lineUp.size() < 12 && m_lineUp.size() < all.size()) {
+            const ot::Critter* best = nullptr;
+            float furthest = -1.0f;
+            for (const ot::Critter& c : all) {
+                float nearest = 1e9f;
+                for (const ot::Critter& chosen : m_lineUp) nearest = std::min(nearest, shapeDistance(c, chosen));
+                if (nearest > furthest) {
+                    furthest = nearest;
+                    best = &c;
+                }
+            }
+            m_lineUp.push_back(*best);
+        }
+        m_3d = true;
+    }
+
+    // How different two bodies look.
+    static float shapeDistance(const ot::Critter& a, const ot::Critter& b) {
+        float sum = 0.6f * static_cast<float>(std::abs(a.body.legPairs - b.body.legPairs));
+        if (a.body.legPairs && b.body.legPairs) sum += 0.3f * static_cast<float>(std::abs(a.body.bones - b.body.bones));
+        for (const ot::Gene g : {ot::kSize, ot::kSlender, ot::kLegLength, ot::kFins, ot::kGills, ot::kDiet, ot::kHue})
+            sum += std::abs(a.genes[g] - b.genes[g]);
+        return sum;
+    }
+
+    void drawLineUpText() {
+        const float u = m_u;
+        text({24 * u, 40 * u}, 19, kWhite, "Kaksitoista erilaista tästä maailmasta");
+        text({24 * u, 64 * u}, 13, kDim, "L takaisin maailmaan   V 2D-näkymä");
+        const auto& camera = m_view.aim(kLineUpView, m_width / m_height);
+        for (std::size_t i = 0; i < m_lineUp.size(); ++i) {
+            const ot::Critter& c = m_lineUp[i];
+            const thengine::Vector3 below{(static_cast<float>(i % 4) - 1.5f) * 210.0f, 0.0f,
+                                          (static_cast<float>(i / 4) - 1.0f) * 190.0f + 75.0f};
+            float x = 0, y = 0, depth = 0;
+            if (!camera.projectWorldToNdc(below, x, y, depth)) continue;
+            const Vector2 at{(x + 1) / 2 * m_width - 90 * u, (1 - y) / 2 * m_height};
+            if (c.body.legPairs > 0)
+                text(at, 13, ot::familyColour(c.genes[ot::kHue]), "%d paria, %d niveltä%s", c.body.legPairs,
+                     c.body.bones, c.genes[ot::kGills] > 0.5f ? ", uija" : "");
+            else
+                text(at, 13, ot::familyColour(c.genes[ot::kHue]), "jalaton%s",
+                     c.genes[ot::kGills] > 0.5f ? ", uija" : ", ryömijä");
+        }
+    }
+
+    // Drag to move, right drag to turn, wheel to come closer, click to pick.
+    void look3d() {
+        using te::Input;
+        using te::MouseButton;
+        Vector2 mouse;
+        Input::getMousePosition(&mouse.x, &mouse.y);
+        const Vector2 moved = mouse - m_lastMouse;
+        const float wheel = Input::getMouseWheelDelta();
+        m_orbit.distance = std::clamp(m_orbit.distance * std::pow(0.85f, wheel), 50.0f, 2600.0f);
+        if (Input::isMouseButtonJustPressed(MouseButton::Left)) m_pressed = mouse;
+        const bool turning = Input::isMouseButtonPressed(MouseButton::Right) ||
+                             Input::isMouseButtonPressed(MouseButton::Middle);
+        const bool dragging = Input::isMouseButtonPressed(MouseButton::Left);
+        if (turning && m_dragging) {
+            m_orbit.yaw -= moved.x * 0.006f;
+            m_orbit.pitch = std::clamp(m_orbit.pitch + moved.y * 0.005f, 0.2f, 1.45f);
+        } else if (dragging && m_dragging && (mouse - m_pressed).length() > 6.0f) {
+            // Pull the ground along with the cursor.
+            const float k = m_orbit.distance * 0.85f / m_height;
+            const float c = std::cos(m_orbit.yaw), s = std::sin(m_orbit.yaw);
+            const float along = moved.y * k / std::max(0.4f, std::sin(m_orbit.pitch));
+            m_orbit.x += -moved.x * k * c - along * s;
+            m_orbit.z += moved.x * k * s - along * c;
+            m_follow = false;
+        }
+        m_dragging = turning || dragging;
+        m_lastMouse = mouse;
+
+        if (Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f &&
+            m_lineUp.empty()) {
+            const auto& camera = m_view.aim(m_orbit, m_width / m_height);
+            m_selected = 0;
+            float nearest = 40.0f;
+            for (const ot::Critter& c : m_world.critters()) {
+                float x = 0, y = 0, depth = 0;
+                if (!camera.projectWorldToNdc(ot::View3D::position(m_world.terrain(), c), x, y, depth)) continue;
+                const float d = (Vector2{(x + 1) / 2 * m_width, (1 - y) / 2 * m_height} - mouse).length();
+                if (d < nearest) {
+                    nearest = d;
+                    m_selected = c.id;
+                }
+            }
+        }
+        const int index = m_world.find(m_selected);
+        if (m_follow && index >= 0) {
+            const ot::Critter& c = m_world.critters()[static_cast<std::size_t>(index)];
+            m_orbit.x = c.pos.x;
+            m_orbit.z = c.pos.y;
+        }
+        m_orbit.x = std::clamp(m_orbit.x, 0.0f, ot::kWorldWidth);
+        m_orbit.z = std::clamp(m_orbit.z, 0.0f, ot::kWorldHeight);
     }
 
     [[nodiscard]] float viewScale() const {
@@ -292,10 +441,13 @@ private:
         else text({24 * u, 132 * u}, 15, kWhite, "nopeus %dx", kSpeeds[static_cast<std::size_t>(m_speed)]);
         text({150 * u, 132 * u}, 15, kDim, "maailma %u", static_cast<unsigned>(m_seed));
 
-        box(12 * u, m_height - 38 * u, 900 * u, 28 * u);
+        box(12 * u, m_height - 38 * u, 1090 * u, 28 * u);
         text({22 * u, m_height - 19 * u}, 13, kDim,
-             "Välilyönti tauko  1-6 nopeus  rulla/veto näkymä  klikkaus/Tab valitse  F seuraa  "
-             "C koko maailma  G paneeli  R uusi");
+             "%s",
+             m_3d ? "Välilyönti tauko  1-6 nopeus  veto siirrä, oikea veto kierrä, rulla  klikkaus/Tab  F seuraa  "
+                    "L rivi  V 2D  G  C  R"
+                  : "Välilyönti tauko  1-6 nopeus  rulla/veto näkymä  klikkaus/Tab valitse  F seuraa  "
+                    "C koko maailma  V 3D  G paneeli  R uusi");
         if (s.population == 0)
             text({m_width / 2 - 230 * u, m_height / 2}, 22, kWhite, "Kaikki kuolivat. R aloittaa uuden maailman.");
     }
@@ -413,6 +565,10 @@ private:
     Options m_options;
     ot::Ecosystem m_world;
     ot::Ground m_ground;
+    ot::View3D m_view;
+    ot::Orbit m_orbit;
+    std::vector<ot::Critter> m_lineUp;
+    bool m_has3d = false, m_3d = false;
     std::unique_ptr<te::ContentManager> m_content;
     std::unique_ptr<te::SpriteBatch> m_batch;
     std::unique_ptr<te::VectorBatch> m_vectors;
@@ -438,6 +594,9 @@ int main(int argc, char** argv) {
     // --warp S    run S seconds of world time before showing it
     // --speed 1-6 start at that speed
     // --follow    start by following a hunter
+    // --2d        start in the flat view; V switches
+    // --lineup    start with twelve different critters side by side; L switches
+    // --distance D 3D camera distance
     Options options;
     for (int i = 1; i < argc; ++i) {
         const bool more = i + 1 < argc;
@@ -446,6 +605,9 @@ int main(int argc, char** argv) {
         else if (more && std::strcmp(argv[i], "--speed") == 0)
             options.speed = std::clamp(std::atoi(argv[++i]) - 1, 0, static_cast<int>(kSpeeds.size()) - 1);
         else if (std::strcmp(argv[i], "--follow") == 0) options.follow = true;
+        else if (std::strcmp(argv[i], "--2d") == 0) options.flat = true;
+        else if (std::strcmp(argv[i], "--lineup") == 0) options.lineUp = true;
+        else if (more && std::strcmp(argv[i], "--distance") == 0) options.distance = std::strtof(argv[++i], nullptr);
     }
     Sandbox game(options);
     return game.run();

@@ -24,6 +24,19 @@ cmake --build build-linux-release --target ottiaiset
 | Panel: genes, history, hidden | G |
 | New world / full screen / quit | R / F11 / Q |
 
+## 3D
+
+The sandbox opens in 3D (V switches to the flat view, `--2d` starts there). Each critter is one
+skinned mesh over a skeleton built from its genes: `src/Rig.*` sets the bones for the body, fins,
+head and up to eight legs of one to four joints, and solves the legs with the engine's two-bone
+and FABRIK IK. Knees always fold upwards, and `thengine_ottiaiset_rig_tests` checks that legs
+neither cross nor go through the body. L lines up twelve unlike critters of the world.
+
+In 3D: drag to move, right drag to turn, wheel to come closer, click to select.
+
+`assets/shaders/critter.vert` is the engine's skinning shader with a surface kind per vertex.
+After changing it, rebuild `.spv` and `.dxil` as for `linkotahti`'s water shader (`vs_6_0`).
+
 ## Genes
 
 Every critter has the same seventeen, each from 0 to 1. `src/Body.h` turns them into a body.
