@@ -755,6 +755,39 @@ private:
         }
     }
 
+    // Looks like the goo that lights it, shows how close a ball has to take hold
+    // and points there from the nearest thing goo can stretch from.
+    void drawGooSwitch(const pz::Target& t) {
+        const auto& p = m_puzzle;
+        auto& b = *m_vectors;
+        if (t.active) {
+            linkotahti::drawRing(b, t.pos, pz::kTargetRadius + 3.0f * std::sin(m_time * 6.0f), 4.0f, kGoo);
+            drawGoo(t.pos);
+            return;
+        }
+        const float reach = pz::kTargetRadius + pz::kGooRadius + pz::kGooReach;
+        constexpr int kDashes = 28;
+        for (int i = 0; i < kDashes; ++i) {
+            const float a = 2.0f * kPi * static_cast<float>(i) / kDashes + m_time * 0.15f;
+            const float z = a + kPi / kDashes;
+            b.drawLine(t.pos + Vector2(std::cos(a), std::sin(a)) * reach,
+                       t.pos + Vector2(std::cos(z), std::sin(z)) * reach, 2.0f, fade(kGoo, 0.35f));
+        }
+        linkotahti::drawRing(b, t.pos, pz::kTargetRadius, 4.0f, kGoo);
+        drawGoo(t.pos);
+
+        Vector2 from = p.posts.empty() ? Vector2(p.ship) : p.posts.front();
+        const auto consider = [&](Vector2 at) {
+            if ((at - t.pos).length() < (from - t.pos).length()) from = at;
+        };
+        for (const auto& post : p.posts) consider(post);
+        for (const auto& g : p.goo) consider(g.pos);
+        const Vector2 way = t.pos - from;
+        const float length = way.length();
+        for (float d = 30.0f + std::fmod(m_time * 30.0f, 24.0f); d < length - pz::kTargetRadius - 8.0f; d += 24.0f)
+            b.fillCircle(from + way * (d / length), 3.0f, fade(kGoo, 0.6f), 8);
+    }
+
     void drawPuzzleShapes() {
         const auto& p = m_puzzle;
         auto& b = *m_vectors;
@@ -788,12 +821,26 @@ private:
         }
 
         for (const auto& t : p.targets) {
+            if (t.kind == pz::TargetKind::Goo) {
+                drawGooSwitch(t);
+                continue;
+            }
             const te::Color c = t.active ? kCyan : t.armed ? kWhite : te::Color{110, 110, 140};
             const float radius = pz::kTargetRadius;
             if (t.kind == pz::TargetKind::Float) linkotahti::drawRing(b, t.pos, radius + 6.0f, 3.0f, c);
             linkotahti::drawRing(b, t.pos, radius + (t.active ? 3.0f * std::sin(m_time * 6.0f) : 0.0f), 3.0f, c);
             linkotahti::drawGlenz(b, t.pos, radius * 0.7f, t.kind == pz::TargetKind::Valve ? 0.6f : 1.0f,
                                   t.active ? m_time * 2.0f : m_time * 0.4f, c, t.active ? kWhite : c);
+            // A float that is still down: arrows say "lift me".
+            if (t.kind == pz::TargetKind::Float && !t.armed && !t.active) {
+                for (int i = 0; i < 3; ++i) {
+                    const float rise = std::fmod(m_time * 0.8f + static_cast<float>(i) / 3.0f, 1.0f);
+                    const Vector2 tip = t.pos + Vector2(0.0f, -radius - 16.0f - 60.0f * rise);
+                    const te::Color arrow = fade(kCyan, 1.0f - rise);
+                    b.drawLine(tip + Vector2(-14.0f, 11.0f), tip, 4.0f, arrow);
+                    b.drawLine(tip + Vector2(14.0f, 11.0f), tip, 4.0f, arrow);
+                }
+            }
         }
 
         if (p.rope.size() > 1 && p.flying) b.drawPolyline(p.rope, 2.5f, fade(kShipColor, 0.85f));
@@ -845,7 +892,14 @@ private:
         }
         for (const auto& t : p.targets)
             if (t.order > 0 && !t.active) text(m_font, std::to_string(t.order), {t.pos.x - 58, t.pos.y}, 1.0f, kWhite);
-        text(m_font, "Tähtää: hiiri / nuolet (Shift tarkka)   Heitä tai kelaa: klikkaus / välilyönti / A   R alusta   1-5 kenttä   Esc valikko",
+        for (const auto& t : p.targets) {
+            if (t.kind == pz::TargetKind::Goo && !t.active)
+                text(m_font, "LIMAKYTKIN", {t.pos.x + 118, t.pos.y}, 0.8f, kGoo);
+            if (t.kind == pz::TargetKind::Float && !t.active)
+                text(m_font, t.armed ? "OSU KELLUUN" : "NOSTA VEDELLÄ", {t.pos.x - 185, t.pos.y - 20}, 0.75f, kCyan);
+        }
+        // The last level has its float where the help line would be.
+        if (p.level + 1 < pz::kLevelCount) text(m_font, "Tähtää: hiiri / nuolet (Shift tarkka)   Heitä tai kelaa: klikkaus / välilyönti / A   R alusta   1-5 kenttä   Esc valikko",
              {cx, 700}, 0.65f, kDim);
         if (p.solved()) {
             const int extra = p.throws - pz::Puzzle::par(p.level);
