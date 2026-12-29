@@ -76,24 +76,25 @@ for the contact pad. See animbox/src/IKDemo.h for both examples.
 
 Run `./build/animbox/animbox --fish` or press Tab three times. The upper
 cyan fish plays Cruise (2 seconds), the orange fish plays Sprint (0.8 seconds).
-Space pauses both. This scene requires Vulkan and skinned.vert.spv. A DXIL
-variant is not supplied yet. The other three scenes remain available without it.
+Space pauses both. This scene requires skinned.vert. Its DXIL variant is
+supplied but has not been run on D3D12. The other scenes work without it.
 
 See animbox/src/FishDemo.h for setup and drawing. Load once with
 `animation::loadSkinnedModel("assets/models/fish.gltf")`. This uses the global
 VFS by default, or accepts an explicit VFS. Package the relative buffer beside
 the model. Include both files and the shader binaries in the asset manifest.
 
-* One indexed triangle primitive, one mesh instance and one skin. Up to 4096
-  TRS nodes, 64 joints, four influences per vertex. Node IDs are reordered
+* Indexed triangles in any number of meshes and primitives, and at most one
+  skin. Up to 4096 TRS nodes, 64 joints, four influences per vertex. Node IDs are reordered
   parent first internally. The mesh placement comes from the joint hierarchy
   and inverse bind matrices. Apply the instance transform separately.
 * glTF 2.0 JSON with one relative external binary buffer, or GLB 2.0 with
   JSON and BIN chunks. Use simple relative paths without percent escapes.
   No data URIs, sparse accessors, required extensions or morph targets.
-* FLOAT POSITION, NORMAL, WEIGHTS_0, unsigned byte/short JOINTS_0 and
-  unsigned byte/short/int indices. Weights are normalized on import.
-  Only baseColorFactor is read from the material. Textures and other
+* FLOAT POSITION and NORMAL, float or normalized integer WEIGHTS_0 and
+  texture coordinates, unsigned byte/short JOINTS_0 and unsigned
+  byte/short/int indices. Weights are normalized on import.
+  baseColorFactor and baseColorTexture are read from the material. Other
   material properties are ignored. FishDemo overrides the tint per instance.
 * LINEAR translation, rotation and scale channels. Use unique clip names.
   Unnamed clips receive generated names. @rest is reserved for the node rest pose.
@@ -104,6 +105,46 @@ the model. Include both files and the shader binaries in the asset manifest.
   skinned pipeline only. Vertex uniform slot 2 holds 64 column-major matrices
   (4096 bytes). The renderer snapshots each palette when drawing. Animated
   bounds can exceed rest bounds, so this example disables frustum culling.
+
+### Textures and several meshes (TASK-310)
+
+Run `./build/animbox/animbox --robot` or press Tab five times. Two textured
+robots share one model, and only one of them carries the sword. See
+animbox/src/RobotDemo.h. tools/make_robot_glb.py writes the model.
+
+```cpp
+auto model = animation::loadSkinnedModel("assets/models/robot.glb");
+auto pipelines = g3d::SkinnedPipelines3D::create(renderer, meshes); // Once for all models.
+auto body = g3d::SkinnedMesh3D::create(renderer, model);            // Once per model.
+
+// Each instance, between begin() and end()
+model.palette(player.resolve(), palette);
+body->draw(meshes, pipelines, world, palette);
+```
+
+* `SkinnedModel::parts` lists the primitives by node name, with their colour and
+  texture. `vertices` and `indices` hold all of them together, so code that
+  draws a model with one mesh and one colour works as before.
+* SkinnedMesh3D joins the parts that share a colour and a texture into one draw.
+  Each draw copies the 4096 byte palette into the renderer's uniform arena,
+  which has 1024 bytes per unit of MeshRenderer3D's initialQueueCapacity (64
+  skinned draws at the default 256). Raise the capacity for crowds.
+* `Options::include` picks parts by name. Character packs can carry every
+  weapon in one model: upload the body and each item as separate meshes, share
+  the textures with `Options::shareTextures`, and draw them with one palette.
+* A mesh without a skin follows the nearest bone above it. If an animated node
+  other than a bone lies between, that node takes one of the 64 joints. A model
+  without any skin loads the same way.
+* The texture is a PNG or JPEG inside the GLB, or a file beside the model with a
+  simple relative path. List the file in the asset manifest. A texture that
+  cannot be read is logged, and the part keeps its plain colour.
+* The sampler's magFilter and wrapS choose nearest or linear filtering and
+  repeat or clamp for both axes. Mipmaps are always made. Colours are used as
+  stored, without sRGB conversion, like every other texture in the engine.
+* Not supported: normal, metallic, roughness, occlusion and emissive maps, alpha
+  modes, and KHR_texture_transform. Alpha is not tested or blended.
+* mesh3d_textured.frag also works with mesh3d.vert, for a static Mesh3D that
+  keeps its texture coordinates in Vertex3D::localPos.xy.
 
 Run `ctest --test-dir build -R skin` for the CPU import and pose tests.
 To validate a packaged AnimBox build, run

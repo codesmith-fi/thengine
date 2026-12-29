@@ -961,7 +961,8 @@ void MeshRenderer3D::end() {
             if (boundGpuTexture != gpuTex) {
                 SDL_GPUTextureSamplerBinding samplerBinding = {};
                 samplerBinding.texture = gpuTex;
-                samplerBinding.sampler = m_renderer.m_impl->sampler;
+                samplerBinding.sampler = cmd.texture->m_impl->sampler ? cmd.texture->m_impl->sampler
+                                                                      : m_renderer.m_impl->sampler;
                 SDL_BindGPUFragmentSamplers(pass, 0, &samplerBinding, 1);
                 boundGpuTexture = gpuTex;
                 ++m_lastTextureBinds;

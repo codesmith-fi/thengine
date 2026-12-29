@@ -60,6 +60,7 @@ set(THENGINE_SOURCES
     src/graphics3d/MeshRenderer3D.cpp
     src/graphics3d/ParticleSystem3D.cpp
     src/graphics3d/Primitives3D.cpp
+    src/graphics3d/SkinnedMesh3D.cpp
     src/graphics3d/Starfield3D.cpp
     src/input/Input.cpp
     src/animation/RigidAnimation.cpp

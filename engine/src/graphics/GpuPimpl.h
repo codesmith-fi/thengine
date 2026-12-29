@@ -101,6 +101,7 @@ struct Texture::Impl {
     int height = 0;
     std::string path;
     bool linearFilter = false;
+    SDL_GPUSampler* sampler = nullptr; // own sampler for 3D meshes (createFromImage only)
     std::shared_ptr<DepthBuffer> depth; // only for 3D render targets
 };
 

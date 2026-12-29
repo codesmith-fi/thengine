@@ -25,7 +25,7 @@ Back to: [API Index](README.md)
   - Targets & display: `setRenderTarget(shared_ptr<Texture>)` (`nullptr` restores swapchain; the first draw clears the new target), `getRenderTarget` (`nullptr` = screen), `pushRenderTarget`/`popRenderTarget` (nested passes: pop returns to the previous target and keeps its contents and 3D depth), `getActiveTargetPixelSize`, `copyTextureToActiveColorTarget` (must be called outside an active render pass), `getWindowSizeInPixels`, `setVSync`/`isVSyncEnabled` (`setVSync` between frames), `invalidateSwapchainSize`, `notifySurfaceChanged`.
   - Registries: `registerTexture`, `getTexture`, `clearTextures`, `registerEffect`.
 - **`Shader`**: `Shader::loadFromFile(renderer, path, numSamplers=-1, numUniformBuffers=-1)` (negative counts use stage defaults: `.vert` 0/1, `.frag` 1/1).
-- **`Texture`**: `getWidth/Height/Path`, `setLinearFilter`/`isLinearFiltered`, `createRenderTarget(renderer, w, h)`, `createFromRGBA(renderer, pixels, w, h, path)` (upload once and cache — never recreate per frame).
+- **`Texture`**: `getWidth/Height/Path`, `setLinearFilter`/`isLinearFiltered`, `createRenderTarget(renderer, w, h)`, `createFromRGBA(renderer, pixels, w, h, path)` (upload once and cache — never recreate per frame), `createFromImage(renderer, bytes, size, options, name)` (PNG/JPEG in memory, with its own filtering, wrapping and mipmaps on 3D meshes).
 - **`RenderTarget`**: `RenderTarget::create(renderer, w, h)`, `getWidth/Height`, `getTexture()`.
 
 ---

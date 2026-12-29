@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -13,6 +14,13 @@ class ContentManager;
 namespace g3d {
 class MeshRenderer3D;
 }
+
+/** How a texture made by Texture::createFromImage() is sampled on 3D meshes. */
+struct ImageTextureOptions {
+  bool linearFilter = true;
+  bool repeat = true;  // false = clamp to edge
+  bool mipmaps = true;
+};
 
 class Texture {
   friend class Renderer;
@@ -49,8 +57,24 @@ public:
                                                  int height,
                                                  const std::string& path = "procedural");
 
+  /**
+   * Decode an image file held in memory (PNG, JPEG...) and upload it once, for
+   * example the texture of a glTF model. Returns null if it cannot be decoded.
+   * MeshRenderer3D samples it as the options say; textures from the other
+   * factories keep the renderer's nearest, clamped sampling there.
+   */
+  static std::shared_ptr<Texture> createFromImage(Renderer& renderer,
+                                                  const std::uint8_t* bytes,
+                                                  std::size_t size,
+                                                  const ImageTextureOptions& options = {},
+                                                  const std::string& name = "image");
+
 private:
   struct Impl;
+
+  static std::shared_ptr<Texture> createFromPixels(Renderer& renderer, const std::uint8_t* pixels,
+                                                   int width, int height, const std::string& path,
+                                                   bool mipmaps);
 
   explicit Texture(std::unique_ptr<Impl> impl);
 

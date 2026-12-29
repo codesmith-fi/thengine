@@ -1,5 +1,5 @@
 // GPU tests for render target push/pop, PostProcessBloom target restore and
-// FullscreenPass. Draws offscreen and reads pixels back. Skipped (exit code 77)
+// FullscreenPass, and for textured skinned meshes. Draws offscreen and reads pixels back. Skipped (exit code 77)
 // when the machine has no usable GPU device.
 #include "../src/graphics/GpuPimpl.h"
 #include "thengine/vfs/VirtualFileSystem.h"
@@ -13,10 +13,12 @@
 #include "thengine/graphics3d/Mesh3D.h"
 #include "thengine/graphics3d/MeshRenderer3D.h"
 #include "thengine/graphics3d/Primitives3D.h"
+#include "thengine/graphics3d/SkinnedMesh3D.h"
 
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -138,6 +140,8 @@ protected:
             CHECK(target);
         }
 
+        loadSkin(r);
+
         m_smallDepth = RenderTarget::create(r, 32, 24);
         CHECK(m_smallDepth);
 
@@ -168,6 +172,16 @@ protected:
         CHECK(near(readPixel(r, *m_depth[1]->getTexture(), 32, 24), {0, 0, 0}));
         CHECK(near(readPixel(r, *m_depth[2]->getTexture(), 32, 24), {0, 0, 0}));
         CHECK(isRed(readPixel(r, *m_depth[3]->getTexture(), 32, 24)));
+        // Left quad: a red and a green texel, repeated. Right quad: plain blue.
+        Texture& skin = *m_skinTarget->getTexture();
+        CHECK(near(readPixel(r, skin, 4, 24), {255, 0, 0}));
+        CHECK(near(readPixel(r, skin, 12, 24), {0, 255, 0}));
+        CHECK(near(readPixel(r, skin, 20, 24), {255, 0, 0}));
+        CHECK(near(readPixel(r, skin, 28, 24), {0, 255, 0}));
+        CHECK(near(readPixel(r, skin, 48, 24), {0, 0, 255}));
+        // The second mesh shares the texture and is moved off the quad by its bone.
+        CHECK(near(readPixel(r, skin, 4, 4), {255, 0, 0}));
+        CHECK(near(readPixel(r, skin, 48, 4), {0, 0, 0}));
         return false;
     }
 
@@ -210,6 +224,7 @@ protected:
         r.popRenderTarget();
 
         renderDepthCases(r);
+        renderSkin(r);
 
         // Bloom returns to the active target and nests with push/pop.
         r.pushRenderTarget(m_bloomOut->getTexture());
@@ -289,6 +304,75 @@ private:
         r.setRenderTarget(nullptr);
     }
 
+    // Two quads side by side, one textured, in a hand-made model of one bone.
+    void loadSkin(Renderer& r) {
+        CHECK(!Texture::createFromImage(r, nullptr, 0));
+        const std::uint8_t junk[] = {1, 2, 3};
+        CHECK(!Texture::createFromImage(r, junk, sizeof(junk)));
+
+        std::uint8_t texels[] = {255, 0, 0, 255, 0, 255, 0, 255};
+        SDL_Surface* surface = SDL_CreateSurfaceFrom(2, 1, SDL_PIXELFORMAT_RGBA32, texels, 8);
+        SDL_IOStream* io = SDL_IOFromDynamicMem();
+        CHECK(surface && io && SDL_SaveBMP_IO(surface, io, false));
+        SDL_DestroySurface(surface);
+        animation::ModelTexture image;
+        image.linearFilter = false;
+        image.image.resize(static_cast<size_t>(SDL_GetIOSize(io)));
+        SDL_SeekIO(io, 0, SDL_IO_SEEK_SET);
+        CHECK(SDL_ReadIO(io, image.image.data(), image.image.size()) == image.image.size());
+        SDL_CloseIO(io);
+
+        animation::SkinnedModel model;
+        model.textures.push_back(std::move(image));
+        for (int side = 0; side < 2; ++side) {
+            const float x = side == 0 ? -1.0f : 0.0f;
+            const auto first = static_cast<uint32_t>(model.vertices.size());
+            for (auto [u, v] : {std::pair{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}}) {
+                model.vertices.push_back({{x + u, 0.5f - v, 0.0f}, {0, 0, 1},
+                                          {0, side == 0 ? 2 * u : 0, side == 0 ? v : 0}, 1, 0, 0, 0});
+            }
+            for (uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) model.indices.push_back(first + i);
+            animation::ModelPart part;
+            part.name = side == 0 ? "textured" : "plain";
+            part.texture = side == 0 ? 0 : -1;
+            if (side == 1) part.color = {0, 0, 1, 1};
+            part.firstVertex = first;
+            part.vertexCount = 4;
+            part.firstIndex = static_cast<uint32_t>(side) * 6;
+            part.indexCount = 6;
+            model.parts.push_back(part);
+        }
+        m_skin = g3d::SkinnedMesh3D::create(r, model);
+        m_skinPart = g3d::SkinnedMesh3D::create(
+            r, model, {[](const animation::ModelPart& p) { return p.name == "textured"; }, m_skin});
+        CHECK(m_skin && m_skin->drawCount() == 2 && m_skinPart && m_skinPart->drawCount() == 1);
+        CHECK(!g3d::SkinnedMesh3D::create(r, model, {[](const auto&) { return false; }, nullptr}));
+        m_skinPipelines = g3d::SkinnedPipelines3D::create(r, *m_mesh);
+        m_skinTarget = RenderTarget::create(r, 64, 48);
+        CHECK(m_skinPipelines.isValid() && m_skinTarget);
+    }
+
+    void renderSkin(Renderer& r) {
+        r.pushRenderTarget(m_skinTarget->getTexture());
+        CHECK(fill(*m_opaque, tint(0, 0, 0)));
+        g3d::Camera3D camera;
+        camera.position = Vector3(0.0f, 0.0f, 0.0f);
+        camera.setPerspective(1.0f, 64.0f / 48.0f, 0.1f, 100.0f);
+        const float half = std::tan(0.5f); // Half the view height at distance 1.
+        g3d::Material3D material;
+        material.emissive = 1e-6f; // Unlit.
+        CHECK(m_mesh->begin(camera, false, true));
+        animation::BonePalette bones{};
+        bones[0] = Matrix4x4::identity();
+        const auto world = Matrix4x4::createTranslation(0, 0, -1) *
+                           Matrix4x4::createScale(half * 64 / 48, half, 1.0f);
+        m_skin->draw(*m_mesh, m_skinPipelines, world, bones, material);
+        bones[0] = Matrix4x4::createTranslation(0, 0.9f, 0); // Up, above the first ones.
+        m_skinPart->draw(*m_mesh, m_skinPipelines, world, bones, material);
+        m_mesh->end();
+        r.popRenderTarget();
+    }
+
     bool fill(FullscreenPass& pass, const Params& p) {
         return pass.draw({m_gray, m_gray, m_gray, m_gray}, &p, sizeof(p));
     }
@@ -302,7 +386,9 @@ private:
     std::unique_ptr<g3d::MeshRenderer3D> m_mesh;
     std::shared_ptr<g3d::Mesh3D> m_cube;
     std::array<std::shared_ptr<RenderTarget>, 5> m_depth;
-    std::shared_ptr<RenderTarget> m_smallDepth;
+    std::shared_ptr<RenderTarget> m_smallDepth, m_skinTarget;
+    std::shared_ptr<g3d::SkinnedMesh3D> m_skin, m_skinPart;
+    g3d::SkinnedPipelines3D m_skinPipelines;
 };
 
 bool gpuAvailable(const char* videoDriver) {

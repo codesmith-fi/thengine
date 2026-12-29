@@ -11,6 +11,7 @@
 #include <string_view>
 #include "IKDemo.h"
 #include "FishDemo.h"
+#include "RobotDemo.h"
 #include "TurretDemo.h"
 #include "GearGraph.h"
 
@@ -26,6 +27,7 @@ class AnimBox final : public Game {
     int scene = 0;
     demo::TurretDemo turret;
     std::unique_ptr<demo::FishDemo> fish;
+    std::unique_ptr<demo::RobotDemo> robot;
     float motion = 0;
     Camera3D camera;
     std::unique_ptr<MeshRenderer3D> meshes;
@@ -47,12 +49,18 @@ public:
             fish.reset();
             if (scene == 3) scene = 0;
         }
+        robot = std::make_unique<demo::RobotDemo>(getRenderer(), *meshes);
+        if (!robot->ready()) {
+            robot.reset();
+            if (scene == 5) scene = 0;
+        }
     }
 
     bool onUpdate(float dt) override {
         if (Input::isKeyJustPressed(Key::Tab)) {
-            scene = (scene + 1) % 5;
+            scene = (scene + 1) % 6;
             if (scene == 3 && !fish) scene = 4;
+            if (scene == 5 && !robot) scene = 0;
         }
         if (Input::isKeyJustPressed(Key::G)) {
             if (scene == 4) turret.reverse();
@@ -63,6 +71,7 @@ public:
         gear.setParameter(0, deploy);
         gear.advance(dt);
         if (scene == 3 && !gear.paused) fish->advance(dt);
+        if (scene == 5 && !gear.paused) robot->advance(dt);
         if (!gear.paused) motion += dt;
         elapsed += dt;
         return !Input::isKeyJustPressed(Key::Escape);
@@ -93,6 +102,11 @@ public:
             meshes->end();
             return;
         }
+        if (scene == 5) {
+            robot->draw(*meshes);
+            meshes->end();
+            return;
+        }
         if (scene != 0) {
             auto primitive = [&](bool ball, const M& frame, Vector3 size, Color color) {
                 draw(ball ? *sphere : *cube, frame, size, color);
@@ -114,6 +128,7 @@ public:
     }
 
     void onReleaseContent() override {
+        robot.reset();
         fish.reset();
         sphere.reset();
         cube.reset();
@@ -124,5 +139,5 @@ public:
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
-    return AnimBox(mode == "--legs" ? 1 : mode == "--arm" ? 2 : mode == "--fish" ? 3 : mode == "--turret" ? 4 : 0).run();
+    return AnimBox(mode == "--legs" ? 1 : mode == "--arm" ? 2 : mode == "--fish" ? 3 : mode == "--turret" ? 4 : mode == "--robot" ? 5 : 0).run();
 }

@@ -10,6 +10,7 @@
 #include <SDL3/SDL_surface.h>
 #include <SDL3_image/SDL_image.h>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -18,6 +19,10 @@ namespace thengine {
 Texture::Texture(std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
 
 Texture::~Texture() {
+    if (m_impl && m_impl->device && m_impl->sampler) {
+        SDL_ReleaseGPUSampler(m_impl->device, m_impl->sampler);
+        m_impl->sampler = nullptr;
+    }
     if (m_impl && m_impl->device && m_impl->texture) {
         SDL_ReleaseGPUTexture(m_impl->device, m_impl->texture);
         m_impl->texture = nullptr;
@@ -203,6 +208,56 @@ std::shared_ptr<Texture> Texture::createFromRGBA(Renderer& renderer,
                                                  int width,
                                                  int height,
                                                  const std::string& path) {
+    return createFromPixels(renderer, pixels, width, height, path, false);
+}
+
+std::shared_ptr<Texture> Texture::createFromImage(Renderer& renderer,
+                                                  const std::uint8_t* bytes,
+                                                  std::size_t size,
+                                                  const ImageTextureOptions& options,
+                                                  const std::string& name) {
+    SDL_IOStream* io = bytes && size > 0 ? SDL_IOFromConstMem(bytes, size) : nullptr;
+    SDL_Surface* decoded = io ? IMG_Load_IO(io, true) : nullptr;
+    SDL_Surface* surface = decoded ? SDL_ConvertSurface(decoded, SDL_PIXELFORMAT_RGBA32) : nullptr;
+    SDL_DestroySurface(decoded);
+    if (!surface) {
+        LOG_ERROR() << "Failed to decode image: " << name << ", error: " << SDL_GetError();
+        return nullptr;
+    }
+    // Rows can be padded; the upload expects them packed.
+    const std::size_t row = static_cast<std::size_t>(surface->w) * 4u;
+    std::vector<std::uint8_t> pixels(row * static_cast<std::size_t>(surface->h));
+    for (int y = 0; y < surface->h; ++y) {
+        std::memcpy(pixels.data() + row * static_cast<std::size_t>(y),
+                    static_cast<const std::uint8_t*>(surface->pixels) + surface->pitch * y, row);
+    }
+    auto texture = createFromPixels(renderer, pixels.data(), surface->w, surface->h, name, options.mipmaps);
+    SDL_DestroySurface(surface);
+    if (!texture) {
+        return nullptr;
+    }
+
+    SDL_GPUSamplerCreateInfo info = {};
+    info.min_filter = info.mag_filter = options.linearFilter ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+    info.mipmap_mode = options.linearFilter ? SDL_GPU_SAMPLERMIPMAPMODE_LINEAR : SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    info.address_mode_u = info.address_mode_v = info.address_mode_w =
+        options.repeat ? SDL_GPU_SAMPLERADDRESSMODE_REPEAT : SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.max_lod = 1000.0f;
+    texture->m_impl->linearFilter = options.linearFilter;
+    texture->m_impl->sampler = SDL_CreateGPUSampler(texture->m_impl->device, &info);
+    if (!texture->m_impl->sampler) {
+        LOG_ERROR() << "Failed to create sampler for: " << name << ", error: " << SDL_GetError();
+        return nullptr;
+    }
+    return texture;
+}
+
+std::shared_ptr<Texture> Texture::createFromPixels(Renderer& renderer,
+                                                   const std::uint8_t* pixels,
+                                                   int width,
+                                                   int height,
+                                                   const std::string& path,
+                                                   bool mipmaps) {
     if (!renderer.m_impl || !renderer.m_impl->device) {
         LOG_ERROR() << "GPU Device is null in Renderer.";
         return nullptr;
@@ -221,6 +276,12 @@ std::shared_ptr<Texture> Texture::createFromRGBA(Renderer& renderer,
     textureInfo.height = height;
     textureInfo.layer_count_or_depth = 1;
     textureInfo.num_levels = 1;
+    if (mipmaps) {
+        textureInfo.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; // needed to generate the levels
+        while ((std::max(width, height) >> textureInfo.num_levels) > 0) {
+            ++textureInfo.num_levels;
+        }
+    }
 
     SDL_GPUTexture* gpuTexture = SDL_CreateGPUTexture(device, &textureInfo);
     if (!gpuTexture) {
@@ -275,6 +336,9 @@ std::shared_ptr<Texture> Texture::createFromRGBA(Renderer& renderer,
     SDL_UploadToGPUTexture(copyPass, &transferInfo, &region, false);
 
     SDL_EndGPUCopyPass(copyPass);
+    if (textureInfo.num_levels > 1) {
+        SDL_GenerateMipmapsForGPUTexture(cmdBuf, gpuTexture);
+    }
     SDL_SubmitGPUCommandBuffer(cmdBuf);
     SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
 

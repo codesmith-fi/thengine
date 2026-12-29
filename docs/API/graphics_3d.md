@@ -36,6 +36,7 @@ Back to: [API Index](README.md)
 | `MeshRenderer3D` | `thengine/graphics3d/MeshRenderer3D.h` | `Current` | Isolated GPU 3D renderer with sorted draw queue, instancing, and Reversed-Z depth. |
 | `Pipeline3D`, `PipelineOptions3D` | `thengine/graphics3d/MeshRenderer3D.h` | `Current` | RAII 3D graphics pipeline and state options (`CullMode3D`, `PrimitiveTopology3D`, `DepthCompareOp3D`, `BlendMode`, `instanced`). |
 | `StarLight3D`, `Material3D` | `thengine/graphics3d/MeshRenderer3D.h` | `Current` | Primary + optional binary companion stellar light + sky bounce (`StarLight3D`) and surface material (`Material3D`). |
+| `SkinnedMesh3D`, `SkinnedPipelines3D` | `thengine/graphics3d/SkinnedMesh3D.h` | `Current` | Uploads and draws a `SkinnedModel` with its parts and base colour textures. See [RigidAnimation.md](../RigidAnimation.md). |
 | `Light3D`, `LightFrame3D`, `LightType3D` | `thengine/graphics3d/Light3D.h` | `Current` | Dynamic POD lights (`Global`, `Point`, `Cone`, up to `kMaxLights3D = 8`). |
 | `InstanceBatch3D`, `MeshInstance3D`, `MeshInstanceGPU` | `thengine/graphics3d/InstanceBatch3D.h` | `Current` | Zero-alloc instance packer (`kMaxMeshInstances3D = 1024`, 80 B/instance in GPU slot 1). |
 
