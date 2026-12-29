@@ -123,6 +123,7 @@ if [[ -n "$SDL_PREFIX" && -d "${SDL_PREFIX}/bin" ]]; then
         if [[ -f "${SDL_PREFIX}/bin/${dll}" ]]; then
             cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/sandbox/" 2>/dev/null || true
             cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/vectorbox/" 2>/dev/null || true
+            cp -u "${SDL_PREFIX}/bin/${dll}" "${BUILD_DIR}/linkotahti/" 2>/dev/null || true
         fi
     done
 fi
@@ -132,3 +133,4 @@ echo "Windows ${BUILD_TYPE} build complete:"
 echo "  Engine:    ${BUILD_DIR}/engine/libthengine.a"
 echo "  Sandbox:   ${BUILD_DIR}/sandbox/sandbox.exe"
 echo "  Vectorbox: ${BUILD_DIR}/vectorbox/vectorbox.exe"
+echo "  Linkotähti: ${BUILD_DIR}/linkotahti/linkotahti.exe"

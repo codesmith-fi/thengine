@@ -22,6 +22,12 @@ option(THENGINE_PREFER_SDL_STATIC "Link against SDL3::SDL3-static and SDL3_image
 option(BUILD_ENGINE "Build thengine static library" ON)
 option(BUILD_SANDBOX "Build sandbox executable" ON)
 option(BUILD_VECTORBOX "Build vectorbox executable" ON)
+# The demo game is for this repository only: off when a game pulls thengine in.
+set(_thengine_top_level OFF)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(_thengine_top_level ON)
+endif()
+option(BUILD_LINKOTAHTI "Build the Linkotähti demo game" ${_thengine_top_level})
 
 # Opt-in: PAK mode makes the engine loaders read only from paks/*.pak, so a game
 # must pack its assets (thengine_add_asset_packs) before turning it on.
@@ -53,7 +59,7 @@ set(BUILD_TESTING ${THENGINE_BUILD_TESTS})
 # subdirectory tests for all enabled targets.
 include(CTest)
 
-if((BUILD_SANDBOX OR BUILD_VECTORBOX) AND NOT BUILD_ENGINE)
+if((BUILD_SANDBOX OR BUILD_VECTORBOX OR BUILD_LINKOTAHTI) AND NOT BUILD_ENGINE)
     message(FATAL_ERROR
         "BUILD_ENGINE=OFF but a target is ON: link requires thengine. "
         "Set BUILD_ENGINE=ON or disable dependent targets.")
@@ -91,4 +97,7 @@ if(BUILD_SANDBOX)
 endif()
 if(BUILD_VECTORBOX)
     add_subdirectory(vectorbox)
+endif()
+if(BUILD_LINKOTAHTI)
+    add_subdirectory(linkotahti)
 endif()

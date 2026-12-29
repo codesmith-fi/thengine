@@ -142,6 +142,10 @@ The release build has `paks/` and `licenses/` next to the executable and no `ass
 
 ---
 
+For a complete game in this repository, see [`linkotahti/`](../linkotahti/README.md).
+
+---
+
 ## 1. Archive Format (`THPK v1`)
 
 - **Fixed 36-byte little-endian header**: magic `"THPK"`, version `1`, flags (`0`, reserved for optional future signing), `entryCount`, `indexOffset`, `indexSize`, and `indexCrc32`.
