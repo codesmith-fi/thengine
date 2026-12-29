@@ -53,22 +53,22 @@ function(thengine_add_asset_packs)
         list(APPEND _cmd --base-dir "${ARG_BASE_DIR}")
     endif()
 
-    if(_packer_dep)
-        add_dependencies(${ARG_TARGET} ${_packer_dep})
+    set(_clean "")
+    if(ARG_CLEAN_LOOSE_ASSETS)
+        set(_clean COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:${ARG_TARGET}>/assets")
     endif()
 
-    if(ARG_CLEAN_LOOSE_ASSETS)
-        add_custom_command(TARGET ${ARG_TARGET} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:${ARG_TARGET}>/assets"
-            COMMAND ${_cmd}
-            COMMENT "Packing ${ARG_TARGET} assets (profile=${ARG_PROFILE}) into ${ARG_OUTPUT_DIR}"
-            VERBATIM
-        )
-    else()
-        add_custom_command(TARGET ${ARG_TARGET} POST_BUILD
-            COMMAND ${_cmd}
-            COMMENT "Packing ${ARG_TARGET} assets (profile=${ARG_PROFILE}) into ${ARG_OUTPUT_DIR}"
-            VERBATIM
-        )
+    # A target of its own, not POST_BUILD: POST_BUILD runs only when the game
+    # relinks, so an edited asset would leave the old packs in place.
+    set(_pack_target ${ARG_TARGET}_asset_packs)
+    add_custom_target(${_pack_target}
+        ${_clean}
+        COMMAND ${_cmd}
+        COMMENT "Packing ${ARG_TARGET} assets (profile=${ARG_PROFILE}) into ${ARG_OUTPUT_DIR}"
+        VERBATIM
+    )
+    if(_packer_dep)
+        add_dependencies(${_pack_target} ${_packer_dep})
     endif()
+    add_dependencies(${ARG_TARGET} ${_pack_target})
 endfunction()

@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -382,7 +383,14 @@ int runManifestPack(const std::string& manifestPath,
     }
 
     // Assign each catalog entry to the first matching pack (prevents accidental duplicates).
-    std::map<std::string, bool> assigned;
+    struct PackPlan {
+        std::string name;
+        CompressionPolicy policy;
+        bool allowEmpty;
+        PakWriter writer;
+    };
+    std::vector<PackPlan> plans;
+    std::set<std::string> assigned;
     for (const auto& packDef : doc["packs"]) {
         const std::string packName = packDef.at("name").get<std::string>();
         CompressionPolicy packPolicy = defaultPolicy;
@@ -396,46 +404,87 @@ int runManifestPack(const std::string& manifestPath,
             packDef.value("include", std::vector<std::string>{});
         const std::vector<std::string> excludes =
             packDef.value("exclude", std::vector<std::string>{});
-        const bool allowEmpty = packDef.value("allow_empty", true);
 
-        PakWriter writer;
+        PackPlan plan{packName, packPolicy, packDef.value("allow_empty", true), {}};
         std::string err;
         for (const auto& [vpath, cand] : catalog) {
-            if (assigned[vpath]) {
+            if (assigned.count(vpath) != 0 || !matchesAny(includes, vpath) ||
+                matchesAny(excludes, vpath)) {
                 continue;
             }
-            if (!matchesAny(includes, vpath)) {
-                continue;
-            }
-            if (matchesAny(excludes, vpath)) {
-                continue;
-            }
-            if (!writer.addFile(vpath, cand.hostPath, packPolicy, false, &err)) {
+            if (!plan.writer.addFile(vpath, cand.hostPath, packPolicy, false, &err)) {
                 std::cerr << "Error adding '" << vpath << "' to '" << packName << "': " << err
                           << "\n";
                 return 1;
             }
-            assigned[vpath] = true;
+            assigned.insert(vpath);
         }
+        plans.push_back(std::move(plan));
+    }
 
-        if (writer.entryCount() == 0 && !allowEmpty) {
+    // A file no pack takes would only be missed at run time, so it is an error.
+    if (assigned.size() != catalog.size()) {
+        std::cerr << "Error: files that no pack includes (add them to a pack, or to "
+                     "global_exclude or the profile's exclude):\n";
+        for (const auto& [vpath, cand] : catalog) {
+            if (assigned.count(vpath) == 0) {
+                std::cerr << "  " << vpath << "\n";
+            }
+        }
+        return 1;
+    }
+
+    std::set<std::string> written;
+    for (const auto& plan : plans) {
+        if (plan.writer.entryCount() == 0 && !plan.allowEmpty) {
             continue;
         }
 
-        const std::string outPakPath = pathToUtf8(outDirFs / utf8ToPath(packName));
+        const std::string outPakPath = pathToUtf8(outDirFs / utf8ToPath(plan.name));
         PakWriteOptions opts{};
         opts.zstdLevel = zstdLevel;
-        opts.defaultCompression = packPolicy;
+        opts.defaultCompression = plan.policy;
 
+        std::string err;
         PakWriteStats stats{};
-        if (!writer.writeToFile(outPakPath, opts, &stats, &err)) {
+        if (!plan.writer.writeToFile(outPakPath, opts, &stats, &err)) {
             std::cerr << "Error writing '" << outPakPath << "': " << err << "\n";
             return 1;
         }
+        written.insert(plan.name);
 
-        std::cout << "[" << profileName << "] " << packName << ": " << stats.entryCount
+        std::cout << "[" << profileName << "] " << plan.name << ": " << stats.entryCount
                   << " entries (" << stats.compressedEntries << " zstd), "
                   << stats.totalUncompressedBytes << " -> " << stats.archiveBytes << " bytes\n";
+    }
+
+    // The game mounts every *.pak it finds, so remove the packs an earlier run of this
+    // manifest wrote and this one did not. Other files in the directory are not ours.
+    const fs::path recordPath =
+        outDirFs / utf8ToPath("." + pathToUtf8(manifestFs.stem()) + ".packs");
+    {
+        std::ifstream previous(recordPath);
+        std::string name;
+        while (std::getline(previous, name)) {
+            if (name.empty() || written.count(name) != 0) {
+                continue;
+            }
+            fs::remove(outDirFs / utf8ToPath(name), ec);
+            if (ec) {
+                std::cerr << "Error removing stale pack '" << name << "': " << ec.message()
+                          << "\n";
+                return 1;
+            }
+            std::cout << "[" << profileName << "] removed stale " << name << "\n";
+        }
+    }
+    std::ofstream record(recordPath, std::ios::trunc);
+    for (const auto& name : written) {
+        record << name << "\n";
+    }
+    if (!record) {
+        std::cerr << "Error writing pack record: " << pathToUtf8(recordPath) << "\n";
+        return 1;
     }
 
     // Copy readable license files if requested and declared in manifest.

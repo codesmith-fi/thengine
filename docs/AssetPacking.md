@@ -4,7 +4,7 @@
 
 Games keep using their existing `"assets/..."` paths unchanged across loose-file and PAK builds.
 
-**PAK mode is opt-in.** `THENGINE_USE_PAK_ASSETS` is `OFF` by default. A game that packs its assets turns it on: `ON`, or `AUTO` for `PakOnly` in Release builds and loose files in Debug.
+**PAK mode is opt-in.** A game that leaves it off does not fetch or link zstd and does not build the packer. `THENGINE_USE_PAK_ASSETS` is `OFF` by default. A game that packs its assets turns it on: `ON`, or `AUTO` for `PakOnly` in Release builds and loose files in Debug.
 
 ---
 
@@ -96,6 +96,8 @@ else()
     )
 endif()
 ```
+
+Packing runs on every build of the game target, so an edited asset is repacked without a relink. The packer fails when a file from `sources` is in no pack; leave a file out on purpose with `global_exclude` or the profile's `exclude`. It also removes packs that an earlier run of the same manifest wrote and the current one does not (recorded in `paks/.<manifest>.packs`, which need not be shipped).
 
 Build full vs. demo release:
 ```bash

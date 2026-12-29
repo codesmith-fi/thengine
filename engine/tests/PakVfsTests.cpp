@@ -645,6 +645,43 @@ void testAssetPackerCliAndDemoProfile(const fs::path& tmpDir, const fs::path& pa
 
 } // namespace
 
+// Packs left over from an earlier run are removed; a file in no pack is an error.
+void testPackerStaleAndUnmatched(const fs::path& tmpDir, const fs::path& packerExe) {
+    if (packerExe.empty()) {
+        return;
+    }
+    const fs::path dir = tmpDir / "stale";
+    const fs::path out = dir / "out";
+    writeTextFile(dir / "assets/data/a.json", "{}");
+    writeTextFile(dir / "assets/extra/b.txt", "extra");
+    const auto pack = [&](const std::string& packs) {
+        writeTextFile(dir / "m.json",
+                      R"({"sources":[{"root":"assets","prefix":"assets"}],"packs":[)" + packs +
+                          "]}");
+        const std::string q = "\"";
+        std::string cmd = q + packerExe.string() + q + " --manifest " + q +
+                          (dir / "m.json").string() + q + " --output-dir " + q + out.string() + q;
+#ifdef _WIN32
+        cmd = q + cmd + q;
+#endif
+        return std::system(cmd.c_str()) == 0;
+    };
+    const std::string data = R"({"name":"data.pak","include":["assets/data/**"]})";
+    const std::string extra = R"({"name":"extra.pak","include":["assets/extra/**"]})";
+
+    CHECK(pack(data + "," + extra), "pack two packs");
+    CHECK(fs::exists(out / "extra.pak"), "extra.pak written");
+    writeFileRaw(out / "dlc.pak", {1, 2, 3});
+
+    CHECK(!pack(data), "a file in no pack fails the run");
+
+    fs::remove_all(dir / "assets/extra");
+    CHECK(pack(data), "pack without the extra pack");
+    CHECK(!fs::exists(out / "extra.pak"), "stale extra.pak removed");
+    CHECK(fs::exists(out / "data.pak"), "data.pak kept");
+    CHECK(fs::exists(out / "dlc.pak"), "a pack the manifest never wrote is kept");
+}
+
 int main(int argc, char** argv) {
     if (argc < 4) {
         std::cerr << "Usage: " << argv[0]
@@ -670,6 +707,7 @@ int main(int argc, char** argv) {
     testDeterminismAndPriorityOverrides(tmpDir);
     testAllResourceTypesLooseVsPak(tmpDir, pngPath, ttfPath, spvPath, oggPath);
     testAssetPackerCliAndDemoProfile(tmpDir, packerExe);
+    testPackerStaleAndUnmatched(tmpDir, packerExe);
 
     fs::remove_all(tmpDir, ec);
 

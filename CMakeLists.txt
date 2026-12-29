@@ -63,7 +63,18 @@ if(THENGINE_FETCH_SDL)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchSDL.cmake")
 endif()
 
-if(THENGINE_ENABLE_ZSTD AND THENGINE_FETCH_ZSTD)
+# A game that does not use PAK assets gets no new dependency and no extra
+# targets: zstd and the packer are only for PAK builds and for thengine itself.
+set(THENGINE_PAK_TOOLING OFF)
+if(THENGINE_USE_PAK_ASSETS_EFFECTIVE OR CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(THENGINE_PAK_TOOLING ON)
+endif()
+set(THENGINE_ZSTD_ACTIVE OFF)
+if(THENGINE_ENABLE_ZSTD AND THENGINE_PAK_TOOLING)
+    set(THENGINE_ZSTD_ACTIVE ON)
+endif()
+
+if(THENGINE_ZSTD_ACTIVE AND THENGINE_FETCH_ZSTD)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchZstd.cmake")
 endif()
 
@@ -72,7 +83,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ThengineAssets.cmake")
 if(BUILD_ENGINE)
     add_subdirectory(engine)
 endif()
-if(THENGINE_BUILD_TOOLS AND BUILD_ENGINE)
+if(THENGINE_BUILD_TOOLS AND BUILD_ENGINE AND THENGINE_PAK_TOOLING)
     add_subdirectory(tools/asset_packer)
 endif()
 if(BUILD_SANDBOX)
