@@ -50,7 +50,7 @@ const char* Puzzle::hint(int level) {
 }
 
 int Puzzle::par(int level) {
-    static const int pars[kLevelCount] = {2, 3, 3};
+    static const int pars[kLevelCount] = {3, 3, 3};
     return pars[level];
 }
 
@@ -139,6 +139,24 @@ void Puzzle::launch(Throw t) {
     litTime = kLitTime;
     ++throws;
     events.push_back({EventType::Launch, ship});
+}
+
+Preview Puzzle::preview(Throw t) const {
+    Puzzle copy = *this;
+    copy.water.clear();
+    copy.m_pourLeft = 0.0f;
+    copy.m_accumulator = 0.0f;
+    copy.launch(t);
+    Preview result;
+    result.path.push_back(copy.star.position);
+    for (int frame = 0; frame < static_cast<int>(kPreviewTime * 60.0f) && copy.flying; ++frame) {
+        copy.update(1.0f / 60.0f);
+        if (copy.flying) result.path.push_back(copy.star.position);
+    }
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        if (!targets[i].active && copy.targets[i].active) result.lights.push_back(static_cast<int>(i));
+    }
+    return result;
 }
 
 bool Puzzle::solved() const {

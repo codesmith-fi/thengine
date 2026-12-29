@@ -19,11 +19,13 @@ constexpr float kWidth = 1280.0f;
 constexpr float kHeight = 720.0f;
 constexpr float kGravity = 600.0f;
 constexpr float kStarRadius = 18.0f;
-constexpr float kTargetRadius = 24.0f;
+constexpr float kTargetRadius = 34.0f;
 constexpr float kPostRadius = 22.0f;
 constexpr float kMinSpeed = 300.0f;   // launch speed at power 0
 constexpr float kMaxSpeed = 1300.0f;  // launch speed at power 1
 constexpr float kLitTime = 5.0f;      // how long a thrown star can trigger things
+constexpr float kRecallDelay = 0.5f;  // a double click does not call the star straight back
+constexpr float kPreviewTime = 2.2f;  // how far ahead the aim line looks
 constexpr float kStep = 1.0f / 240.0f;
 constexpr int kRopeNodes = 40;
 constexpr int kLevelCount = 3;
@@ -57,6 +59,12 @@ struct Throw {
     float power = 0.5f; // 0..1
 };
 
+// What a throw would do: where the star goes and which targets it would light.
+struct Preview {
+    std::vector<Vector2> path; // one point for each 1/60 s
+    std::vector<int> lights;   // indices into targets
+};
+
 class Puzzle {
 public:
     explicit Puzzle(int level = 0) { load(level); }
@@ -65,6 +73,9 @@ public:
     void update(float dt);
     void launch(Throw t);
     void recall();
+    [[nodiscard]] bool canRecall() const { return flying && litTime <= kLitTime - kRecallDelay; }
+    // Plays the throw on a copy of the level. Water is left out, so a path through it is a guess.
+    [[nodiscard]] Preview preview(Throw t) const;
 
     [[nodiscard]] static const char* name(int level);
     [[nodiscard]] static const char* hint(int level);

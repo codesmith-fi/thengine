@@ -88,6 +88,21 @@ int main(int argc, char** argv) {
         CHECK(p.solved());
         CHECK(p.throws <= Puzzle::par(level));
     }
+    // The aim line tells the truth about a throw.
+    {
+        Puzzle p(0);
+        const Throw t = Puzzle::solution(0).front();
+        const Preview shown = p.preview(t);
+        CHECK(!shown.lights.empty());
+        CHECK(p.throws == 0 && p.progress() == 0); // looking changes nothing
+        p.launch(t);
+        for (std::size_t i = 1; i < shown.path.size(); ++i) {
+            p.update(kFrame);
+            CHECK((p.star.position - shown.path[i]).length() < 2.0f);
+        }
+        for (int i : shown.lights) CHECK(p.targets[static_cast<std::size_t>(i)].active);
+        CHECK(!p.canRecall() || p.litTime <= kLitTime - kRecallDelay);
+    }
     // Switches light only in order.
     {
         Puzzle p(0);

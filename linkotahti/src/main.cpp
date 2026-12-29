@@ -563,6 +563,7 @@ private:
         clearEffects();
         m_demo = pz::Puzzle::solution(level);
         m_demoStep = 0;
+        m_preview = {};
         m_puzzleClock = m_solvedTime = m_flash = 0.0f;
         m_wait = 1.5f;
         m_screen = Screen::Puzzle;
@@ -592,8 +593,8 @@ private:
         } else {
             aim(dt);
             if (launch) {
-                if (m_puzzle.flying) m_puzzle.recall();
-                else m_puzzle.launch(m_aim);
+                if (m_puzzle.canRecall()) m_puzzle.recall();
+                else if (!m_puzzle.flying) m_puzzle.launch(m_aim);
             }
         }
 
@@ -605,6 +606,7 @@ private:
             m_puzzle.update(kFrame);
             handlePuzzleEvents();
         }
+        m_preview = m_puzzle.flying || m_puzzle.solved() ? pz::Preview{} : m_puzzle.preview(m_aim);
         m_trail.push_back(vec(m_puzzle.star.position));
         if (!m_puzzle.flying) m_trail.clear();
         if (m_trail.size() > 18) m_trail.erase(m_trail.begin());
@@ -633,7 +635,7 @@ private:
         if (mouseMoved(mouse)) {
             const Vec d = mouse - vec(m_puzzle.ship);
             m_aim.angle = std::atan2(d.y, d.x);
-            m_aim.power = (d.length() - 40.0f) / 300.0f;
+            m_aim.power = (d.length() - 40.0f) / 450.0f;
         }
         m_aim.power = std::clamp(m_aim.power, 0.0f, 1.0f);
     }
@@ -709,7 +711,7 @@ private:
         for (const auto& t : p.targets) {
             const te::Color c = t.active ? kCyan : t.armed ? kWhite : te::Color{110, 110, 140};
             const float radius = pz::kTargetRadius;
-            if (t.kind == pz::TargetKind::Float) linkotahti::drawRing(b, t.pos, 30.0f, 3.0f, c);
+            if (t.kind == pz::TargetKind::Float) linkotahti::drawRing(b, t.pos, radius + 6.0f, 3.0f, c);
             linkotahti::drawRing(b, t.pos, radius + (t.active ? 3.0f * std::sin(m_time * 6.0f) : 0.0f), 3.0f, c);
             linkotahti::drawGlenz(b, t.pos, radius * 0.7f, t.kind == pz::TargetKind::Valve ? 0.6f : 1.0f,
                                   t.active ? m_time * 2.0f : m_time * 0.4f, c, t.active ? kWhite : c);
@@ -726,14 +728,15 @@ private:
         // The ship sits under the waiting star, so it is drawn on top and larger.
         drawShip(vec(p.ship), m_aim.angle, p.flying ? 17.0f : 28.0f, p.flying ? kShipColor : kWhite);
 
-        if (!p.flying && !p.solved()) { // the first moment of the throw
-            const float speed = pz::kMinSpeed + m_aim.power * (pz::kMaxSpeed - pz::kMinSpeed);
-            const Vec v{std::cos(m_aim.angle) * speed, std::sin(m_aim.angle) * speed};
-            for (int i = 1; i <= 14; ++i) {
-                const float t = i * 0.022f;
-                const Vec at = vec(p.ship) + v * t + Vec{0, 0.5f * pz::kGravity * t * t};
-                b.fillCircle(v2(at), 3.5f - i * 0.15f, fade(kGold, 1.0f - i / 16.0f), 8);
-            }
+        // Where this throw would go, and what it would light.
+        const auto& path = m_preview.path;
+        for (std::size_t i = 4; i < path.size(); i += 4) {
+            const float k = 1.0f - static_cast<float>(i) / (pz::kPreviewTime * 60.0f);
+            b.fillCircle(path[i], 2.0f + 2.0f * k, fade(kGold, 0.25f + 0.65f * k), 8);
+        }
+        for (int i : m_preview.lights) {
+            const Vector2 at = p.targets[static_cast<std::size_t>(i)].pos;
+            linkotahti::drawRing(b, at, pz::kTargetRadius + 9.0f + 2.0f * std::sin(m_time * 9.0f), 4.0f, kGold);
         }
     }
 
@@ -745,7 +748,7 @@ private:
              {cx, 30}, 1.0f, kGold);
         text(m_font, pz::Puzzle::hint(p.level), {cx, 64}, 0.8f, kDim);
         for (const auto& t : p.targets)
-            if (t.order > 0 && !t.active) text(m_font, std::to_string(t.order), {t.pos.x, t.pos.y - 44}, 1.0f, kWhite);
+            if (t.order > 0 && !t.active) text(m_font, std::to_string(t.order), {t.pos.x - 58, t.pos.y}, 1.0f, kWhite);
         text(m_font, "Tähtää: hiiri / nuolet (Shift tarkka)   Heitä tai kelaa: klikkaus / välilyönti / A   R alusta   Esc valikko",
              {cx, 700}, 0.65f, kDim);
         if (p.solved()) {
@@ -778,6 +781,7 @@ private:
     std::map<int, te::SoftBody2D> m_jellies; // one for each arcade enemy, by id
     pz::Puzzle m_puzzle;
     pz::Throw m_aim{-0.8f, 0.6f};
+    pz::Preview m_preview;
     std::vector<pz::Throw> m_demo;
     std::size_t m_demoStep = 0;
     Vec m_lastMouse;

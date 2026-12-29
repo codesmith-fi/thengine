@@ -37,6 +37,9 @@ In the puzzle mode:
 | Restart level | R | B |
 | To menu | Esc, Q | Start, Back |
 
+The dotted line shows the first two seconds of the throw, and a gold ring marks what it would
+light.
+
 Levels are in `src/Puzzle.cpp`. After changing one, run
 `thengine_linkotahti_puzzle_tests --solve` to search for throws that solve it, and put them in
 `Puzzle::solution`.
