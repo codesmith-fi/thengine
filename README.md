@@ -1,5 +1,9 @@
 # thengine
 
+<p align="center">
+  <img src="assets/thengine_logo_slogan.png" width="460" alt="thengine — Accidentally I just engine! It started with landing gear.">
+</p>
+
 A modern, cross-platform **C++20** 2D/3D game engine built on top of **SDL3** (`SDL_GPU`), designed for high-frame-rate rendering, clean architecture, and minimal external dependencies.
 
 The only external dependencies are **SDL3** and **SDL3_image** — audio decoding (`stb_vorbis`), font rasterization (`stb_truetype`), and JSON (`nlohmann/json`) are self-contained.
