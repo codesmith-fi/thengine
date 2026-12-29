@@ -8,6 +8,8 @@
 #include "thengine/graphics3d/Primitives3D.h"
 #include <cmath>
 #include <utility>
+#include <string_view>
+#include "IKDemo.h"
 
 namespace {
 using namespace thengine;
@@ -30,11 +32,13 @@ std::shared_ptr<const RigidClip> landingGear() {
 class AnimBox final : public Game {
     RigidPlayer gear{landingGear()};
     float elapsed = 0;
+    int scene = 0;
+    float motion = 0;
     Camera3D camera;
     std::unique_ptr<MeshRenderer3D> meshes;
     std::shared_ptr<Mesh3D> cube, sphere;
 public:
-    AnimBox() : Game("AnimBox | G reverse | Space pause | Esc quit", 1100, 720) {}
+    explicit AnimBox(int initial) : Game("AnimBox | Tab scene | G reverse | Space pause | Esc quit", 1100, 720), scene(initial) {}
 
     void onLoadContent() override {
         meshes = std::make_unique<MeshRenderer3D>(getRenderer());
@@ -48,9 +52,11 @@ public:
     }
 
     bool onUpdate(float dt) override {
+        if (Input::isKeyJustPressed(Key::Tab)) scene = (scene + 1) % 3;
         if (Input::isKeyJustPressed(Key::G)) gear.speed *= -1;
         if (Input::isKeyJustPressed(Key::Space)) gear.paused = !gear.paused;
         gear.advance(dt);
+        if (!gear.paused) motion += dt;
         elapsed += dt;
         return !Input::isKeyJustPressed(Key::Escape);
     }
@@ -75,6 +81,13 @@ public:
             mat.baseColor = color;
             meshes->drawMesh(mesh, frame * M::createScale(size.x, size.y, size.z), mat);
         };
+        if (scene != 0) {
+            demo::renderIK(scene, motion, [&](bool ball, const M& frame, Vector3 size, Color color) {
+                draw(ball ? *sphere : *cube, frame, size, color);
+            });
+            meshes->end();
+            return;
+        }
         draw(*cube, body * M::createTranslation(0, 0.22f, 0), {3.6f, 0.44f, 1}, {64, 125, 185, 255});
         draw(*cube, parts[0], {0.19f, 1, 0.22f}, {240, 150, 45, 255});
         draw(*cube, parts[1], {0.14f, 1, 0.17f}, {190, 213, 230, 255});
@@ -94,4 +107,7 @@ public:
 };
 }
 
-int main() { return AnimBox{}.run(); }
+int main(int argc, char** argv) {
+    const std::string_view mode = argc > 1 ? argv[1] : "";
+    return AnimBox(mode == "--legs" ? 1 : mode == "--arm" ? 2 : 0).run();
+}

@@ -49,3 +49,25 @@ For procedural motion, edit player.local() after advance and before resolve.
 Sampling overwrites those edits. Alternatively call clip->resolve(local, world,
 root) directly with one pose and one output matrix per part. Player spans borrow
 the player's buffers and the next evaluation updates their contents.
+
+## Inverse kinematics
+
+Tab cycles through the original gear, slope contact (--legs) and a tracking
+arm (--arm). Space freezes motion. G reverses the original gear only.
+
+Include `thengine/animation/InverseKinematics.h`. After sampling the pose,
+supply joint centers in a common coordinate frame, including the end effector.
+Use separate, non-overlapping input and output buffers of the same size.
+The first point stays fixed. Use finite inputs and links longer than 1e-6.
+The return value is the remaining target distance in scene units.
+
+- solveTwoBone uses three points. Set pole to a direction towards the desired elbow.
+- solveFabrik uses repeated backward and forward passes. The pole starts the
+  bend when the chain is collinear. Iterations cap the work even for unreachable
+  goals. Tolerance applies before blending.
+- Set weight between zero (unchanged input) and one (full solution).
+  Optional maxBend contains one angle in radians per interior joint, from
+  zero (straight) to pi (unrestricted). These are cone limits, not hinge axes.
+
+The caller maps solved segments to mesh orientations and uses the terrain normal
+for the contact pad. See animbox/src/IKDemo.h for both examples.
