@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Writes a .wgsl next to every GLSL shader, for the WebGPU (web) build.
+"""Writes a .wgsl for every GLSL shader, for the WebGPU (web) build.
+
+The output goes to the assets_web folder beside assets, so native builds and
+their PAK manifests never see it.
 
 WebGPU has no combined image samplers, and SDL_GPU expects the texture of
 sampler slot N at binding 2N and its sampler at 2N+1. Each `sampler2D` is split
@@ -29,12 +32,12 @@ def split(match):
             f"#define {name} {kind}({name}_texture, {name}_sampler)")
 
 
-def convert(source, scratch):
+def convert(source, out, scratch):
     text = SAMPLER.sub(split, source.read_text())
     glsl = scratch / source.name
     glsl.write_text(text)
     spv = scratch / (source.name + ".spv")
-    out = source.with_name(source.name + ".wgsl")
+    out.parent.mkdir(parents=True, exist_ok=True)
     for command in (["glslangValidator", "-V", str(glsl), "-o", str(spv)],
                     [NAGA, "--keep-coordinate-space", str(spv), str(out)]):
         result = subprocess.run(command, capture_output=True, text=True)
@@ -55,7 +58,10 @@ def main():
         for folder in folders:
             for source in sorted(folder.rglob("*")):
                 if source.suffix in (".vert", ".frag"):
-                    ok = convert(source, pathlib.Path(temp)) and ok
+                    assets = next(p for p in source.parents if p.name == "assets")
+                    out = assets.with_name("assets_web") / source.relative_to(assets)
+                    out = out.with_name(source.name + ".wgsl")
+                    ok = convert(source, out, pathlib.Path(temp)) and ok
     return 0 if ok else 1
 
 

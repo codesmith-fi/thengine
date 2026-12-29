@@ -9,7 +9,8 @@ else()
     target_compile_options(linkotahti PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-if(THENGINE_USE_PAK_ASSETS_EFFECTIVE)
+# The web build packs loose files into its page; PAK mode is for native builds.
+if(THENGINE_USE_PAK_ASSETS_EFFECTIVE AND NOT EMSCRIPTEN)
     thengine_add_asset_packs(
         TARGET linkotahti
         MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/assets_manifest.json"
@@ -30,6 +31,16 @@ else()
         VERBATIM
     )
     add_dependencies(linkotahti linkotahti_assets)
+    if(EMSCRIPTEN)
+        add_custom_command(TARGET linkotahti_assets POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${CMAKE_CURRENT_SOURCE_DIR}/../engine/assets_web
+                $<TARGET_FILE_DIR:linkotahti>/assets
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${CMAKE_CURRENT_SOURCE_DIR}/assets_web
+                $<TARGET_FILE_DIR:linkotahti>/assets
+            VERBATIM)
+    endif()
 endif()
 
 if(EMSCRIPTEN)
