@@ -71,3 +71,40 @@ The return value is the remaining target distance in scene units.
 
 The caller maps solved segments to mesh orientations and uses the terrain normal
 for the contact pad. See animbox/src/IKDemo.h for both examples.
+
+## Skinned glTF models (TASK-284)
+
+Run `./build/animbox/animbox --fish` or press Tab three times. The upper
+cyan fish plays Cruise (2 seconds), the orange fish plays Sprint (0.8 seconds).
+Space pauses both. This scene requires Vulkan and skinned.vert.spv. A DXIL
+variant is not supplied yet. The other three scenes remain available without it.
+
+See animbox/src/FishDemo.h for setup and drawing. Load once with
+`animation::loadSkinnedModel("assets/models/fish.gltf")`. This uses the global
+VFS by default, or accepts an explicit VFS. Package the relative buffer beside
+the model. Include both files and the shader binaries in the asset manifest.
+
+* One indexed triangle primitive, one mesh instance and one skin. Up to 4096
+  TRS nodes, 64 joints, four influences per vertex. Node IDs are reordered
+  parent first internally. The mesh placement comes from the joint hierarchy
+  and inverse bind matrices. Apply the instance transform separately.
+* glTF 2.0 JSON with one relative external binary buffer, or GLB 2.0 with
+  JSON and BIN chunks. Use simple relative paths without percent escapes.
+  No data URIs, sparse accessors, required extensions or morph targets.
+* FLOAT POSITION, NORMAL, WEIGHTS_0, unsigned byte/short JOINTS_0 and
+  unsigned byte/short/int indices. Weights are normalized on import.
+  Only baseColorFactor is read from the material. Textures and other
+  material properties are ignored. FishDemo overrides the tint per instance.
+* LINEAR translation, rotation and scale channels. Use unique clip names.
+  Unnamed clips receive generated names. @rest is reserved for the node rest pose.
+  Use one RigidPlayer per instance, call advance and resolve, then compute
+  the palette from the resolved nodes with SkinnedModel::palette.
+* Upload the mesh once. The skinned vertex shader interprets localPos.x
+  as a packed 24-bit integer and the color channels as weights. Use the
+  skinned pipeline only. Vertex uniform slot 2 holds 64 column-major matrices
+  (4096 bytes). The renderer snapshots each palette when drawing. Animated
+  bounds can exceed rest bounds, so this example disables frustum culling.
+
+Run `ctest --test-dir build -R skin` for the CPU import and pose tests.
+To validate a packaged AnimBox build, run
+`build/engine/thengine_skin_tests animbox/assets build/animbox/paks/core.pak`.

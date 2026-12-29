@@ -3,6 +3,7 @@
   "default_compression": "auto",
   "zstd_level": 6,
   "sources": [
+    {"root": "assets", "prefix": "assets", "allow_override": false},
     {
       "root": "../engine/assets",
       "prefix": "assets",
@@ -51,6 +52,7 @@
         "assets/shaders/**/*.spv",
         "assets/shaders/**/*.dxil",
         "assets/shaders/**/*.msl",
+        "assets/models/**",
         "assets/fonts/**",
         "assets/data/**"
       ]

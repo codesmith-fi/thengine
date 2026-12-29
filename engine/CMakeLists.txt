@@ -64,6 +64,7 @@ set(THENGINE_SOURCES
     src/input/Input.cpp
     src/animation/RigidAnimation.cpp
     src/animation/InverseKinematics.cpp
+    src/animation/SkinnedModel.cpp
     src/math/Matrix4x4.cpp
     src/math/Quaternion.cpp
     src/math/Vector3.cpp
@@ -205,6 +206,11 @@ if(BUILD_TESTING)
     target_link_libraries(thengine_font_atlas_tests PRIVATE thengine)
     add_test(NAME thengine_font_atlas_tests COMMAND thengine_font_atlas_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/assets/fonts/DejaVuSansMono.ttf")
+
+    add_executable(thengine_skin_tests tests/SkinnedModelTests.cpp)
+    target_link_libraries(thengine_skin_tests PRIVATE thengine)
+    target_compile_features(thengine_skin_tests PRIVATE cxx_std_20)
+    add_test(NAME thengine_skin_tests COMMAND thengine_skin_tests "${CMAKE_CURRENT_SOURCE_DIR}/../animbox/assets")
 
     add_executable(thengine_ik_tests tests/IKTests.cpp)
     target_link_libraries(thengine_ik_tests PRIVATE thengine)
