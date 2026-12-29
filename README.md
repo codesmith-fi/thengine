@@ -37,7 +37,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 ## Included Applications
 
 - **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers, plus a post-processing example (`TAB`): a 3D scene rendered offscreen and drawn through a vignette `FullscreenPass`.
-- **`linkotahti`** — a small arcade game: the demo and test project for PAK assets and streamed music ([README](linkotahti/README.md)).
+- **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics ([README](linkotahti/README.md)).
 - **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
 
 ---
@@ -48,7 +48,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 thengine/
 ├── engine/         # Core static library (libthengine.a), shaders, and unit tests
 ├── sandbox/        # 2D sandbox test application
-├── linkotahti/     # Demo game (PAK assets, audio, input)
+├── linkotahti/     # Demo game (PAK assets, audio, input, vectors, physics)
 ├── vectorbox/      # Vector graphics & physics playground
 ├── cmake/          # Cross-compilation toolchain files (MinGW-w64)
 ├── docs/           # Architecture and performance guidelines

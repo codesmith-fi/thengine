@@ -29,6 +29,7 @@ enum class Kind { Drifter, Dasher, Shell };
 
 struct Enemy {
     Kind kind = Kind::Drifter;
+    int id = 0; // stays the same while the enemy lives
     Vec pos, vel;
     int hp = 1;
     float spawnTime = 1.0f; // warning ring before it appears
@@ -77,6 +78,7 @@ private:
 
     std::mt19937 m_rng;
     float m_nextWave = 1.0f;
+    int m_nextId = 0;
 };
 
 } // namespace linkotahti

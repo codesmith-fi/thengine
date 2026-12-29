@@ -1,5 +1,5 @@
 # Linkotähti: demo game, and a test project for PAK assets and streamed music.
-add_executable(linkotahti src/main.cpp src/World.cpp)
+add_executable(linkotahti src/main.cpp src/World.cpp src/Puzzle.cpp src/Vectors.cpp)
 target_link_libraries(linkotahti PRIVATE thengine::thengine)
 target_compile_features(linkotahti PRIVATE cxx_std_20)
 
@@ -38,4 +38,12 @@ if(BUILD_TESTING)
     target_include_directories(thengine_linkotahti_tests PRIVATE src)
     target_compile_features(thengine_linkotahti_tests PRIVATE cxx_std_20)
     add_test(NAME thengine_linkotahti_tests COMMAND thengine_linkotahti_tests)
+
+    # Puzzle rules on the engine's physics; no window.
+    add_executable(thengine_linkotahti_puzzle_tests tests/PuzzleTests.cpp src/Puzzle.cpp)
+    target_include_directories(thengine_linkotahti_puzzle_tests PRIVATE src)
+    find_package(Threads REQUIRED)
+    target_link_libraries(thengine_linkotahti_puzzle_tests PRIVATE thengine::thengine Threads::Threads)
+    target_compile_features(thengine_linkotahti_puzzle_tests PRIVATE cxx_std_20)
+    add_test(NAME thengine_linkotahti_puzzle_tests COMMAND thengine_linkotahti_puzzle_tests)
 endif()
