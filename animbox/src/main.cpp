@@ -1,0 +1,97 @@
+#include "thengine/Game.h"
+#include "thengine/Input.h"
+#include "thengine/Renderer.h"
+#include "thengine/animation/RigidAnimation.h"
+#include "thengine/graphics3d/Camera3D.h"
+#include "thengine/graphics3d/Mesh3D.h"
+#include "thengine/graphics3d/MeshRenderer3D.h"
+#include "thengine/graphics3d/Primitives3D.h"
+#include <cmath>
+#include <utility>
+
+namespace {
+using namespace thengine;
+using namespace thengine::animation;
+using namespace thengine::g3d;
+
+std::shared_ptr<const RigidClip> landingGear() {
+    auto angle = [](float radians) { return Quaternion::fromAxisAngle({0, 0, 1}, radians); };
+    Part upper, lower;
+    upper.rest.position = {0, -0.5f, 0};
+    upper.pivot = {0, 0.5f, 0};
+    upper.rotations = {{0, angle(1.48f)}, {2, angle(0.26f)}};
+    lower.parent = 0;
+    lower.rest.position = {0, -1, 0};
+    lower.pivot = upper.pivot;
+    lower.rotations = {{0.35, angle(-2.66f)}, {2, angle(-0.55f)}};
+    return std::make_shared<RigidClip>(2, std::vector<Part>{upper, lower});
+}
+
+class AnimBox final : public Game {
+    RigidPlayer gear{landingGear()};
+    float elapsed = 0;
+    Camera3D camera;
+    std::unique_ptr<MeshRenderer3D> meshes;
+    std::shared_ptr<Mesh3D> cube, sphere;
+public:
+    AnimBox() : Game("AnimBox | G reverse | Space pause | Esc quit", 1100, 720) {}
+
+    void onLoadContent() override {
+        meshes = std::make_unique<MeshRenderer3D>(getRenderer());
+        auto upload = [&](MeshData3D data) {
+            return Mesh3D::create(getRenderer(), std::move(data.vertices), std::move(data.indices));
+        };
+        cube = upload(Primitives3D::createCube(1));
+        sphere = upload(Primitives3D::createIcosphere(3, 0.5f));
+        camera.position = {1.5f, 0.6f, 5};
+        camera.lookAt({0, 0, 0});
+    }
+
+    bool onUpdate(float dt) override {
+        if (Input::isKeyJustPressed(Key::G)) gear.speed *= -1;
+        if (Input::isKeyJustPressed(Key::Space)) gear.paused = !gear.paused;
+        gear.advance(dt);
+        elapsed += dt;
+        return !Input::isKeyJustPressed(Key::Escape);
+    }
+
+    void onRender(float) override {
+        auto& renderer = getRenderer();
+        int w = 0, h = 0;
+        renderer.getActiveTargetPixelSize(w, h);
+        if (!cube || !sphere || w <= 0 || h <= 0) return;
+        renderer.clear(16, 23, 39, 255);
+        camera.setPerspective(0.82f, float(w) / h, 0.1f, 100);
+        StarLight3D light;
+        light.position = {3, 4, 6};
+        meshes->setStarLight(light);
+        if (!meshes->begin(camera)) return;
+        using M = Matrix4x4;
+        const auto body = M::createTranslation(0.45f * std::sin(elapsed), 0.85f, 0)
+                        * M::createRotationZ(0.12f * std::sin(1.4f * elapsed));
+        const auto parts = gear.resolve(body);
+        auto draw = [&](Mesh3D& mesh, const M& frame, Vector3 size, Color color) {
+            Material3D mat;
+            mat.baseColor = color;
+            meshes->drawMesh(mesh, frame * M::createScale(size.x, size.y, size.z), mat);
+        };
+        draw(*cube, body * M::createTranslation(0, 0.22f, 0), {3.6f, 0.44f, 1}, {64, 125, 185, 255});
+        draw(*cube, parts[0], {0.19f, 1, 0.22f}, {240, 150, 45, 255});
+        draw(*cube, parts[1], {0.14f, 1, 0.17f}, {190, 213, 230, 255});
+        for (const auto& part : parts)
+            draw(*sphere, part * M::createTranslation(0, 0.5f, 0), {0.29f, 0.29f, 0.34f}, {95, 106, 122, 255});
+        const auto axle = parts[1] * M::createTranslation(0, -0.5f, 0);
+        draw(*sphere, axle, {0.57f, 0.57f, 0.28f}, {52, 60, 75, 255});
+        draw(*sphere, axle, {0.25f, 0.25f, 0.38f}, {240, 150, 45, 255});
+        meshes->end();
+    }
+
+    void onReleaseContent() override {
+        sphere.reset();
+        cube.reset();
+        meshes.reset();
+    }
+};
+}
+
+int main() { return AnimBox{}.run(); }

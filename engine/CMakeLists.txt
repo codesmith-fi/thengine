@@ -62,6 +62,7 @@ set(THENGINE_SOURCES
     src/graphics3d/Primitives3D.cpp
     src/graphics3d/Starfield3D.cpp
     src/input/Input.cpp
+    src/animation/RigidAnimation.cpp
     src/math/Matrix4x4.cpp
     src/math/Quaternion.cpp
     src/math/Vector3.cpp
@@ -203,6 +204,11 @@ if(BUILD_TESTING)
     target_link_libraries(thengine_font_atlas_tests PRIVATE thengine)
     add_test(NAME thengine_font_atlas_tests COMMAND thengine_font_atlas_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/assets/fonts/DejaVuSansMono.ttf")
+
+    add_executable(thengine_animation_tests tests/RigidAnimationTests.cpp)
+    target_link_libraries(thengine_animation_tests PRIVATE thengine)
+    target_compile_features(thengine_animation_tests PRIVATE cxx_std_20)
+    add_test(NAME thengine_animation_tests COMMAND thengine_animation_tests)
 
     add_executable(thengine_input_tests tests/InputTests.cpp)
     target_link_libraries(thengine_input_tests PRIVATE thengine ${_THENGINE_SDL3_TARGET})
