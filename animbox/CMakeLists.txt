@@ -21,3 +21,17 @@ else()
             $<TARGET_FILE_DIR:animbox>/assets
     )
 endif()
+
+if(BUILD_TESTING)
+    add_executable(animbox_turret_tests tests/TurretTests.cpp)
+    target_link_libraries(animbox_turret_tests PRIVATE thengine::thengine)
+    target_compile_features(animbox_turret_tests PRIVATE cxx_std_20)
+    add_test(NAME animbox_turret_tests COMMAND animbox_turret_tests)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(animbox_gear_tests tests/GearTests.cpp)
+    target_link_libraries(animbox_gear_tests PRIVATE thengine::thengine)
+    target_compile_features(animbox_gear_tests PRIVATE cxx_std_20)
+    add_test(NAME animbox_gear_tests COMMAND animbox_gear_tests)
+endif()

@@ -1,7 +1,7 @@
 #include "thengine/Game.h"
 #include "thengine/Input.h"
 #include "thengine/Renderer.h"
-#include "thengine/animation/RigidAnimation.h"
+#include "thengine/animation/AnimationMachine.h"
 #include "thengine/graphics3d/Camera3D.h"
 #include "thengine/graphics3d/Mesh3D.h"
 #include "thengine/graphics3d/MeshRenderer3D.h"
@@ -11,29 +11,20 @@
 #include <string_view>
 #include "IKDemo.h"
 #include "FishDemo.h"
+#include "TurretDemo.h"
+#include "GearGraph.h"
 
 namespace {
 using namespace thengine;
 using namespace thengine::animation;
 using namespace thengine::g3d;
 
-std::shared_ptr<const RigidClip> landingGear() {
-    auto angle = [](float radians) { return Quaternion::fromAxisAngle({0, 0, 1}, radians); };
-    Part upper, lower;
-    upper.rest.position = {0, -0.5f, 0};
-    upper.pivot = {0, 0.5f, 0};
-    upper.rotations = {{0, angle(1.48f)}, {2, angle(0.26f)}};
-    lower.parent = 0;
-    lower.rest.position = {0, -1, 0};
-    lower.pivot = upper.pivot;
-    lower.rotations = {{0.35, angle(-2.66f)}, {2, angle(-0.55f)}};
-    return std::make_shared<RigidClip>(2, std::vector<Part>{upper, lower});
-}
-
 class AnimBox final : public Game {
-    RigidPlayer gear{landingGear()};
+    AnimationMachine gear{demo::gearGraph()};
+    bool deploy = true;
     float elapsed = 0;
     int scene = 0;
+    demo::TurretDemo turret;
     std::unique_ptr<demo::FishDemo> fish;
     float motion = 0;
     Camera3D camera;
@@ -59,9 +50,17 @@ public:
     }
 
     bool onUpdate(float dt) override {
-        if (Input::isKeyJustPressed(Key::Tab)) scene = (scene + 1) % (fish ? 4 : 3);
-        if (Input::isKeyJustPressed(Key::G)) gear.speed *= -1;
+        if (Input::isKeyJustPressed(Key::Tab)) {
+            scene = (scene + 1) % 5;
+            if (scene == 3 && !fish) scene = 4;
+        }
+        if (Input::isKeyJustPressed(Key::G)) {
+            if (scene == 4) turret.reverse();
+            else if (scene == 0) deploy = !deploy;
+        }
+        if (scene == 4 && !gear.paused) turret.update(dt);
         if (Input::isKeyJustPressed(Key::Space)) gear.paused = !gear.paused;
+        gear.setParameter(0, deploy);
         gear.advance(dt);
         if (scene == 3 && !gear.paused) fish->advance(dt);
         if (!gear.paused) motion += dt;
@@ -95,9 +94,11 @@ public:
             return;
         }
         if (scene != 0) {
-            demo::renderIK(scene, motion, [&](bool ball, const M& frame, Vector3 size, Color color) {
+            auto primitive = [&](bool ball, const M& frame, Vector3 size, Color color) {
                 draw(ball ? *sphere : *cube, frame, size, color);
-            });
+            };
+            if (scene == 4) turret.render(primitive);
+            else demo::renderIK(scene, motion, primitive);
             meshes->end();
             return;
         }
@@ -123,5 +124,5 @@ public:
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
-    return AnimBox(mode == "--legs" ? 1 : mode == "--arm" ? 2 : mode == "--fish" ? 3 : 0).run();
+    return AnimBox(mode == "--legs" ? 1 : mode == "--arm" ? 2 : mode == "--fish" ? 3 : mode == "--turret" ? 4 : 0).run();
 }
