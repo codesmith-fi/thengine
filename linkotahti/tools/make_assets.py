@@ -37,25 +37,7 @@ def solid(dist, glow=0.45, width=0.16):
     return np.maximum(body, halo * edge)
 
 
-def polygon(points):
-    d = np.full(x.shape, -9.0)
-    for i, (ax, ay) in enumerate(points):
-        bx, by = points[(i + 1) % len(points)]
-        nx, ny = by - ay, ax - bx
-        n = np.hypot(nx, ny)
-        d = np.maximum(d, ((x - ax) * nx + (y - ay) * ny) / n)
-    return d
-
-
-# Ship and dasher point along +x.
-png("ship.png", solid(polygon([(0.62, 0), (-0.46, 0.44), (-0.46, -0.44)])))
-png("dasher.png", solid(polygon([(0.66, 0), (-0.20, 0.34), (-0.58, 0), (-0.20, -0.34)])))
-png("drifter.png", solid(np.abs(x) + np.abs(y) - 0.60))
-hexagon = polygon([(0.62 * np.cos(a), 0.62 * np.sin(a)) for a in np.arange(6) * np.pi / 3])
-png("shell.png", solid(hexagon), shade=np.where(np.abs(r - 0.34) < 0.07, 0.35, 1.0))
-png("orb.png", solid(r - 0.52, glow=0.6, width=0.2), shade=np.clip(1.15 - r * 0.5, 0, 1))
 png("dot.png", solid(r - 0.30, glow=0.55, width=0.22))
-png("ring.png", solid(np.abs(r - 0.74) - 0.035, glow=0.5, width=0.07))
 png("glow.png", np.clip(1 - r, 0, 1) ** 2)
 
 

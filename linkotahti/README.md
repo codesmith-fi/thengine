@@ -1,8 +1,13 @@
 # Linkotähti
 
-A small arcade game and the engine's demo and test project for PAK assets, streamed music,
-keyboard, mouse and gamepad input. Swing the orb on its rope through the enemies. The game's
-own texts are in Finnish.
+A small game and the engine's demo and test project for PAK assets, streamed music, keyboard,
+mouse and gamepad input, `VectorBatch`, `PostProcessBloom` and 2D physics. The game's own texts
+are in Finnish. It has two modes:
+
+- **Arcade:** swing the Glenz star on its rope through waves of jellies.
+- **Puzzle:** throw the star from a fixed launcher. The rope catches on posts, a valve fills a
+  tank that lifts a float switch (`ParticleFluid2D`), and jellies (`SoftBody2D`) block the way.
+  Only a thrown star lights switches, and each level has a par of throws.
 
 ```bash
 cmake -S . -B build-linux-release -DCMAKE_BUILD_TYPE=Release
@@ -11,7 +16,8 @@ cmake --build build-linux-release --target linkotahti
 ```
 
 Run from the repository root. Add `-DTHENGINE_USE_PAK_ASSETS=ON` to load from `paks/` instead of
-loose files. `--autoplay` makes the game play itself. The option `BUILD_LINKOTAHTI` is on when
+loose files. `--autoplay` makes the arcade game play itself and `--autoplay-puzzle [level]`
+plays the known puzzle solutions. The option `BUILD_LINKOTAHTI` is on when
 thengine is the top-level project and off when a game pulls it in.
 
 | Action | Keyboard and mouse | Gamepad |
@@ -22,4 +28,17 @@ thengine is the top-level project and off when a game pulls it in.
 | Quit / to menu | Q | Back |
 | Music / full screen | M / F11 | X / Y |
 
-Sprites, sounds and music are generated: `python3 linkotahti/tools/make_assets.py`.
+In the puzzle mode:
+
+| Action | Keyboard and mouse | Gamepad |
+| --- | --- | --- |
+| Aim | mouse, or A/D turn and W/S power (Shift: fine) | left stick, d-pad |
+| Throw, or call the star back | left click, space, Enter | A |
+| Restart level | R | B |
+| To menu | Esc, Q | Start, Back |
+
+Levels are in `src/Puzzle.cpp`. After changing one, run
+`thengine_linkotahti_puzzle_tests --solve` to search for throws that solve it, and put them in
+`Puzzle::solution`.
+
+The sprites, sounds and music are generated: `python3 linkotahti/tools/make_assets.py`.

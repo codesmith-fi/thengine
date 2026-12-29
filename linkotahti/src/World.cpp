@@ -207,6 +207,7 @@ void World::startWave() {
     const int count = std::min(3 + wave + wave / 3, 20);
     for (int i = 0; i < count; ++i) {
         Enemy e;
+        e.id = ++m_nextId;
         if (wave >= 4 && i % 5 == 4) {
             e.kind = Kind::Shell;
             e.hp = 2;

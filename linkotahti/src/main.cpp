@@ -1,4 +1,7 @@
-// Linkotähti: swing the orb on its rope through the enemies.
+// Linkotähti: swing the orb on its rope through the enemies (arcade), or throw it
+// through puzzle levels.
+#include "Puzzle.h"
+#include "Vectors.h"
 #include "World.h"
 
 #include "thengine/AudioSystem.h"
@@ -7,22 +10,29 @@
 #include "thengine/Input.h"
 #include "thengine/Renderer.h"
 #include "thengine/Sound.h"
+#include "thengine/graphics/PostProcessBloom.h"
 #include "thengine/graphics/SpriteBatch.h"
 #include "thengine/graphics/SpriteFont.h"
 #include "thengine/graphics/Texture.h"
+#include "thengine/graphics/VectorBatch.h"
+#include "thengine/view/Camera2D.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
 namespace te = thengine;
+namespace pz = linkotahti::puzzle;
+using te::Vector2;
 using linkotahti::Vec;
 using linkotahti::Kind;
 
@@ -45,13 +55,21 @@ te::Color enemyColor(Kind k) {
 
 struct Particle { Vec pos, vel; float life, maxLife, size; te::Color color; };
 struct Popup { Vec pos; std::string text; float life; };
+struct Halo { Vec pos; float size; te::Color color; };
+
+Vector2 v2(Vec p) { return {p.x, p.y}; }
+Vec vec(Vector2 p) { return {p.x, p.y}; }
+const te::Color kGold{255, 215, 90};
+const te::Color kPink{255, 90, 180};
+const te::Color kCyan{80, 230, 255};
 
 class LinkoGame : public te::Game {
 public:
-    explicit LinkoGame(bool autoplay) : Game("Linkotähti", 1280, 720), m_autoplay(autoplay) {}
+    LinkoGame(bool autoplay, int autoPuzzle)
+        : Game("Linkotähti", 1280, 720), m_autoplay(autoplay), m_autoPuzzle(autoPuzzle) {}
 
 protected:
-    enum class Screen { Title, Playing, Paused, Over };
+    enum class Screen { Title, Playing, Paused, Over, Puzzle };
 
     void onLoadContent() override {
         te::Renderer& r = getRenderer();
@@ -60,18 +78,18 @@ protected:
         const auto image = [&](const char* name) {
             return m_content->load<te::Texture>(std::string("assets/images/") + name);
         };
-        m_ship = image("ship.png");
-        m_orb = image("orb.png");
         m_dot = image("dot.png");
-        m_ring = image("ring.png");
         m_glow = image("glow.png");
-        m_drifter = image("drifter.png");
-        m_dasher = image("dasher.png");
-        m_shell = image("shell.png");
+        m_vectors = std::make_unique<te::VectorBatch>(r);
+        m_bloom = std::make_unique<te::PostProcessBloom>(r);
+        m_bloom->setThreshold(0.3f);
+        m_bloom->setBlurSpread(1.5f);
+        m_bloom->setIntensity(0.85f);
+        m_camera.setPosition({linkotahti::kWidth / 2, linkotahti::kHeight / 2});
+        m_camera.setMaxShake(24.0f);
         m_font = m_content->loadFont("assets/fonts/DejaVuSansMono.ttf", 24.0f);
         m_bigFont = m_content->loadFont("assets/fonts/DejaVuSansMono.ttf", 72.0f, 1024, 1024);
-        m_ok = m_ship && m_orb && m_dot && m_ring && m_glow && m_drifter && m_dasher && m_shell &&
-               m_font && m_bigFont;
+        m_ok = m_dot && m_glow && m_font && m_bigFont;
 
         if (m_audio.initialize()) {
             const auto sound = [](const char* name) {
@@ -98,7 +116,8 @@ protected:
             std::ifstream in(m_scorePath);
             in >> m_best;
         }
-        if (m_autoplay) start();
+        if (m_autoPuzzle >= 0) startPuzzle(m_autoPuzzle);
+        else if (m_autoplay) start();
     }
 
     bool onUpdate(float dt) override {
@@ -128,9 +147,32 @@ protected:
         }
 
         switch (m_screen) {
-        case Screen::Title:
+        case Screen::Title: {
             if (quit || Input::isKeyJustPressed(Key::Escape)) return false;
-            if (confirm || pause) start();
+            updateEffects(dt);
+            if (Input::isKeyJustPressed(Key::Up) || Input::isKeyJustPressed(Key::Down) ||
+                Input::isKeyJustPressed(Key::W) || Input::isKeyJustPressed(Key::S) ||
+                Input::isGamepadButtonJustPressed(GamepadButton::DpadUp) ||
+                Input::isGamepadButtonJustPressed(GamepadButton::DpadDown))
+                m_menu = 1 - m_menu;
+            const Vec mouse = mouseWorld();
+            bool onItem = false;
+            for (int i = 0; i < 2; ++i) {
+                if (std::abs(mouse.x - linkotahti::kWidth / 2) < 220 && std::abs(mouse.y - menuY(i)) < 28) {
+                    onItem = true;
+                    if (mouseMoved(mouse)) m_menu = i;
+                }
+            }
+            const bool click = Input::isMouseButtonJustPressed(te::MouseButton::Left);
+            if ((confirm && (!click || onItem)) || pause) {
+                if (m_menu == 0) start();
+                else startPuzzle(0);
+            }
+            break;
+        }
+        case Screen::Puzzle:
+            if (quit || pause) m_screen = Screen::Title;
+            else playPuzzle(dt);
             break;
         case Screen::Paused:
             if (quit) m_screen = Screen::Title;
@@ -150,6 +192,8 @@ protected:
             play(dt);
             break;
         }
+        m_lastMouse = mouseWorld();
+        m_camera.updateTrauma(dt);
         return true;
     }
 
@@ -158,35 +202,40 @@ protected:
         int w = 0, h = 0;
         r.getActiveTargetPixelSize(w, h);
         if (w <= 0 || h <= 0 || !m_ok) return;
+        m_width = static_cast<float>(w);
+        m_height = static_cast<float>(h);
         m_scale = std::min(w / linkotahti::kWidth, h / linkotahti::kHeight);
-        m_offset = {(w - linkotahti::kWidth * m_scale) / 2, (h - linkotahti::kHeight * m_scale) / 2};
-        Vec shake;
-        if (m_shake > 0.0f) {
-            std::uniform_real_distribution<float> d(-m_shake, m_shake);
-            shake = {d(m_rng), d(m_rng)};
-        }
-        m_shakeOffset = shake;
+        m_camera.setZoom(m_scale);
 
-        r.clear(8, 10, 22, 255);
+        // Glows and shapes go through bloom; texts are drawn on top, sharp.
+        m_bloom->begin();
+        r.clear(6, 8, 18, 255);
+        m_halos.clear();
+        collectHalos();
         m_batch->begin();
         for (const auto& s : m_stars)
-            sprite(m_dot, s.pos, s.size, 0, fade(kDim, 0.25f + 0.2f * std::sin(m_time * 1.3f + s.pos.x)));
-        if (m_screen != Screen::Title) {
-            // Arena edge
-            for (float x = 6; x < linkotahti::kWidth; x += 26) {
-                sprite(m_dot, {x, 3}, 10, 0, {60, 90, 170});
-                sprite(m_dot, {x, linkotahti::kHeight - 3}, 10, 0, {60, 90, 170});
-            }
-            for (float y = 6; y < linkotahti::kHeight; y += 26) {
-                sprite(m_dot, {3, y}, 10, 0, {60, 90, 170});
-                sprite(m_dot, {linkotahti::kWidth - 3, y}, 10, 0, {60, 90, 170});
-            }
-            drawWorld();
+            sprite(m_dot, s.pos, s.size, fade(kDim, 0.2f + 0.15f * std::sin(m_time * 1.3f + s.pos.x)));
+        for (const auto& halo : m_halos) sprite(m_glow, halo.pos, halo.size, halo.color);
+        m_batch->end();
+
+        m_vectors->begin(m_camera);
+        switch (m_screen) {
+        case Screen::Title: drawTitleShapes(); break;
+        case Screen::Puzzle: drawPuzzleShapes(); break;
+        default: drawArcadeShapes(); break;
         }
-        for (const auto& p : m_particles) sprite(m_dot, p.pos, p.size, 0, fade(p.color, p.life / p.maxLife));
+        for (const auto& p : m_particles) {
+            const float k = std::clamp(p.life / p.maxLife, 0.0f, 1.0f);
+            m_vectors->drawLine(v2(p.pos), v2(p.pos - p.vel * 0.025f), p.size * 0.22f * k + 1.0f, fade(p.color, k));
+        }
+        m_vectors->end();
+        m_bloom->end();
+
+        m_batch->begin();
         for (const auto& p : m_popups) text(m_font, p.text, p.pos, 1.0f, fade(kWhite, p.life * 2));
-        m_shakeOffset = {};
-        drawHud();
+        if (m_screen == Screen::Title) drawTitleText();
+        else if (m_screen == Screen::Puzzle) drawPuzzleText();
+        else drawArcadeText();
         m_batch->end();
     }
 
@@ -198,10 +247,9 @@ protected:
 private:
     void start() {
         m_world.reset(m_autoplay ? 7u : std::random_device{}());
-        m_particles.clear();
-        m_popups.clear();
-        m_trail.clear();
-        m_shake = m_flash = m_banner = m_freeze = m_overTime = 0.0f;
+        clearEffects();
+        m_jellies.clear();
+        m_flash = m_banner = m_freeze = m_overTime = 0.0f;
         m_newBest = false;
         m_screen = Screen::Playing;
     }
@@ -227,10 +275,7 @@ private:
         const Vec stick{Input::getGamepadAxis(GamepadAxis::LeftX), Input::getGamepadAxis(GamepadAxis::LeftY)};
         if (stick.length() > 0.2f) in.move = stick;
         if (Input::isMouseButtonPressed(te::MouseButton::Right) && m_scale > 0.0f) {
-            float mx = 0, my = 0;
-            Input::getMousePosition(&mx, &my);
-            const Vec target{(mx - m_offset.x) / m_scale, (my - m_offset.y) / m_scale};
-            in.move = (target - m_world.ship) * (1.0f / 90.0f);
+            in.move = (mouseWorld() - m_world.ship) * (1.0f / 90.0f);
         }
         in.reel = Input::isKeyPressed(Key::Space) || key(Key::LeftShift, Key::RightShift) ||
                   Input::isMouseButtonPressed(te::MouseButton::Left) || pad(GamepadButton::A) ||
@@ -246,6 +291,7 @@ private:
             return;
         }
         m_world.update(dt, readInput());
+        updateJellies(dt);
         m_trail.push_back(m_world.orb);
         if (m_trail.size() > 14) m_trail.erase(m_trail.begin());
 
@@ -255,17 +301,18 @@ private:
             case EventType::Kill:
                 burst(e.pos, enemyColor(e.kind), 26, 380);
                 m_popups.push_back({e.pos, "+" + std::to_string(e.value), 0.9f});
-                m_shake = std::max(m_shake, 6.0f);
+                m_camera.addTrauma(0.3f);
                 m_freeze = 0.045f;
                 play(m_kill, 0.7f);
                 break;
             case EventType::Clank:
                 burst(e.pos, kWhite, 6, 220);
+                poke(e.pos, 180.0f);
                 play(m_clank, 0.4f);
                 break;
             case EventType::Hurt:
                 burst(e.pos, kShipColor, 40, 450);
-                m_shake = 16.0f;
+                m_camera.addTrauma(0.8f);
                 m_flash = 0.35f;
                 play(m_hurt, 0.8f);
                 break;
@@ -313,19 +360,29 @@ private:
             p.life -= dt;
         }
         std::erase_if(m_popups, [](const Popup& p) { return p.life <= 0; });
-        m_shake = std::max(0.0f, m_shake - 40.0f * dt);
         m_flash = std::max(0.0f, m_flash - dt);
         m_banner = std::max(0.0f, m_banner - dt);
     }
 
-    // World coordinates; size is the sprite's width in world units.
-    void sprite(const std::shared_ptr<te::Texture>& tex, Vec pos, float size, float angle, te::Color color) {
-        const float s = size * m_scale / 128.0f;
-        m_batch->draw(tex,
-                      {m_offset.x + (pos.x + m_shakeOffset.x) * m_scale,
-                       m_offset.y + (pos.y + m_shakeOffset.y) * m_scale},
-                      {s, s}, angle, {0.5f, 0.5f}, color);
+    void clearEffects() {
+        m_particles.clear();
+        m_popups.clear();
+        m_trail.clear();
     }
+
+    // World coordinates; size is the sprite's width in world units.
+    void sprite(const std::shared_ptr<te::Texture>& tex, Vec pos, float size, te::Color color) {
+        const float s = size * m_scale / 128.0f;
+        m_batch->draw(tex, m_camera.worldToScreen(v2(pos), m_width, m_height), {s, s}, 0.0f, {0.5f, 0.5f}, color);
+    }
+
+    [[nodiscard]] Vec mouseWorld() const {
+        float x = 0, y = 0;
+        te::Input::getMousePosition(&x, &y);
+        return vec(m_camera.screenToWorld(x, y, m_width, m_height));
+    }
+    [[nodiscard]] bool mouseMoved(Vec now) const { return (now - m_lastMouse).length() > 1.0f; }
+    static float menuY(int item) { return 450.0f + item * 60.0f; }
 
     // Text centred on pos.
     void text(const std::shared_ptr<te::SpriteFont>& font, const std::string& str, Vec pos, float size,
@@ -334,83 +391,124 @@ private:
         const float s = size * m_scale;
         // drawString takes the baseline; half a capital's height below the centre.
         m_batch->drawString(font, str,
-                            {m_offset.x + pos.x * m_scale - m.x * s / 2,
-                             m_offset.y + pos.y * m_scale + font->getSize() * 0.36f * s},
+                            {m_width / 2 + (pos.x - linkotahti::kWidth / 2) * m_scale - m.x * s / 2,
+                             m_height / 2 + (pos.y - linkotahti::kHeight / 2) * m_scale + font->getSize() * 0.36f * s},
                             color, 0.0f, {0, 0}, {s, s});
     }
 
-    void drawWorld() {
+    // ---- arcade -------------------------------------------------------------
+
+    // Arcade enemies are jellies: a soft body whose hub follows the enemy.
+    void updateJellies(float dt) {
+        std::erase_if(m_jellies, [&](const auto& item) {
+            return std::none_of(m_world.enemies.begin(), m_world.enemies.end(),
+                                [&](const linkotahti::Enemy& e) { return e.id == item.first; });
+        });
+        for (const auto& e : m_world.enemies) {
+            if (e.spawnTime > 0.0f) continue;
+            auto found = m_jellies.find(e.id);
+            if (found == m_jellies.end()) {
+                const int sides = e.kind == Kind::Shell ? 8 : e.kind == Kind::Dasher ? 6 : 10;
+                auto body = te::SoftBody2D::createRegularPolygon(sides, v2(e.pos), e.radius() + 3.0f, 0.1f, 45.0f, 1.0f);
+                body.nodes().back().setMass(0.0f);
+                found = m_jellies.emplace(e.id, std::move(body)).first;
+            }
+            auto& body = found->second;
+            body.nodes().back().position = v2(e.pos);
+            for (float left = std::min(dt, 0.05f); left > 0.0f; left -= pz::kStep) {
+                body.update(std::min(left, pz::kStep));
+            }
+        }
+    }
+
+    void poke(Vec at, float strength) {
+        for (auto& [id, body] : m_jellies) {
+            if ((vec(body.nodes().back().position) - at).length() < 60.0f) body.explodeFrom(v2(at), strength);
+        }
+    }
+
+    void collectHalos() {
+        if (m_flash > 0.0f) m_halos.push_back({m_world.ship, 1400, fade({255, 60, 80}, m_flash)});
+        if (m_screen == Screen::Title) return;
+        if (m_screen == Screen::Puzzle) {
+            const bool lit = m_puzzle.litTime > 0.0f;
+            m_halos.push_back({vec(m_puzzle.star.position), lit ? 150.0f : 80.0f, fade(kGold, lit ? 0.22f : 0.1f)});
+            for (const auto& t : m_puzzle.targets)
+                if (t.active) m_halos.push_back({vec(t.pos), 170, fade(kCyan, 0.35f)});
+            return;
+        }
+        for (const auto& e : m_world.enemies)
+            if (e.spawnTime <= 0.0f) m_halos.push_back({e.pos, e.radius() * 6, fade(enemyColor(e.kind), 0.18f)});
+        const bool lethal = m_world.orbVel.length() > linkotahti::kLethalSpeed;
+        m_halos.push_back({m_world.orb, lethal ? 160.0f : 80.0f, fade(kGold, lethal ? 0.2f : 0.08f)});
+    }
+
+    void drawShip(Vec pos, float angle, float size, te::Color color) {
+        const Vec f{std::cos(angle), std::sin(angle)}, side{-f.y, f.x};
+        const Vector2 points[4] = {v2(pos + f * size), v2(pos - f * (size * 0.8f) + side * (size * 0.7f)),
+                                   v2(pos - f * (size * 0.3f)), v2(pos - f * (size * 0.8f) - side * (size * 0.7f))};
+        m_vectors->fillPolygon(points, 4, color.withAlpha(0.3f));
+        m_vectors->drawPolyline(points, 4, 3.0f, color, true);
+    }
+
+    void drawFrame(te::Color color) {
+        m_vectors->drawRect({4, 4}, {linkotahti::kWidth - 4, linkotahti::kHeight - 4}, 3.0f, color);
+    }
+
+    void drawArcadeShapes() {
         const auto& w = m_world;
+        auto& b = *m_vectors;
+        drawFrame({60, 90, 190});
         const bool lethal = w.orbVel.length() > linkotahti::kLethalSpeed;
         const bool heavy = w.orbVel.length() > linkotahti::kShellSpeed;
-        const te::Color orbColor = heavy ? te::Color{255, 245, 210} : lethal ? kOrbColor : te::Color{140, 120, 110};
 
-        for (std::size_t i = 0; lethal && i < m_trail.size(); ++i) {
+        for (std::size_t i = 1; lethal && i < m_trail.size(); ++i) {
             const float k = static_cast<float>(i) / m_trail.size();
-            sprite(m_dot, m_trail[i], 20 + 40 * k, 0, fade(orbColor, 0.35f * k));
+            b.drawLine(v2(m_trail[i - 1]), v2(m_trail[i]), 3.0f + 14.0f * k, fade(kGold, 0.4f * k));
         }
-        for (int i = 1; i < 10; ++i) { // rope
-            const Vec p = w.ship + (w.orb - w.ship) * (i / 10.0f);
-            sprite(m_dot, p, 9, 0, w.reeling ? fade(kOrbColor, 0.9f) : fade(kShipColor, 0.55f));
-        }
+        b.drawLine(v2(w.ship), v2(w.orb), w.reeling ? 4.0f : 2.0f,
+                   w.reeling ? fade(kGold, 0.9f) : fade(kShipColor, 0.55f));
 
         for (const auto& e : w.enemies) {
             const te::Color c = enemyColor(e.kind);
             if (e.spawnTime > 0.0f) {
-                sprite(m_ring, e.pos, 40 + 90 * std::min(e.spawnTime, 1.0f), 0, fade(c, 0.7f));
+                linkotahti::drawRing(b, v2(e.pos), 20 + 45 * std::min(e.spawnTime, 1.0f), 2.0f, fade(c, 0.7f));
                 continue;
             }
-            const Vec aim = w.ship - e.pos;
-            const float facing = std::atan2(aim.y, aim.x);
-            const float size = e.radius() * 3.0f;
-            sprite(m_glow, e.pos, size * 2.0f, 0, fade(c, 0.25f));
+            const auto jelly = m_jellies.find(e.id);
+            const bool aiming = e.kind == Kind::Dasher && e.phase == 1;
+            if (jelly != m_jellies.end())
+                linkotahti::drawJelly(b, jelly->second, aiming && std::fmod(m_time, 0.16f) < 0.08f ? kWhite : c);
             if (e.kind == Kind::Dasher) {
-                const bool aiming = e.phase == 1;
-                const float angle = e.phase == 2 ? std::atan2(e.vel.y, e.vel.x) : facing;
-                sprite(m_dasher, e.pos, size * 1.2f, angle,
-                       aiming && std::fmod(m_time, 0.16f) < 0.08f ? kWhite : c);
-                if (aiming) sprite(m_ring, e.pos, 30 + 100 * e.stateTime, 0, c);
+                const Vec aim = e.phase == 2 ? e.vel : w.ship - e.pos;
+                drawShip(e.pos, std::atan2(aim.y, aim.x), 11.0f, c);
+                if (aiming) linkotahti::drawRing(b, v2(e.pos), 20 + 50 * e.stateTime, 2.0f, c);
             } else if (e.kind == Kind::Shell) {
-                sprite(m_shell, e.pos, size, m_time * 0.7f, e.hp > 1 ? c : fade(c, 0.65f));
-            } else {
-                sprite(m_drifter, e.pos, size * 1.1f, m_time * 2.0f + e.pos.x * 0.01f, c);
+                linkotahti::drawGlenz(b, v2(e.pos), e.radius() * 0.75f, 1.0f, m_time + e.id, c,
+                                      e.hp > 1 ? kWhite : c);
+            } else { // eyes
+                const Vec look = (w.ship - e.pos).normalized() * 4.0f;
+                for (float side : {-6.0f, 6.0f}) b.fillCircle(v2(e.pos + look + Vec{side, 0}), 2.8f, kWhite, 10);
             }
         }
 
-        sprite(m_glow, w.orb, lethal ? 150.0f : 80.0f, 0, fade(orbColor, lethal ? 0.5f : 0.25f));
-        sprite(m_orb, w.orb, 68, 0, orbColor);
+        const te::Color orbA = heavy ? kWhite : lethal ? kGold : te::Color{140, 120, 110};
+        const te::Color orbB = heavy ? kGold : lethal ? kPink : te::Color{100, 90, 130};
+        linkotahti::drawGlenz(b, v2(w.orb), 22.0f, 1.9f, m_time, orbA, orbB);
 
         if (!w.over && (w.safeTime <= 0.0f || std::fmod(m_time, 0.2f) < 0.12f)) {
             const float angle = w.shipVel.length() > 20 ? std::atan2(w.shipVel.y, w.shipVel.x) : -kPi / 2;
-            sprite(m_glow, w.ship, 90, 0, fade(kShipColor, 0.35f));
-            sprite(m_ship, w.ship, 56, angle, kShipColor);
+            drawShip(w.ship, angle, 19.0f, kShipColor);
         }
     }
 
-    void drawHud() {
-        using linkotahti::kWidth;
+    void drawArcadeText() {
         using linkotahti::kHeight;
+        using linkotahti::kWidth;
         const float cx = kWidth / 2, cy = kHeight / 2;
-        if (m_screen == Screen::Title) {
-            const float a = m_time * 2.4f;
-            const Vec hub{cx, 250};
-            const Vec ball = hub + Vec{std::cos(a) * 340, std::sin(a) * 70};
-            for (int i = 1; i < 16; ++i) sprite(m_dot, hub + (ball - hub) * (i / 16.0f), 9, 0, fade(kShipColor, 0.4f));
-            sprite(m_glow, ball, 140, 0, fade(kOrbColor, 0.5f));
-            sprite(m_orb, ball, 68, 0, kOrbColor);
-            text(m_bigFont, "LINKOTÄHTI", hub, 1.2f, kWhite);
-            text(m_font, "Heiluta tähteä köydessä vihollisten läpi. Vain vauhdikas tähti tuhoaa.", {cx, 385}, 0.9f, kDim);
-            text(m_font, "Liiku    WASD / nuolet / hiiren oikea / vasen tatti", {cx, 440}, 0.9f, kWhite);
-            text(m_font, "Kelaa    välilyönti / shift / hiiren vasen / A / RT", {cx, 474}, 0.9f, kWhite);
-            text(m_font, "Kelaa lyhyeksi, päästä irti ja tähti sinkoutuu!", {cx, 508}, 0.9f, kOrbColor);
-            if (std::fmod(m_time, 1.0f) < 0.7f) text(m_font, "Aloita: Enter / klikkaus / A", {cx, 590}, 1.1f, kShipColor);
-            text(m_font, "Q lopeta   M musiikki   F11 koko näyttö   (ohjain: Back, X, Y)", {cx, 660}, 0.75f, kDim);
-            if (m_best > 0) text(m_font, "Ennätys " + std::to_string(m_best), {cx, 695}, 0.8f, kOrbColor);
-            return;
-        }
         text(m_font, "Pisteet " + std::to_string(m_world.score), {120, 30}, 1.0f, kWhite);
         text(m_font, "Aalto " + std::to_string(m_world.wave), {cx, 30}, 1.0f, kDim);
-        for (int i = 0; i < m_world.lives; ++i) sprite(m_ship, {kWidth - 40.0f - i * 34, 32}, 34, -kPi / 2, kShipColor);
+        text(m_font, "Elämät " + std::to_string(m_world.lives), {kWidth - 110, 30}, 1.0f, kShipColor);
         if (m_world.combo > 1) text(m_font, "Kombo x" + std::to_string(m_world.combo), {120, 64}, 0.9f, kOrbColor);
         if (m_banner > 0.0f && m_screen == Screen::Playing) {
             text(m_bigFont, "Aalto " + std::to_string(m_world.wave), {cx, 170}, 0.7f, fade(kWhite, m_banner));
@@ -419,7 +517,6 @@ private:
                                                  : nullptr;
             if (hint) text(m_font, hint, {cx, 230}, 1.0f, fade(kOrbColor, m_banner));
         }
-        if (m_flash > 0.0f) sprite(m_glow, m_world.ship, 1400, 0, fade({255, 60, 80}, m_flash));
         if (m_screen == Screen::Paused) {
             text(m_bigFont, "Tauko", {cx, cy - 40}, 1.0f, kWhite);
             text(m_font, "Jatka: Esc / Enter / Start     Valikkoon: Q / Back", {cx, cy + 40}, 1.0f, kDim);
@@ -434,6 +531,234 @@ private:
         }
     }
 
+    // ---- title --------------------------------------------------------------
+
+    void drawTitleShapes() {
+        const float a = m_time * 2.4f;
+        const Vec hub{linkotahti::kWidth / 2, 190};
+        const Vec ball = hub + Vec{std::cos(a) * 390, std::sin(a) * 90};
+        m_vectors->drawLine(v2(hub), v2(ball), 2.0f, fade(kShipColor, 0.4f));
+        linkotahti::drawGlenz(*m_vectors, v2(ball), 46.0f, 1.9f, m_time, kGold, kPink);
+        drawFrame({60, 90, 190});
+    }
+
+    void drawTitleText() {
+        const float cx = linkotahti::kWidth / 2;
+        text(m_bigFont, "LINKOTÄHTI", {cx, 190}, 1.2f, kWhite);
+        text(m_font, "Heiluta ja linkoa tähteä köyden päässä.", {cx, 340}, 0.9f, kDim);
+        const char* const items[2] = {"Arcade", "Puzzle"};
+        for (int i = 0; i < 2; ++i) {
+            text(m_font, m_menu == i ? "> " + std::string(items[i]) + " <" : std::string(items[i]), {cx, menuY(i)},
+                 1.3f, m_menu == i ? kGold : kWhite);
+        }
+        text(m_font, "Valitse: nuolet / ristiohjain     Aloita: Enter / klikkaus / A", {cx, 600}, 0.9f, kShipColor);
+        text(m_font, "Q lopeta   M musiikki   F11 koko näyttö   (ohjain: Back, X, Y)", {cx, 660}, 0.75f, kDim);
+        if (m_best > 0) text(m_font, "Arcade-ennätys " + std::to_string(m_best), {cx, 695}, 0.8f, kOrbColor);
+    }
+
+    // ---- puzzle -------------------------------------------------------------
+
+    void startPuzzle(int level) {
+        m_puzzle.load(level);
+        clearEffects();
+        m_demo = pz::Puzzle::solution(level);
+        m_demoStep = 0;
+        m_puzzleClock = m_solvedTime = m_flash = 0.0f;
+        m_wait = 1.5f;
+        m_screen = Screen::Puzzle;
+    }
+
+    void playPuzzle(float dt) {
+        using te::GamepadAxis;
+        using te::GamepadButton;
+        using te::Input;
+        using te::Key;
+        updateEffects(dt);
+        if (Input::isKeyJustPressed(Key::R) || Input::isGamepadButtonJustPressed(GamepadButton::B)) {
+            startPuzzle(m_puzzle.level);
+            return;
+        }
+        const bool launch = Input::isKeyJustPressed(Key::Space) || Input::isKeyJustPressed(Key::Enter) ||
+                            Input::isMouseButtonJustPressed(te::MouseButton::Left) ||
+                            Input::isGamepadButtonJustPressed(GamepadButton::A);
+        if (m_puzzle.solved()) {
+            m_solvedTime += dt;
+            if (m_solvedTime > (m_autoplay ? 3.0f : 0.6f) && (launch || m_autoplay)) {
+                startPuzzle((m_puzzle.level + 1) % pz::kLevelCount);
+                return;
+            }
+        } else if (m_autoplay) {
+            playDemo(dt);
+        } else {
+            aim(dt);
+            if (launch) {
+                if (m_puzzle.flying) m_puzzle.recall();
+                else m_puzzle.launch(m_aim);
+            }
+        }
+
+        // Fixed frames, so the same throw always does the same thing.
+        constexpr float kFrame = 1.0f / 60.0f;
+        m_puzzleClock += std::min(dt, 0.1f);
+        while (m_puzzleClock >= kFrame) {
+            m_puzzleClock -= kFrame;
+            m_puzzle.update(kFrame);
+            handlePuzzleEvents();
+        }
+        m_trail.push_back(vec(m_puzzle.star.position));
+        if (!m_puzzle.flying) m_trail.clear();
+        if (m_trail.size() > 18) m_trail.erase(m_trail.begin());
+    }
+
+    void aim(float dt) {
+        using te::GamepadAxis;
+        using te::GamepadButton;
+        using te::Input;
+        using te::Key;
+        const auto held = [](Key a, Key b, GamepadButton pad) {
+            return Input::isKeyPressed(a) || Input::isKeyPressed(b) || Input::isGamepadButtonPressed(pad);
+        };
+        // Fine steps with Shift.
+        const float fine = Input::isKeyPressed(Key::LeftShift) || Input::isKeyPressed(Key::RightShift) ? 0.2f : 1.0f;
+        if (held(Key::A, Key::Left, GamepadButton::DpadLeft)) m_aim.angle -= 1.4f * fine * dt;
+        if (held(Key::D, Key::Right, GamepadButton::DpadRight)) m_aim.angle += 1.4f * fine * dt;
+        if (held(Key::W, Key::Up, GamepadButton::DpadUp)) m_aim.power += 0.6f * fine * dt;
+        if (held(Key::S, Key::Down, GamepadButton::DpadDown)) m_aim.power -= 0.6f * fine * dt;
+        const Vec stick{Input::getGamepadAxis(GamepadAxis::LeftX), Input::getGamepadAxis(GamepadAxis::LeftY)};
+        if (stick.length() > 0.4f) {
+            m_aim.angle = std::atan2(stick.y, stick.x);
+            m_aim.power = (stick.length() - 0.4f) / 0.6f;
+        }
+        const Vec mouse = mouseWorld();
+        if (mouseMoved(mouse)) {
+            const Vec d = mouse - vec(m_puzzle.ship);
+            m_aim.angle = std::atan2(d.y, d.x);
+            m_aim.power = (d.length() - 40.0f) / 300.0f;
+        }
+        m_aim.power = std::clamp(m_aim.power, 0.0f, 1.0f);
+    }
+
+    void playDemo(float dt) {
+        if (m_puzzle.flying) {
+            m_wait += dt;
+            if (m_wait > 6.0f) {
+                m_puzzle.recall();
+                m_wait = 0.0f;
+            }
+            return;
+        }
+        if (m_wait > 4.0f || (m_demoStep == 0 && m_wait > 3.0f)) {
+            if (m_demoStep >= m_demo.size()) {
+                startPuzzle(m_puzzle.level);
+                return;
+            }
+            m_aim = m_demo[m_demoStep++];
+            m_puzzle.launch(m_aim);
+            m_wait = 0.0f;
+        }
+        m_wait += dt;
+    }
+
+    void handlePuzzleEvents() {
+        using pz::EventType;
+        for (const auto& e : m_puzzle.events) {
+            const Vec at = vec(e.pos);
+            switch (e.type) {
+            case EventType::Launch: play(m_fling, 0.6f); break;
+            case EventType::Hit:
+                burst(at, kCyan, 40, 420);
+                m_camera.addTrauma(0.35f);
+                play(m_kill, 0.8f);
+                break;
+            case EventType::Wrong: play(m_clank, 0.2f); break;
+            case EventType::Valve: play(m_waveSound, 0.6f); break;
+            case EventType::Pop:
+                burst(at, kPink, 70, 520);
+                m_camera.addTrauma(0.45f);
+                play(m_hurt, 0.5f);
+                break;
+            case EventType::Bounce: play(m_clank, 0.25f); break;
+            case EventType::Splash:
+                burst(at, kCyan, 16, 260);
+                play(m_dash, 0.4f);
+                break;
+            case EventType::Solved: play(m_waveSound, 0.8f); break;
+            }
+        }
+    }
+
+    void drawPuzzleShapes() {
+        const auto& p = m_puzzle;
+        auto& b = *m_vectors;
+        drawFrame({60, 90, 190});
+        p.water.render(b);
+        for (const auto& w : p.walls) {
+            b.fillRect({w.x, w.y}, {w.x + w.width, w.y + w.height}, {70, 90, 170, 90});
+            b.drawRect({w.x, w.y}, {w.x + w.width, w.y + w.height}, 3.0f, {120, 150, 255});
+        }
+        for (const auto& post : p.posts) {
+            linkotahti::drawRing(b, post, pz::kPostRadius, 4.0f, {120, 255, 190});
+            b.fillCircle(post, 6.0f, {120, 255, 190}, 12);
+        }
+        if (p.tap.x > 0.0f) {
+            b.drawRect({p.tap.x - 40, 4}, {p.tap.x + 40, 26}, 3.0f, {120, 150, 255});
+        }
+        for (const auto& j : p.jellies)
+            if (!j.popped) linkotahti::drawJelly(b, j.body, kPink);
+
+        for (const auto& t : p.targets) {
+            const te::Color c = t.active ? kCyan : t.armed ? kWhite : te::Color{110, 110, 140};
+            const float radius = pz::kTargetRadius;
+            if (t.kind == pz::TargetKind::Float) linkotahti::drawRing(b, t.pos, 30.0f, 3.0f, c);
+            linkotahti::drawRing(b, t.pos, radius + (t.active ? 3.0f * std::sin(m_time * 6.0f) : 0.0f), 3.0f, c);
+            linkotahti::drawGlenz(b, t.pos, radius * 0.7f, t.kind == pz::TargetKind::Valve ? 0.6f : 1.0f,
+                                  t.active ? m_time * 2.0f : m_time * 0.4f, c, t.active ? kWhite : c);
+        }
+
+        if (p.rope.size() > 1 && p.flying) b.drawPolyline(p.rope, 2.5f, fade(kShipColor, 0.85f));
+        for (std::size_t i = 1; p.litTime > 0.0f && i < m_trail.size(); ++i) {
+            const float k = static_cast<float>(i) / m_trail.size();
+            b.drawLine(v2(m_trail[i - 1]), v2(m_trail[i]), 3.0f + 12.0f * k, fade(kGold, 0.4f * k));
+        }
+        const bool lit = !p.flying || p.litTime > 0.0f;
+        linkotahti::drawGlenz(b, p.star.position, pz::kStarRadius + 4.0f, 1.9f, m_time, lit ? kGold : kDim,
+                              lit ? kPink : kDim);
+        // The ship sits under the waiting star, so it is drawn on top and larger.
+        drawShip(vec(p.ship), m_aim.angle, p.flying ? 17.0f : 28.0f, p.flying ? kShipColor : kWhite);
+
+        if (!p.flying && !p.solved()) { // the first moment of the throw
+            const float speed = pz::kMinSpeed + m_aim.power * (pz::kMaxSpeed - pz::kMinSpeed);
+            const Vec v{std::cos(m_aim.angle) * speed, std::sin(m_aim.angle) * speed};
+            for (int i = 1; i <= 14; ++i) {
+                const float t = i * 0.022f;
+                const Vec at = vec(p.ship) + v * t + Vec{0, 0.5f * pz::kGravity * t * t};
+                b.fillCircle(v2(at), 3.5f - i * 0.15f, fade(kGold, 1.0f - i / 16.0f), 8);
+            }
+        }
+    }
+
+    void drawPuzzleText() {
+        const auto& p = m_puzzle;
+        const float cx = linkotahti::kWidth / 2;
+        text(m_font, "Kenttä " + std::to_string(p.level + 1) + ": " + pz::Puzzle::name(p.level), {170, 30}, 1.0f, kWhite);
+        text(m_font, "Heitot " + std::to_string(p.throws) + " / par " + std::to_string(pz::Puzzle::par(p.level)),
+             {cx, 30}, 1.0f, kGold);
+        text(m_font, pz::Puzzle::hint(p.level), {cx, 64}, 0.8f, kDim);
+        for (const auto& t : p.targets)
+            if (t.order > 0 && !t.active) text(m_font, std::to_string(t.order), {t.pos.x, t.pos.y - 44}, 1.0f, kWhite);
+        text(m_font, "Tähtää: hiiri / nuolet (Shift tarkka)   Heitä tai kelaa: klikkaus / välilyönti / A   R alusta   Esc valikko",
+             {cx, 700}, 0.65f, kDim);
+        if (p.solved()) {
+            const int extra = p.throws - pz::Puzzle::par(p.level);
+            const char* verdict = extra <= 0 ? "Kolme tähteä!" : extra <= 2 ? "Kaksi tähteä" : "Yksi tähti";
+            text(m_bigFont, "Ratkaistu", {cx, 300}, 1.0f, kWhite);
+            text(m_font, verdict, {cx, 370}, 1.3f, kGold);
+            text(m_font, p.level + 1 < pz::kLevelCount ? "Seuraava kenttä: klikkaus / Enter / A"
+                                                        : "Kaikki kentät läpi! Alusta: klikkaus / Enter / A",
+                 {cx, 420}, 0.9f, kShipColor);
+        }
+    }
+
     linkotahti::World m_world;
     Screen m_screen = Screen::Title;
     bool m_autoplay = false;
@@ -445,7 +770,21 @@ private:
 
     std::unique_ptr<te::ContentManager> m_content;
     std::unique_ptr<te::SpriteBatch> m_batch;
-    std::shared_ptr<te::Texture> m_ship, m_orb, m_dot, m_ring, m_glow, m_drifter, m_dasher, m_shell;
+    std::shared_ptr<te::Texture> m_dot, m_glow;
+    std::unique_ptr<te::VectorBatch> m_vectors;
+    std::unique_ptr<te::PostProcessBloom> m_bloom;
+    te::Camera2D m_camera;
+    std::vector<Halo> m_halos;
+    std::map<int, te::SoftBody2D> m_jellies; // one for each arcade enemy, by id
+    pz::Puzzle m_puzzle;
+    pz::Throw m_aim{-0.8f, 0.6f};
+    std::vector<pz::Throw> m_demo;
+    std::size_t m_demoStep = 0;
+    Vec m_lastMouse;
+    int m_menu = 0;
+    int m_autoPuzzle = -1;
+    float m_puzzleClock = 0.0f, m_solvedTime = 0.0f, m_wait = 0.0f;
+    float m_width = 1280.0f, m_height = 720.0f;
     std::shared_ptr<te::SpriteFont> m_font, m_bigFont;
     te::AudioSystem m_audio;
     std::shared_ptr<te::Sound> m_kill, m_clank, m_hurt, m_fling, m_dash, m_waveSound, m_overSound;
@@ -454,15 +793,19 @@ private:
     std::vector<Particle> m_stars, m_particles;
     std::vector<Popup> m_popups;
     std::vector<Vec> m_trail;
-    Vec m_offset, m_shakeOffset;
-    float m_scale = 1.0f, m_time = 0.0f, m_shake = 0.0f, m_flash = 0.0f, m_banner = 0.0f,
+    float m_scale = 1.0f, m_time = 0.0f, m_flash = 0.0f, m_banner = 0.0f,
           m_freeze = 0.0f, m_overTime = 0.0f;
 };
 
 } // namespace
 
 int main(int argc, char** argv) {
-    // --autoplay: the game plays itself (for smoke tests and screenshots).
-    LinkoGame game(argc > 1 && std::strcmp(argv[1], "--autoplay") == 0);
+    // --autoplay: the arcade game plays itself (for smoke tests and screenshots).
+    // --autoplay-puzzle [level]: plays the known solutions, starting from a level.
+    const bool autoplay = argc > 1 && std::strcmp(argv[1], "--autoplay") == 0;
+    int puzzle = -1;
+    if (argc > 1 && std::strcmp(argv[1], "--autoplay-puzzle") == 0)
+        puzzle = argc > 2 ? std::clamp(std::atoi(argv[2]) - 1, 0, pz::kLevelCount - 1) : 0;
+    LinkoGame game(autoplay || puzzle >= 0, puzzle);
     return game.run();
 }
