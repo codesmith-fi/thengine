@@ -109,8 +109,10 @@ the model. Include both files and the shader binaries in the asset manifest.
 ### Textures and several meshes (TASK-310)
 
 Run `./build/animbox/animbox --robot` or press Tab five times. Two textured
-robots share one model, and only one of them carries the sword. See
-animbox/src/RobotDemo.h. tools/make_robot_glb.py writes the model.
+robots share one model, the second one tinted. Press G to hand the sword over.
+The floor is a still model without a skin, with a repeating texture in its own
+PNG file. See animbox/src/RobotDemo.h. tools/make_robot_glb.py and
+tools/make_floor_gltf.py write the models.
 
 ```cpp
 auto model = animation::loadSkinnedModel("assets/models/robot.glb");

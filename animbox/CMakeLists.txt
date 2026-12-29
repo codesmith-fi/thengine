@@ -11,6 +11,11 @@ if(THENGINE_USE_PAK_ASSETS_EFFECTIVE)
         LICENSES_DIR "$<TARGET_FILE_DIR:animbox>/licenses"
         CLEAN_LOOSE_ASSETS
     )
+    if(BUILD_TESTING)
+        # The packed models with their buffers and textures.
+        add_test(NAME animbox_pak_model_tests COMMAND thengine_skin_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:animbox>/paks/core.pak")
+    endif()
 else()
     add_custom_command(TARGET animbox POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory

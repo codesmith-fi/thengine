@@ -64,6 +64,7 @@ public:
         }
         if (Input::isKeyJustPressed(Key::G)) {
             if (scene == 4) turret.reverse();
+            else if (scene == 5) robot->swapSword();
             else if (scene == 0) deploy = !deploy;
         }
         if (scene == 4 && !gear.paused) turret.update(dt);

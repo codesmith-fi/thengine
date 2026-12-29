@@ -183,7 +183,14 @@ int main(int argc, char** argv) {
         release.setMode(MountMode::PakOnly);
         CHECK(release.mountPak(argv[2]).ok);
         verify(loadSkinnedModel(path,release));
-        CHECK(release.exists("assets/shaders/3d/skinned.vert.spv"));
+        const auto robot = loadSkinnedModel("assets/models/robot.glb",release);
+        CHECK(robot.parts.size()==8 && robot.textures.size()==1 && robot.textures[0].image.size()>8);
+        // Three files: the model, its buffer and its texture.
+        const auto floor = loadSkinnedModel("assets/models/floor.gltf",release);
+        CHECK(floor.parts.size()==1 && floor.parts[0].texture==0 && floor.textures[0].image.size()>8);
+        for (const char* shader : {"skinned.vert","skinned_textured.vert","mesh3d_textured.frag"})
+            for (const char* format : {".spv",".dxil"})
+                CHECK(release.exists(std::string("assets/shaders/3d/")+shader+format));
         return 0;
     }
     CHECK(argc==2);
