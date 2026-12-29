@@ -87,7 +87,7 @@ endif()
 }
 ```
 
-`licenses` copies only what you list. Add the licenses of your fonts, art and third-party libraries (SDL3, SDL3_image, zstd).
+`licenses` copies only what you list. Reusable engine & third-party license texts live under `@thengine/licenses/` (`DejaVu-font.txt`, `SDL3-LICENSE.txt`, `SDL3_image-LICENSE.txt`, `zstd-LICENSE.txt`) — include them alongside your own font/art licenses.
 
 `src/main.cpp`:
 <!-- file: src/main.cpp -->
@@ -169,7 +169,7 @@ Before `onPreWindowCreate()`, window icon loading, and `Renderer` initialization
   - `VirtualFileSystem::global()` is set to `MountMode::LooseFirst`.
   - `<exe_dir>/assets` is mounted at priority `10` and any `<exe_dir>/paks/*.pak` at priority `0`, so loose files override PAKs during development.
 
-Games that need custom mount order or patch packs can configure `thengine::vfs::VirtualFileSystem::global()` inside `onPreWindowCreate()`.
+Games that need an explicit list of required archives or custom mount order can call `VirtualFileSystem::global().mountRequiredPaks("paks", {"core.pak", "graphics.pak", "audio.pak"}, 0, &errors)` inside `onPreWindowCreate()`. In `PakOnly` mode, `Game::run()` fails fast with a clear error dialog if no valid `.pak` archives are mounted after `onPreWindowCreate()`.
 
 ### Engine Loaders & Game Data API
 All engine loaders (`Texture`, `Shader`, `Renderer`, `PostProcessBloom`, `ContentManager::loadFont`, `Sound`, `Game::setWindowIconPath`, `AudioSystem::playMusicStream`) automatically read through `VirtualFileSystem::global()`.
@@ -261,6 +261,6 @@ my_game/
 
 ## 5. Security Note: Encryption vs. Integrity & Signing
 
-- **Integrity (`CRC32`, built-in):** Every `THPK v1` archive validates its index CRC32 on mount and each entry's CRC32 on read, catching truncation, corruption, and invalid offsets safely without crashing.
+- **Integrity (`CRC32`, built-in):** Every `THPK v1` archive validates its index CRC32 on mount, and every full-file read (`readBytes`, `readText`, `verifyPakFile`) validates the entry's CRC32, catching truncation, corruption, and invalid offsets safely without crashing. Direct `O(1)` streaming over uncompressed entries (`openStream` / `playMusicStream`) validates the header/index CRC32 on mount and byte-range bounds on every read/seek without scanning the whole stream upfront; call `VirtualFileSystem::verifyPakFile()` if full-payload CRC verification is needed ahead of playback.
 - **Why symmetric encryption is not enabled by default:** Because the client executable must decrypt assets locally at runtime, any decryption key must reside in or be derivable by the client binary. Symmetric encryption therefore acts only as obfuscation, complicates `O(1)` streaming/seeking (requiring chunked cipher modes), and cannot prevent extraction from process memory.
 - **Publisher authenticity (optional future extension):** If verifying that a `.pak` was officially published and unmodified is required (e.g. anti-tamper or signed DLC), prefer **asymmetric digital signatures (Ed25519)** over the index SHA-256 digest (public key in binary, private key offline in release CI). The `flags` field in the `THPK v1` header is reserved for this extension without breaking format compatibility.

@@ -398,6 +398,25 @@ std::size_t VirtualFileSystem::mountPaksInDirectory(const std::string& dirPath,
     return mountedCount;
 }
 
+bool VirtualFileSystem::mountRequiredPaks(const std::string& dirPath,
+                                          const std::vector<std::string>& packNames,
+                                          int basePriority,
+                                          std::vector<std::string>* errorsOut) {
+    bool allOk = true;
+    const auto fsDir = toFsPath(dirPath);
+    for (const auto& name : packNames) {
+        const std::string fullPath = toUtf8String(fsDir / toFsPath(name));
+        MountResult r = mountPak(fullPath, basePriority);
+        if (!r.ok) {
+            allOk = false;
+            if (errorsOut) {
+                errorsOut->push_back(r.error);
+            }
+        }
+    }
+    return allOk;
+}
+
 bool VirtualFileSystem::unmount(uint32_t mountId) {
     std::unique_lock lock(m_impl->mutex);
     auto removeById = [mountId](auto& vec) -> bool {

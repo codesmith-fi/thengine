@@ -4,6 +4,7 @@
 #include "thengine/nlohmann/json.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -277,7 +278,12 @@ int runManifestPack(const std::string& manifestPath,
         std::cerr << "Error parsing manifest JSON: " << e.what() << "\n";
         return 1;
     }
+    if (!doc.is_object()) {
+        std::cerr << "Error: manifest root must be a JSON object: " << manifestPath << "\n";
+        return 1;
+    }
 
+    try {
     const fs::path baseDir = baseDirOverride.empty()
                                  ? (manifestFs.has_parent_path() ? manifestFs.parent_path()
                                                                  : fs::current_path())
@@ -291,6 +297,11 @@ int runManifestPack(const std::string& manifestPath,
         }
     }
     const int zstdLevel = doc.value("zstd_level", 6);
+    if (zstdLevel < 1 || zstdLevel > 22) {
+        std::cerr << "Error: manifest zstd_level must be between 1 and 22 (got "
+                  << zstdLevel << ")\n";
+        return 1;
+    }
 
     std::vector<std::string> globalExclude;
     if (doc.contains("global_exclude")) {
@@ -538,6 +549,10 @@ int runManifestPack(const std::string& manifestPath,
     }
 
     return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Error in manifest '" << manifestPath << "': " << e.what() << "\n";
+        return 1;
+    }
 }
 
 } // namespace
@@ -601,7 +616,15 @@ int main(int argc, char** argv) {
         } else if (arg == "--level") {
             std::string lvl;
             if (!nextArg(lvl)) return 1;
-            zstdLevel = std::stoi(lvl);
+            int parsedLevel = 0;
+            const auto [ptr, ec] = std::from_chars(lvl.data(), lvl.data() + lvl.size(), parsedLevel);
+            if (ec != std::errc{} || ptr != lvl.data() + lvl.size() ||
+                parsedLevel < 1 || parsedLevel > 22) {
+                std::cerr << "Error: invalid --level value '" << lvl
+                          << "' (expected integer 1..22)\n";
+                return 1;
+            }
+            zstdLevel = parsedLevel;
         } else if (arg == "--list") {
             mode = "list";
             if (!nextArg(inspectPath)) return 1;

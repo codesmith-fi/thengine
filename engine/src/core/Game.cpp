@@ -449,18 +449,23 @@ int Game::run() {
     };
 
 #ifdef THENGINE_DEFAULT_PAK_ONLY
+    std::vector<std::string> autoMountErrors;
     vfs.setMode(vfs::MountMode::PakOnly);
     if (!vfs.hasMountedPaks()) {
-      std::vector<std::string> mountErrors;
-      std::size_t mounted = vfs.mountPaksInDirectory(toUtf8(paksDir), 0, &mountErrors);
+      std::size_t mounted = vfs.mountPaksInDirectory(toUtf8(paksDir), 0, &autoMountErrors);
       if (mounted == 0) {
-        mounted = vfs.mountPaksInDirectory(toUtf8(baseFs), 0, &mountErrors);
+        mounted = vfs.mountPaksInDirectory(toUtf8(baseFs), 0, &autoMountErrors);
       }
-      for (const auto &err : mountErrors) {
+      for (const auto &err : autoMountErrors) {
         LOG_ERROR() << "VFS auto-mount error: " << err;
       }
-      LOG_INFO() << "VFS initialized in PakOnly mode (" << mounted
-                 << " PAK archive(s) mounted)";
+      if (mounted == 0) {
+        LOG_ERROR() << "VFS PakOnly mode found 0 valid PAK archive(s) in '"
+                    << toUtf8(paksDir) << "' or '" << toUtf8(baseFs) << "'";
+      } else {
+        LOG_INFO() << "VFS initialized in PakOnly mode (" << mounted
+                   << " PAK archive(s) mounted)";
+      }
     }
 #else
     if (!vfs.hasMountedDirectories() && !vfs.hasMountedPaks()) {
@@ -490,6 +495,24 @@ int Game::run() {
 
   // Games load persisted resolution / display mode here (window not yet open).
   onPreWindowCreate();
+
+  // In PakOnly mode, fail fast with a clear diagnostic if no valid PAK archives
+  // are mounted (neither auto-mounted nor mounted by onPreWindowCreate()).
+  if (vfs::VirtualFileSystem::global().getMode() == vfs::MountMode::PakOnly &&
+      !vfs::VirtualFileSystem::global().hasMountedPaks()) {
+    const std::string title =
+        (m_title.empty() ? std::string("thengine") : m_title) +
+        " — missing asset packs";
+    const char *message =
+        "No valid .pak asset archives could be loaded.\n\n"
+        "Ensure the paks/ directory containing the game's .pak files is "
+        "present next to the executable and not corrupted. See the log for "
+        "details.";
+    LOG_ERROR() << message;
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message,
+                             nullptr);
+    return -1;
+  }
 
   m_windowContext = std::make_unique<WindowContext>();
   m_windowContext->window =

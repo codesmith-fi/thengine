@@ -58,10 +58,12 @@ struct StreamingMusicDecoder {
     uint64_t wavDataOffset = 0;
     uint64_t wavDataSize = 0;
     uint32_t wavBlockAlign = 0;
+    bool wavIs24BitPcm = false;
 
     // Pre-allocated staging buffers (zero-allocation refill inside update()).
     std::vector<int16_t> oggPcmBuffer;
     std::vector<uint8_t> wavByteBuffer;
+    std::vector<int32_t> wavS32Buffer;
 
     ~StreamingMusicDecoder() { close(); }
 
@@ -78,6 +80,7 @@ struct StreamingMusicDecoder {
         wavDataOffset = 0;
         wavDataSize = 0;
         wavBlockAlign = 0;
+        wavIs24BitPcm = false;
         SDL_zero(spec);
     }
 
@@ -166,6 +169,7 @@ struct StreamingMusicDecoder {
         bool haveFmt = false;
         bool haveData = false;
         uint16_t audioFormat = 0;
+        uint16_t effectiveFormat = 0;
         uint16_t channels = 0;
         uint32_t sampleRate = 0;
         uint16_t bitsPerSample = 0;
@@ -181,10 +185,31 @@ struct StreamingMusicDecoder {
                 uint8_t fmt[16]{};
                 if (stream->read(fmt, 16) != 16) return false;
                 audioFormat = readU16LE(fmt + 0);
+                effectiveFormat = audioFormat;
                 channels = readU16LE(fmt + 2);
                 sampleRate = readU32LE(fmt + 4);
                 blockAlign = readU16LE(fmt + 12);
                 bitsPerSample = readU16LE(fmt + 14);
+
+                // WAVE_FORMAT_EXTENSIBLE (0xFFFE): inspect 16-byte SubFormat GUID.
+                if (audioFormat == 0xFFFEu && chunkSize >= 40) {
+                    uint8_t ext[24]{};
+                    if (stream->read(ext, 24) != 24) return false;
+                    // ext[0..1]=cbSize, ext[2..3]=validBitsPerSample,
+                    // ext[4..7]=dwChannelMask, ext[8..23]=SubFormat GUID.
+                    static constexpr uint8_t kGuidTail[12] = {
+                        0x00, 0x00, 0x10, 0x00, 0x80, 0x00,
+                        0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71
+                    };
+                    if (std::memcmp(ext + 12, kGuidTail, 12) == 0) {
+                        const uint32_t subCode = readU32LE(ext + 8);
+                        if (subCode == 1u) {
+                            effectiveFormat = 1; // KSDATAFORMAT_SUBTYPE_PCM
+                        } else if (subCode == 3u) {
+                            effectiveFormat = 3; // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+                        }
+                    }
+                }
                 haveFmt = true;
             } else if (std::memcmp(chunkHdr, "data", 4) == 0) {
                 wavDataOffset = chunkDataPos;
@@ -205,10 +230,14 @@ struct StreamingMusicDecoder {
         }
 
         SDL_AudioFormat fmt = SDL_AUDIO_UNKNOWN;
-        if (audioFormat == 1 && bitsPerSample == 8) fmt = SDL_AUDIO_U8;
-        else if (audioFormat == 1 && bitsPerSample == 16) fmt = SDL_AUDIO_S16LE;
-        else if (audioFormat == 1 && bitsPerSample == 32) fmt = SDL_AUDIO_S32LE;
-        else if (audioFormat == 3 && bitsPerSample == 32) fmt = SDL_AUDIO_F32LE;
+        bool is24Bit = false;
+        if (effectiveFormat == 1 && bitsPerSample == 8) fmt = SDL_AUDIO_U8;
+        else if (effectiveFormat == 1 && bitsPerSample == 16) fmt = SDL_AUDIO_S16LE;
+        else if (effectiveFormat == 1 && bitsPerSample == 24) {
+            fmt = SDL_AUDIO_S32LE;
+            is24Bit = true;
+        } else if (effectiveFormat == 1 && bitsPerSample == 32) fmt = SDL_AUDIO_S32LE;
+        else if (effectiveFormat == 3 && bitsPerSample == 32) fmt = SDL_AUDIO_F32LE;
         else {
             LOG_ERROR() << "AudioSystem: unsupported WAV PCM format (" << audioFormat
                         << ", " << bitsPerSample << "-bit) in '" << path << "'";
@@ -224,6 +253,7 @@ struct StreamingMusicDecoder {
         spec.channels = static_cast<Uint8>(channels);
         spec.freq = static_cast<int>(sampleRate);
         wavBlockAlign = blockAlign;
+        wavIs24BitPcm = is24Bit;
         totalFrames = wavDataSize / blockAlign;
         currentFrame = 0;
         wavStream = std::move(stream);
@@ -231,6 +261,9 @@ struct StreamingMusicDecoder {
 
         constexpr std::size_t kChunkFrames = 4096;
         wavByteBuffer.resize(kChunkFrames * wavBlockAlign);
+        if (wavIs24BitPcm) {
+            wavS32Buffer.resize(kChunkFrames * static_cast<std::size_t>(channels));
+        }
         return true;
     }
 
@@ -283,7 +316,25 @@ struct StreamingMusicDecoder {
                 wavByteBuffer.data(), static_cast<std::size_t>(maxBytes));
             const std::size_t alignedBytes = (got / wavBlockAlign) * wavBlockAlign;
             if (alignedBytes == 0) return 0;
-            currentFrame += alignedBytes / wavBlockAlign;
+            const std::size_t framesRead = alignedBytes / wavBlockAlign;
+            currentFrame += framesRead;
+
+            if (wavIs24BitPcm) {
+                const std::size_t sampleCount =
+                    framesRead * static_cast<std::size_t>(spec.channels);
+                for (std::size_t i = 0; i < sampleCount; ++i) {
+                    const uint32_t b0 = wavByteBuffer[i * 3 + 0];
+                    const uint32_t b1 = wavByteBuffer[i * 3 + 1];
+                    const uint32_t b2 = wavByteBuffer[i * 3 + 2];
+                    wavS32Buffer[i] = static_cast<int32_t>(
+                        (b0 << 8u) | (b1 << 16u) | (b2 << 24u));
+                }
+                const int outBytes =
+                    static_cast<int>(sampleCount * sizeof(int32_t));
+                SDL_PutAudioStreamData(sdlStream, wavS32Buffer.data(), outBytes);
+                return outBytes;
+            }
+
             SDL_PutAudioStreamData(sdlStream, wavByteBuffer.data(),
                                    static_cast<int>(alignedBytes));
             return static_cast<int>(alignedBytes);

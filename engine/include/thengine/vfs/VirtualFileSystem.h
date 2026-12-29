@@ -121,6 +121,15 @@ public:
                                      int basePriority = 0,
                                      std::vector<std::string>* errorsOut = nullptr);
 
+    /**
+     * Mount an explicit list of required .pak filenames from dirPath in order.
+     * Returns true only if every listed pack exists and mounts without error.
+     */
+    bool mountRequiredPaks(const std::string& dirPath,
+                           const std::vector<std::string>& packNames,
+                           int basePriority = 0,
+                           std::vector<std::string>* errorsOut = nullptr);
+
     bool unmount(uint32_t mountId);
     void unmountAll();
 

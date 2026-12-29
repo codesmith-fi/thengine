@@ -699,6 +699,153 @@ void testPackerStaleAndUnmatched(const fs::path& tmpDir, const fs::path& packerE
 #endif
 }
 
+/** Generate a valid 24-bit stereo 48 kHz PCM WAV, optionally using WAVE_FORMAT_EXTENSIBLE. */
+std::vector<uint8_t> makeSyntheticWav24(double durationSeconds, bool extensible) {
+    constexpr uint32_t kSampleRate = 48000;
+    constexpr uint16_t kChannels = 2;
+    constexpr uint16_t kBitsPerSample = 24;
+    constexpr uint16_t kBlockAlign = kChannels * (kBitsPerSample / 8);
+    const uint32_t numFrames = static_cast<uint32_t>(durationSeconds * kSampleRate);
+    const uint32_t dataBytes = numFrames * kBlockAlign;
+    const uint32_t fmtSize = extensible ? 40u : 16u;
+    const uint32_t riffSize = 4u + (8u + fmtSize) + (8u + dataBytes);
+
+    std::vector<uint8_t> out;
+    out.reserve(12 + 8 + fmtSize + 8 + dataBytes);
+    auto pushStr = [&](const char* s) { out.insert(out.end(), s, s + 4); };
+    auto pushU16 = [&](uint16_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    };
+    auto pushU32 = [&](uint32_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+    };
+
+    pushStr("RIFF");
+    pushU32(riffSize);
+    pushStr("WAVE");
+    pushStr("fmt ");
+    pushU32(fmtSize);
+    pushU16(extensible ? 0xFFFEu : 1u);
+    pushU16(kChannels);
+    pushU32(kSampleRate);
+    pushU32(kSampleRate * kBlockAlign);
+    pushU16(kBlockAlign);
+    pushU16(kBitsPerSample);
+    if (extensible) {
+        pushU16(22);             // cbSize
+        pushU16(kBitsPerSample); // wValidBitsPerSample
+        pushU32(0x3u);           // dwChannelMask (FL | FR)
+        // KSDATAFORMAT_SUBTYPE_PCM
+        pushU32(1u);
+        static constexpr uint8_t kTail[12] = {
+            0x00, 0x00, 0x10, 0x00, 0x80, 0x00,
+            0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71
+        };
+        out.insert(out.end(), kTail, kTail + 12);
+    }
+    pushStr("data");
+    pushU32(dataBytes);
+
+    constexpr double kTwoPi = 6.28318530717958647692;
+    for (uint32_t i = 0; i < numFrames; ++i) {
+        const double t = static_cast<double>(i) / static_cast<double>(kSampleRate);
+        const int32_t sample = static_cast<int32_t>(std::sin(kTwoPi * 330.0 * t) * 4000000.0);
+        for (uint16_t ch = 0; ch < kChannels; ++ch) {
+            out.push_back(static_cast<uint8_t>(sample & 0xFF));
+            out.push_back(static_cast<uint8_t>((sample >> 8) & 0xFF));
+            out.push_back(static_cast<uint8_t>((sample >> 16) & 0xFF));
+        }
+    }
+    return out;
+}
+
+void testRequiredPaksAndExtendedWavStreaming(const fs::path& tmpDir) {
+    const fs::path paksDir = tmpDir / "req_paks";
+    fs::create_directories(paksDir);
+    std::string err;
+
+    PakWriter wCore;
+    CHECK(wCore.addMemory("assets/audio/pcm24.wav", makeSyntheticWav24(1.0, false),
+                          CompressionPolicy::None, false, &err), "add pcm24.wav");
+    CHECK(wCore.addMemory("assets/audio/ext24.wav", makeSyntheticWav24(1.0, true),
+                          CompressionPolicy::None, false, &err), "add ext24.wav");
+    CHECK(wCore.writeToFile((paksDir / "core.pak").string(), {}, nullptr, &err),
+          "write req core.pak");
+
+    auto& vfs = VirtualFileSystem::global();
+    vfs.unmountAll();
+    vfs.setMode(MountMode::PakOnly);
+
+    // mountRequiredPaks fails cleanly when a required pack is missing
+    std::vector<std::string> errs;
+    CHECK(!vfs.mountRequiredPaks(paksDir.string(), {"core.pak", "missing.pak"}, 0, &errs),
+          "mountRequiredPaks fails when missing.pak is absent");
+    CHECK(errs.size() == 1 && !errs[0].empty(), "mountRequiredPaks reports missing pack error");
+
+    vfs.unmountAll();
+    errs.clear();
+    CHECK(vfs.mountRequiredPaks(paksDir.string(), {"core.pak"}, 0, &errs) && errs.empty(),
+          "mountRequiredPaks succeeds when all required packs exist");
+
+    // Stream & seek 24-bit PCM WAV and WAVE_FORMAT_EXTENSIBLE WAV
+    AudioSystem audio;
+    if (audio.initialize()) {
+        for (const char* track : {"assets/audio/pcm24.wav", "assets/audio/ext24.wav"}) {
+            CHECK(audio.playMusicStream(track, true, 0.5f),
+                  std::string("playMusicStream ") + track);
+            CHECK(audio.isMusicStreaming() && audio.getMusicDurationSeconds() > 0.9,
+                  std::string("duration valid for ") + track);
+            CHECK(audio.seekMusic(0.5), std::string("seekMusic(0.5) ") + track);
+            CHECK(audio.getMusicPositionSeconds() >= 0.45,
+                  std::string("position updated for ") + track);
+            audio.update(0.02f);
+            audio.stopMusic();
+        }
+        audio.shutdown();
+    }
+    vfs.unmountAll();
+}
+
+void testPackerInvalidInputs(const fs::path& tmpDir, const fs::path& packerExe) {
+    if (packerExe.empty() || !fs::is_regular_file(packerExe)) {
+        return;
+    }
+    const fs::path dir = tmpDir / "bad_cli";
+    fs::create_directories(dir / "in");
+    writeTextFile(dir / "in/a.txt", "hello");
+    writeTextFile(dir / "bad_type.json",
+                  R"({"sources":[{"root":"in","prefix":"assets"}],"zstd_level":"six","packs":[]})");
+
+    const std::string q = "\"";
+    auto runCmd = [&](std::string cmd) -> int {
+#ifdef _WIN32
+        cmd = q + cmd + q;
+#endif
+        return std::system(cmd.c_str());
+    };
+
+    // Non-numeric --level must fail cleanly with non-zero exit (not SIGABRT/134)
+    const int rcBadLvl = runCmd(q + packerExe.string() + q + " --input " + q +
+                                (dir / "in").string() + q + " --output " + q +
+                                (dir / "out.pak").string() + q + " --level abc");
+    CHECK(rcBadLvl != 0, "--level abc fails cleanly");
+
+    const int rcRangeLvl = runCmd(q + packerExe.string() + q + " --input " + q +
+                                  (dir / "in").string() + q + " --output " + q +
+                                  (dir / "out.pak").string() + q + " --level 99");
+    CHECK(rcRangeLvl != 0, "--level 99 out of range fails cleanly");
+
+    // Wrong JSON type in manifest must fail cleanly (not uncaught exception)
+    const int rcBadJson = runCmd(q + packerExe.string() + q + " --manifest " + q +
+                                 (dir / "bad_type.json").string() + q + " --output-dir " + q +
+                                 (dir / "out_dir").string() + q);
+    CHECK(rcBadJson != 0, "wrong JSON type in manifest fails cleanly");
+}
+
 int main(int argc, char** argv) {
     if (argc < 4) {
         std::cerr << "Usage: " << argv[0]
@@ -725,6 +872,8 @@ int main(int argc, char** argv) {
     testAllResourceTypesLooseVsPak(tmpDir, pngPath, ttfPath, spvPath, oggPath);
     testAssetPackerCliAndDemoProfile(tmpDir, packerExe);
     testPackerStaleAndUnmatched(tmpDir, packerExe);
+    testRequiredPaksAndExtendedWavStreaming(tmpDir);
+    testPackerInvalidInputs(tmpDir, packerExe);
 
     fs::remove_all(tmpDir, ec);
 

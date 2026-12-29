@@ -26,6 +26,22 @@
     {
       "src": "../LICENSE.md",
       "dst": "thengine-LICENSE.md"
+    },
+    {
+      "src": "../licenses/DejaVu-font.txt",
+      "dst": "DejaVu-font.txt"
+    },
+    {
+      "src": "../licenses/SDL3-LICENSE.txt",
+      "dst": "SDL3-LICENSE.txt"
+    },
+    {
+      "src": "../licenses/SDL3_image-LICENSE.txt",
+      "dst": "SDL3_image-LICENSE.txt"
+    },
+    {
+      "src": "../licenses/zstd-LICENSE.txt",
+      "dst": "zstd-LICENSE.txt"
     }
   ],
   "profiles": {
