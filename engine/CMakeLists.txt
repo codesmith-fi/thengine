@@ -98,6 +98,65 @@ set(THENGINE_SOURCES
     src/net/SessionManager.cpp
 )
 
+# Standalone SDL-free PAK & VFS library (shared by thengine and AssetPacker CLI).
+set(THENGINE_PAK_SOURCES
+    src/vfs/PakFormat.cpp
+    src/vfs/PakArchive.cpp
+    src/vfs/PakWriter.cpp
+    src/vfs/VirtualFileSystem.cpp
+)
+
+add_library(thengine_pak STATIC ${THENGINE_PAK_SOURCES})
+add_library(thengine::pak ALIAS thengine_pak)
+
+target_include_directories(thengine_pak
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(thengine_pak PUBLIC cxx_std_20)
+
+if(THENGINE_ENABLE_ZSTD)
+    set(_THENGINE_ZSTD_TARGET "")
+    if(TARGET zstd::libzstd_static)
+        set(_THENGINE_ZSTD_TARGET zstd::libzstd_static)
+    elseif(TARGET libzstd_static)
+        set(_THENGINE_ZSTD_TARGET libzstd_static)
+    else()
+        find_package(zstd QUIET)
+        if(TARGET zstd::libzstd_static)
+            set(_THENGINE_ZSTD_TARGET zstd::libzstd_static)
+        elseif(TARGET zstd::libzstd_shared)
+            set(_THENGINE_ZSTD_TARGET zstd::libzstd_shared)
+        else()
+            find_library(_ZSTD_LIB NAMES zstd libzstd)
+            find_path(_ZSTD_INC NAMES zstd.h)
+            if(_ZSTD_LIB AND _ZSTD_INC)
+                add_library(thengine_system_zstd UNKNOWN IMPORTED)
+                set_target_properties(thengine_system_zstd PROPERTIES
+                    IMPORTED_LOCATION "${_ZSTD_LIB}"
+                    INTERFACE_INCLUDE_DIRECTORIES "${_ZSTD_INC}")
+                set(_THENGINE_ZSTD_TARGET thengine_system_zstd)
+            else()
+                message(FATAL_ERROR
+                    "THENGINE_ENABLE_ZSTD=ON but zstd was not found. "
+                    "Set THENGINE_FETCH_ZSTD=ON or install libzstd development headers.")
+            endif()
+        endif()
+    endif()
+
+    target_link_libraries(thengine_pak PRIVATE ${_THENGINE_ZSTD_TARGET})
+    target_compile_definitions(thengine_pak PRIVATE THENGINE_HAS_ZSTD=1)
+endif()
+
+if(MSVC)
+    target_compile_options(thengine_pak PRIVATE /W4)
+else()
+    target_compile_options(thengine_pak PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_library(thengine STATIC ${THENGINE_SOURCES})
 add_library(thengine::thengine ALIAS thengine)
 
@@ -112,6 +171,8 @@ target_include_directories(thengine
 # Keep SDL3 backend details private: dependents link against SDL3 transitively
 # without inheriting SDL3 include directories, preventing direct #include <SDL3/...>.
 target_link_libraries(thengine
+    PUBLIC
+        thengine::pak
     PRIVATE
         ${_THENGINE_SDL3_TARGET}
         ${_THENGINE_SDL3_IMAGE_TARGET}
@@ -119,6 +180,10 @@ target_link_libraries(thengine
         $<LINK_ONLY:${_THENGINE_SDL3_TARGET}>
         $<LINK_ONLY:${_THENGINE_SDL3_IMAGE_TARGET}>
 )
+
+if(THENGINE_USE_PAK_ASSETS_EFFECTIVE)
+    target_compile_definitions(thengine PRIVATE THENGINE_DEFAULT_PAK_ONLY=1)
+endif()
 
 target_compile_features(thengine PUBLIC cxx_std_20)
 
@@ -218,5 +283,41 @@ if(BUILD_TESTING)
     add_test(
         NAME thengine_net_tests
         COMMAND thengine_net_tests
+    )
+
+    add_executable(thengine_pak_vfs_tests
+        tests/PakVfsTests.cpp
+    )
+    target_include_directories(thengine_pak_vfs_tests PRIVATE src)
+    target_link_libraries(thengine_pak_vfs_tests
+        PRIVATE
+            thengine
+            ${_THENGINE_SDL3_TARGET}
+            ${_THENGINE_SDL3_IMAGE_TARGET}
+    )
+    target_compile_features(thengine_pak_vfs_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(thengine_pak_vfs_tests PRIVATE /W4)
+    else()
+        target_compile_options(thengine_pak_vfs_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    set(_pak_test_packer "")
+    if(THENGINE_ASSET_PACKER_EXECUTABLE)
+        set(_pak_test_packer "${THENGINE_ASSET_PACKER_EXECUTABLE}")
+    elseif(THENGINE_BUILD_TOOLS AND NOT CMAKE_CROSSCOMPILING)
+        set(_pak_test_packer "$<TARGET_FILE:thengine_asset_packer>")
+    endif()
+    set(_pak_test_ogg "${CMAKE_CURRENT_SOURCE_DIR}/tests/assets/test_tone.ogg")
+    add_test(
+        NAME thengine_pak_vfs_tests
+        COMMAND thengine_pak_vfs_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/assets/player.png"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/assets/fonts/DejaVuSansMono.ttf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/basic.vert.spv"
+            "${_pak_test_ogg}"
+            "${_pak_test_packer}"
+    )
+    set_tests_properties(thengine_pak_vfs_tests PROPERTIES
+        ENVIRONMENT "SDL_AUDIO_DRIVER=dummy"
     )
 endif()

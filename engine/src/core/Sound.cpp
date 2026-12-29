@@ -1,11 +1,13 @@
 #include "thengine/Sound.h"
 #include "core/SoundImpl.h"
+#include "vfs/AssetReadHelper.h"
 #include "thengine/DebugLogger.h"
 #include <SDL3/SDL.h>
 #include <cctype>
 #include <cstdlib>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #define STB_VORBIS_HEADER_ONLY
 #include "audio/vendored/stb_vorbis.c"
@@ -43,15 +45,23 @@ bool Sound::isValid() const noexcept {
 }
 
 bool Sound::load(const std::string &path) {
+  std::vector<uint8_t> fileBytes;
+  std::string readErr;
+  if (!vfs::detail::readAssetBytes(path, fileBytes, &readErr) || fileBytes.empty()) {
+    LOG_ERROR() << "Failed to read sound asset: " << path << " (" << readErr << ")";
+    return false;
+  }
+
   if (hasExtensionIgnoreCase(path, ".ogg")) {
     int channels = 0;
     int sampleRate = 0;
     short *decoded = nullptr;
-    const int samplesPerChannel = stb_vorbis_decode_filename(
-        path.c_str(), &channels, &sampleRate, &decoded);
+    const int samplesPerChannel = stb_vorbis_decode_memory(
+        fileBytes.data(), static_cast<int>(fileBytes.size()),
+        &channels, &sampleRate, &decoded);
     if (samplesPerChannel < 0 || !decoded || channels <= 0 ||
         sampleRate <= 0) {
-      LOG_ERROR() << "stb_vorbis_decode_filename failed for: " << path
+      LOG_ERROR() << "stb_vorbis_decode_memory failed for: " << path
                   << " (code=" << samplesPerChannel << ")";
       if (decoded) {
         std::free(decoded);
@@ -77,11 +87,18 @@ bool Sound::load(const std::string &path) {
     return true;
   }
 
+  SDL_IOStream *io = SDL_IOFromConstMem(fileBytes.data(), fileBytes.size());
+  if (!io) {
+    LOG_ERROR() << "SDL_IOFromConstMem failed for: " << path
+                << ", error: " << SDL_GetError();
+    return false;
+  }
+
   Uint8 *audioBuf = nullptr;
   Uint32 audioLen = 0;
 
-  if (!SDL_LoadWAV(path.c_str(), &m_impl->spec, &audioBuf, &audioLen)) {
-    LOG_ERROR() << "SDL_LoadWAV failed for: " << path
+  if (!SDL_LoadWAV_IO(io, true, &m_impl->spec, &audioBuf, &audioLen)) {
+    LOG_ERROR() << "SDL_LoadWAV_IO failed for: " << path
                 << ", error: " << SDL_GetError();
     return false;
   }

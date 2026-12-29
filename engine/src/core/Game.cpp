@@ -4,12 +4,15 @@
 #include "../input/ControllerState.h"
 #include "thengine/ui/UIManager.h"
 #include "thengine/ui/UIWindow.h"
+#include "thengine/vfs/VirtualFileSystem.h"
+#include "vfs/AssetReadHelper.h"
 
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_stdinc.h>
@@ -82,9 +85,23 @@ void Game::syncWindowIcon() {
   if (!m_windowContext || !m_windowContext->window || m_windowIconPath.empty()) {
     return;
   }
-  SDL_Surface *icon = IMG_Load(m_windowIconPath.c_str());
+  std::vector<uint8_t> iconBytes;
+  std::string readErr;
+  if (!vfs::detail::readAssetBytes(m_windowIconPath, iconBytes, &readErr) ||
+      iconBytes.empty()) {
+    LOG_WARN() << "Failed to read window icon '" << m_windowIconPath
+               << "': " << readErr;
+    return;
+  }
+  SDL_IOStream *io = SDL_IOFromConstMem(iconBytes.data(), iconBytes.size());
+  if (!io) {
+    LOG_WARN() << "Failed to create IOStream for window icon '"
+               << m_windowIconPath << "': " << SDL_GetError();
+    return;
+  }
+  SDL_Surface *icon = IMG_Load_IO(io, true);
   if (!icon) {
-    LOG_WARN() << "Failed to load window icon '" << m_windowIconPath
+    LOG_WARN() << "Failed to decode window icon '" << m_windowIconPath
                << "': " << SDL_GetError();
     return;
   }
@@ -400,7 +417,9 @@ int Game::run() {
 
   // Resolve relative asset paths (e.g. "assets/...") against the executable
   // directory so the app works regardless of the process working directory.
+  std::string resolvedBaseDir;
   if (const char* basePath = SDL_GetBasePath()) {
+    resolvedBaseDir = basePath;
     std::error_code ec;
     std::filesystem::current_path(basePath, ec);
     if (ec) {
@@ -412,6 +431,61 @@ int Game::run() {
   } else {
     LOG_WARN() << "SDL_GetBasePath failed: " << SDL_GetError()
                << " — asset loads will use the process working directory";
+  }
+
+  // Configure default VFS mounts before onPreWindowCreate() and Renderer init.
+  // Games may still add custom mounts or override settings in onPreWindowCreate().
+  {
+    auto &vfs = vfs::VirtualFileSystem::global();
+    const std::filesystem::path baseFs =
+        resolvedBaseDir.empty() ? std::filesystem::current_path()
+                                : vfs::detail::utf8ToFsPath(resolvedBaseDir);
+    const std::filesystem::path paksDir = baseFs / "paks";
+    const std::filesystem::path assetsDir = baseFs / "assets";
+
+    auto toUtf8 = [](const std::filesystem::path &p) {
+      const auto u8 = p.u8string();
+      return std::string(reinterpret_cast<const char *>(u8.data()), u8.size());
+    };
+
+#ifdef THENGINE_DEFAULT_PAK_ONLY
+    vfs.setMode(vfs::MountMode::PakOnly);
+    if (!vfs.hasMountedPaks()) {
+      std::vector<std::string> mountErrors;
+      std::size_t mounted = vfs.mountPaksInDirectory(toUtf8(paksDir), 0, &mountErrors);
+      if (mounted == 0) {
+        mounted = vfs.mountPaksInDirectory(toUtf8(baseFs), 0, &mountErrors);
+      }
+      for (const auto &err : mountErrors) {
+        LOG_ERROR() << "VFS auto-mount error: " << err;
+      }
+      LOG_INFO() << "VFS initialized in PakOnly mode (" << mounted
+                 << " PAK archive(s) mounted)";
+    }
+#else
+    if (!vfs.hasMountedDirectories() && !vfs.hasMountedPaks()) {
+      vfs.setMode(vfs::MountMode::LooseFirst);
+      std::error_code ec;
+      if (std::filesystem::is_directory(assetsDir, ec) && !ec) {
+        auto res = vfs.mountDirectory("assets", toUtf8(assetsDir), 10);
+        if (!res.ok) {
+          LOG_WARN() << "VFS failed to mount loose assets dir: " << res.error;
+        }
+      }
+      if (std::filesystem::is_directory(paksDir, ec) && !ec) {
+        std::vector<std::string> mountErrors;
+        const std::size_t mounted =
+            vfs.mountPaksInDirectory(toUtf8(paksDir), 0, &mountErrors);
+        for (const auto &err : mountErrors) {
+          LOG_WARN() << "VFS PAK mount warning: " << err;
+        }
+        if (mounted > 0) {
+          LOG_INFO() << "VFS mounted " << mounted
+                     << " PAK archive(s) alongside loose assets";
+        }
+      }
+    }
+#endif
   }
 
   // Games load persisted resolution / display mode here (window not yet open).

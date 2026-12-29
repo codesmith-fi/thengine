@@ -1,14 +1,17 @@
 #include "thengine/graphics/Texture.h"
 #include "graphics/GpuPimpl.h"
+#include "vfs/AssetReadHelper.h"
 #include "thengine/Renderer.h"
 #include "thengine/DebugLogger.h"
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_surface.h>
 #include <SDL3_image/SDL_image.h>
 
 #include <cstring>
+#include <vector>
 
 namespace thengine {
 
@@ -86,9 +89,23 @@ std::shared_ptr<Texture> Texture::loadFromFile(Renderer& renderer, const std::st
 
     SDL_GPUDevice* device = renderer.m_impl->device;
 
-    SDL_Surface* originalSurface = IMG_Load(path.c_str());
+    std::vector<uint8_t> fileBytes;
+    std::string readErr;
+    if (!vfs::detail::readAssetBytes(path, fileBytes, &readErr) || fileBytes.empty()) {
+        LOG_ERROR() << "Failed to read image asset: " << path << " (" << readErr << ")";
+        return nullptr;
+    }
+
+    SDL_IOStream* io = SDL_IOFromConstMem(fileBytes.data(), fileBytes.size());
+    if (!io) {
+        LOG_ERROR() << "Failed to create SDL_IOStream for image: " << path
+                    << ", error: " << SDL_GetError();
+        return nullptr;
+    }
+
+    SDL_Surface* originalSurface = IMG_Load_IO(io, true);
     if (!originalSurface) {
-        LOG_ERROR() << "Failed to load image: " << path << ", error: " << SDL_GetError();
+        LOG_ERROR() << "Failed to decode image: " << path << ", error: " << SDL_GetError();
         return nullptr;
     }
 

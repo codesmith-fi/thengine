@@ -8,8 +8,8 @@
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "graphics/FontAtlas.h"
+#include "vfs/AssetReadHelper.h"
 
-#include <fstream>
 #include <vector>
 
 namespace thengine {
@@ -71,21 +71,12 @@ std::shared_ptr<SpriteFont> ContentManager::loadFont(const std::string& path, fl
         }
     }
 
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        LOG_ERROR() << "Failed to open font file: " << path;
+    std::vector<uint8_t> ttfBuffer;
+    std::string readErr;
+    if (!vfs::detail::readAssetBytes(path, ttfBuffer, &readErr) || ttfBuffer.empty()) {
+        LOG_ERROR() << "Failed to read font asset: " << path << " (" << readErr << ")";
         return nullptr;
     }
-
-    std::streamsize size = file.tellg();
-    file.seekg(0, std::ios::beg);
-
-    std::vector<uint8_t> ttfBuffer(size);
-    if (!file.read(reinterpret_cast<char*>(ttfBuffer.data()), size)) {
-        LOG_ERROR() << "Failed to read font file: " << path;
-        return nullptr;
-    }
-    file.close();
 
     detail::FontAtlas atlas(atlasWidth, atlasHeight);
     if (!atlas.pack(ttfBuffer.data(), fontSize)) {

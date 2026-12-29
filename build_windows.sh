@@ -82,6 +82,27 @@ if [[ -n "$SDL_PREFIX" ]]; then
     PREFIX_ARGS=(-DMINGW_SDL_PREFIX="$SDL_PREFIX" -DCMAKE_PREFIX_PATH="$SDL_PREFIX")
 fi
 
+# Release cross-builds need a host-native thengine_asset_packer to build *.pak files.
+PACKER_ARGS=()
+if [[ "${BUILD_TYPE}" != "Debug" ]]; then
+    HOST_PACKER="${THENGINE_ASSET_PACKER_EXECUTABLE:-}"
+    if [[ -z "$HOST_PACKER" ]]; then
+        for candidate in \
+            "${SCRIPT_DIR}/build-linux-release/tools/asset_packer/thengine_asset_packer" \
+            "${SCRIPT_DIR}/build-linux-debug/tools/asset_packer/thengine_asset_packer"; do
+            if [[ -x "$candidate" ]]; then
+                HOST_PACKER="$candidate"
+                break
+            fi
+        done
+    fi
+    if [[ -n "$HOST_PACKER" ]]; then
+        PACKER_ARGS=(-DTHENGINE_ASSET_PACKER_EXECUTABLE="$HOST_PACKER")
+    else
+        echo "Note: host thengine_asset_packer not found; run ./build_linux.sh --release first or set THENGINE_ASSET_PACKER_EXECUTABLE." >&2
+    fi
+fi
+
 echo "==> Configuring Windows MinGW (${BUILD_TYPE}, THENGINE_FETCH_SDL=${FETCH_SDL}) in ${BUILD_DIR}"
 cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" \
     "${GENERATOR_ARGS[@]}" \
@@ -90,7 +111,8 @@ cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" \
     -DTHENGINE_FETCH_SDL="$FETCH_SDL" \
     -DTHENGINE_PREFER_SDL_STATIC=ON \
     -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic" \
-    "${PREFIX_ARGS[@]}"
+    "${PREFIX_ARGS[@]}" \
+    "${PACKER_ARGS[@]}"
 
 echo "==> Building Windows MinGW (${BUILD_TYPE})"
 cmake --build "$BUILD_DIR" --parallel "$(nproc)"

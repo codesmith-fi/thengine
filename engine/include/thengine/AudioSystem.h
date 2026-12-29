@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <string>
 
 namespace thengine {
 
@@ -28,8 +29,20 @@ public:
     // Sound effect playback
     void playSound(std::shared_ptr<Sound> sound, float volume = 1.0f);
 
-    // Music playback
+    // Music playback (buffered Sound)
     void playMusic(std::shared_ptr<Sound> music, bool loop = true, float volume = 0.5f);
+
+    /**
+     * Stream music directly from the Virtual File System (OGG Vorbis or WAV)
+     * without decoding the entire track into RAM. Uncompressed PAK entries
+     * stream with O(1) random-access seeking.
+     */
+    bool playMusicStream(const std::string& path, bool loop = true, float volume = 0.5f);
+    bool seekMusic(double seconds);
+    [[nodiscard]] double getMusicPositionSeconds() const;
+    [[nodiscard]] double getMusicDurationSeconds() const;
+    [[nodiscard]] bool isMusicStreaming() const noexcept;
+
     void stopMusic();
     [[nodiscard]] bool isMusicPlaying() const;
 

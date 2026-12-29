@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "default_compression": "auto",
+  "zstd_level": 6,
+  "sources": [
+    {
+      "root": "../engine/assets",
+      "prefix": "assets",
+      "allow_override": false
+    },
+    {
+      "root": "assets",
+      "prefix": "assets",
+      "allow_override": true
+    }
+  ],
+  "global_exclude": [
+    "**/*.xcf",
+    "**/*.psd",
+    "**/*.vert",
+    "**/*.frag",
+    "**/.DS_Store"
+  ],
+  "licenses": [
+    {
+      "src": "../LICENSE.md",
+      "dst": "thengine-LICENSE.md"
+    }
+  ],
+  "profiles": {
+    "full": {
+      "exclude": []
+    },
+    "demo": {
+      "exclude": []
+    }
+  },
+  "packs": [
+    {
+      "name": "core.pak",
+      "compression": "auto",
+      "include": [
+        "assets/shaders/**/*.spv",
+        "assets/shaders/**/*.dxil",
+        "assets/shaders/**/*.msl",
+        "assets/fonts/**",
+        "assets/data/**"
+      ]
+    },
+    {
+      "name": "graphics.pak",
+      "compression": "auto",
+      "allow_empty": false,
+      "include": [
+        "assets/**/*.png",
+        "assets/**/*.jpg",
+        "assets/**/*.jpeg"
+      ]
+    },
+    {
+      "name": "audio.pak",
+      "compression": "none",
+      "allow_empty": false,
+      "include": [
+        "assets/**/*.ogg",
+        "assets/**/*.wav"
+      ]
+    }
+  ]
+}

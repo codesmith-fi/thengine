@@ -1,13 +1,12 @@
 #include "thengine/graphics/Shader.h"
 #include "graphics/GpuPimpl.h"
+#include "vfs/AssetReadHelper.h"
 #include "thengine/Renderer.h"
 #include "thengine/DebugLogger.h"
 
 #include <SDL3/SDL_error.h>
-#include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_gpu.h>
 
-#include <fstream>
 #include <vector>
 
 namespace thengine {
@@ -67,27 +66,11 @@ std::shared_ptr<Shader> Shader::loadFromFile(Renderer& renderer,
         }
     }
 
-    std::ifstream file(resolvedPath, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        if (const char* base = SDL_GetBasePath()) {
-            const std::string baseResolved = std::string(base) + resolvedPath;
-            file.open(baseResolved, std::ios::binary | std::ios::ate);
-            if (file.is_open()) {
-                resolvedPath = baseResolved;
-            }
-        }
-    }
-    if (!file.is_open()) {
-        LOG_ERROR() << "Failed to open shader file: " << resolvedPath;
-        return nullptr;
-    }
-
-    std::streamsize size = file.tellg();
-    file.seekg(0, std::ios::beg);
-
-    std::vector<uint8_t> buffer(size);
-    if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
-        LOG_ERROR() << "Failed to read shader file: " << resolvedPath;
+    std::vector<uint8_t> buffer;
+    std::string readErr;
+    if (!vfs::detail::readAssetBytes(resolvedPath, buffer, &readErr) || buffer.empty()) {
+        LOG_ERROR() << "Failed to read shader file: " << resolvedPath
+                    << " (" << readErr << ")";
         return nullptr;
     }
 

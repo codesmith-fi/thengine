@@ -1,44 +1,27 @@
 #include "thengine/graphics/PostProcessBloom.h"
 #include "graphics/GpuPimpl.h"
+#include "vfs/AssetReadHelper.h"
 #include "thengine/DebugLogger.h"
 #include "thengine/graphics/LightTypes.h"
 #include "thengine/graphics/RenderTarget.h"
 #include "thengine/graphics/Texture.h"
 
-#include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_gpu.h>
 
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
 namespace thengine {
 namespace {
 
-std::vector<uint8_t> readBinaryFile(const std::string &path) {
-  std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file.is_open()) {
-    return {};
-  }
-  std::streamsize size = file.tellg();
-  file.seekg(0, std::ios::beg);
-  std::vector<uint8_t> buffer(static_cast<size_t>(size));
-  file.read(reinterpret_cast<char *>(buffer.data()), size);
-  return buffer;
-}
-
 std::vector<uint8_t> readBloomShaderBinary(const std::string &relativePath,
                                            std::string &resolvedPathOut) {
   resolvedPathOut = relativePath;
-  std::vector<uint8_t> code = readBinaryFile(relativePath);
-  if (!code.empty()) {
-    return code;
-  }
-  if (const char *base = SDL_GetBasePath()) {
-    resolvedPathOut = std::string(base) + relativePath;
-    code = readBinaryFile(resolvedPathOut);
+  std::vector<uint8_t> code;
+  if (!vfs::detail::readAssetBytes(relativePath, code)) {
+    code.clear();
   }
   return code;
 }

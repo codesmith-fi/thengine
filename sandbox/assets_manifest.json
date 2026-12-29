@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "default_compression": "auto",
+  "zstd_level": 6,
+  "sources": [
+    {
+      "root": "../engine/assets",
+      "prefix": "assets",
+      "allow_override": false
+    },
+    {
+      "root": "assets",
+      "prefix": "assets",
+      "allow_override": true
+    }
+  ],
+  "global_exclude": [
+    "**/*.xcf",
+    "**/*.psd",
+    "**/*.blend",
+    "**/*.vert",
+    "**/*.frag",
+    "**/.DS_Store"
+  ],
+  "licenses": [
+    {
+      "src": "../LICENSE.md",
+      "dst": "thengine-LICENSE.md"
+    }
+  ],
+  "profiles": {
+    "full": {
+      "exclude": []
+    },
+    "demo": {
+      "exclude": [
+        "assets/full_only/**",
+        "assets/test3.png"
+      ]
+    }
+  },
+  "packs": [
+    {
+      "name": "core.pak",
+      "compression": "auto",
+      "include": [
+        "assets/shaders/**/*.spv",
+        "assets/shaders/**/*.dxil",
+        "assets/shaders/**/*.msl",
+        "assets/fonts/**",
+        "assets/data/**"
+      ]
+    },
+    {
+      "name": "graphics.pak",
+      "compression": "auto",
+      "include": [
+        "assets/**/*.png",
+        "assets/**/*.jpg",
+        "assets/**/*.jpeg",
+        "assets/**/*.webp"
+      ]
+    },
+    {
+      "name": "audio.pak",
+      "compression": "none",
+      "allow_empty": true,
+      "include": [
+        "assets/**/*.ogg",
+        "assets/**/*.wav"
+      ]
+    }
+  ]
+}

@@ -40,12 +40,21 @@ else()
     target_compile_options(vectorbox PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# Vectorbox loads assets relative to the process working directory
-# ("assets/..."). Copy them next to the binary so running from the
-# build tree works without changing CWD.
-add_custom_command(TARGET vectorbox POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/assets
-        $<TARGET_FILE_DIR:vectorbox>/assets
-    COMMENT "Copying vectorbox assets next to executable"
-)
+if(THENGINE_USE_PAK_ASSETS_EFFECTIVE)
+    thengine_add_asset_packs(
+        TARGET vectorbox
+        MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/assets_manifest.json"
+        PROFILE "${THENGINE_ASSET_PROFILE}"
+        OUTPUT_DIR "$<TARGET_FILE_DIR:vectorbox>/paks"
+        LICENSES_DIR "$<TARGET_FILE_DIR:vectorbox>/licenses"
+        CLEAN_LOOSE_ASSETS
+    )
+else()
+    # Debug / loose mode: copy assets next to the binary for fast iteration.
+    add_custom_command(TARGET vectorbox POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets
+            $<TARGET_FILE_DIR:vectorbox>/assets
+        COMMENT "Copying vectorbox assets next to executable"
+    )
+endif()

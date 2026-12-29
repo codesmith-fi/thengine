@@ -1,20 +1,307 @@
 #include "thengine/AudioSystem.h"
 #include "thengine/Sound.h"
 #include "core/SoundImpl.h"
+#include "vfs/AssetReadHelper.h"
 #include "thengine/DebugLogger.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
 #include <string_view>
 #include <vector>
 
+#define STB_VORBIS_HEADER_ONLY
+#include "audio/vendored/stb_vorbis.c"
+
 namespace thengine {
+
+namespace {
+
+bool hasExtIgnoreCase(std::string_view path, std::string_view ext) {
+    if (path.size() < ext.size()) return false;
+    for (std::size_t i = 0; i < ext.size(); ++i) {
+        const auto a = static_cast<unsigned char>(path[path.size() - ext.size() + i]);
+        const auto b = static_cast<unsigned char>(ext[i]);
+        if (std::tolower(a) != std::tolower(b)) return false;
+    }
+    return true;
+}
+
+uint16_t readU16LE(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8u);
+}
+
+uint32_t readU32LE(const uint8_t* p) noexcept {
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8u) |
+           (static_cast<uint32_t>(p[2]) << 16u) |
+           (static_cast<uint32_t>(p[3]) << 24u);
+}
+
+struct StreamingMusicDecoder {
+    enum class Kind { None, Ogg, Wav };
+
+    Kind kind = Kind::None;
+    SDL_AudioSpec spec{};
+    uint64_t totalFrames = 0;
+    uint64_t currentFrame = 0;
+
+    // OGG state
+    stb_vorbis* vorbis = nullptr;
+    std::vector<uint8_t> vorbisMemFallback; // used only if entry was compressed
+
+    // WAV state
+    std::unique_ptr<vfs::VirtualFileStream> wavStream;
+    uint64_t wavDataOffset = 0;
+    uint64_t wavDataSize = 0;
+    uint32_t wavBlockAlign = 0;
+
+    // Pre-allocated staging buffers (zero-allocation refill inside update()).
+    std::vector<int16_t> oggPcmBuffer;
+    std::vector<uint8_t> wavByteBuffer;
+
+    ~StreamingMusicDecoder() { close(); }
+
+    void close() {
+        if (vorbis) {
+            stb_vorbis_close(vorbis);
+            vorbis = nullptr;
+        }
+        vorbisMemFallback.clear();
+        wavStream.reset();
+        kind = Kind::None;
+        totalFrames = 0;
+        currentFrame = 0;
+        wavDataOffset = 0;
+        wavDataSize = 0;
+        wavBlockAlign = 0;
+        SDL_zero(spec);
+    }
+
+    bool open(const std::string& path) {
+        close();
+        std::string err;
+        auto stream = vfs::detail::openAssetStream(path, &err);
+        if (!stream || !stream->isValid()) {
+            LOG_ERROR() << "AudioSystem: failed to open music stream '" << path
+                        << "': " << err;
+            return false;
+        }
+
+        if (hasExtIgnoreCase(path, ".ogg")) {
+            return openOgg(path, std::move(stream));
+        }
+        if (hasExtIgnoreCase(path, ".wav")) {
+            return openWav(path, std::move(stream));
+        }
+        LOG_ERROR() << "AudioSystem: unsupported streaming audio format: " << path;
+        return false;
+    }
+
+    bool openOgg(const std::string& path, std::unique_ptr<vfs::VirtualFileStream> stream) {
+        int vorbisErr = 0;
+        if (auto slice = stream->getPhysicalSlice()) {
+            if (slice->length <= static_cast<uint64_t>(std::numeric_limits<unsigned int>::max())) {
+                std::FILE* f = vfs::detail::openPhysicalSliceAsCFile(*slice);
+                if (f) {
+                    vorbis = stb_vorbis_open_file_section(
+                        f, 1, &vorbisErr, nullptr, static_cast<unsigned int>(slice->length));
+                    if (!vorbis) {
+                        std::fclose(f);
+                    }
+                }
+            }
+        }
+
+        if (!vorbis) {
+            // Fallback for compressed PAK entries or >4GiB edge case.
+            vorbisMemFallback.resize(static_cast<std::size_t>(stream->size()));
+            stream->seek(0, vfs::SeekOrigin::Begin);
+            const std::size_t got =
+                stream->read(vorbisMemFallback.data(), vorbisMemFallback.size());
+            vorbisMemFallback.resize(got);
+            vorbis = stb_vorbis_open_memory(
+                vorbisMemFallback.data(),
+                static_cast<int>(vorbisMemFallback.size()),
+                &vorbisErr, nullptr);
+            if (!vorbis) {
+                LOG_ERROR() << "AudioSystem: stb_vorbis open failed for '" << path
+                            << "' (code=" << vorbisErr << ")";
+                close();
+                return false;
+            }
+        }
+
+        const stb_vorbis_info info = stb_vorbis_get_info(vorbis);
+        if (info.channels <= 0 || info.sample_rate == 0) {
+            LOG_ERROR() << "AudioSystem: invalid OGG header in '" << path << "'";
+            close();
+            return false;
+        }
+
+        SDL_zero(spec);
+        spec.format = SDL_AUDIO_S16LE;
+        spec.channels = static_cast<Uint8>(info.channels);
+        spec.freq = static_cast<int>(info.sample_rate);
+        totalFrames = stb_vorbis_stream_length_in_samples(vorbis);
+        currentFrame = 0;
+        kind = Kind::Ogg;
+
+        constexpr std::size_t kChunkFrames = 4096;
+        oggPcmBuffer.resize(kChunkFrames * static_cast<std::size_t>(info.channels));
+        return true;
+    }
+
+    bool openWav(const std::string& path, std::unique_ptr<vfs::VirtualFileStream> stream) {
+        uint8_t riff[12]{};
+        if (stream->read(riff, 12) != 12 ||
+            std::memcmp(riff, "RIFF", 4) != 0 ||
+            std::memcmp(riff + 8, "WAVE", 4) != 0) {
+            LOG_ERROR() << "AudioSystem: invalid RIFF/WAVE header in '" << path << "'";
+            return false;
+        }
+
+        bool haveFmt = false;
+        bool haveData = false;
+        uint16_t audioFormat = 0;
+        uint16_t channels = 0;
+        uint32_t sampleRate = 0;
+        uint16_t bitsPerSample = 0;
+        uint16_t blockAlign = 0;
+
+        while (static_cast<uint64_t>(stream->tell()) + 8 <= stream->size()) {
+            uint8_t chunkHdr[8]{};
+            if (stream->read(chunkHdr, 8) != 8) break;
+            const uint32_t chunkSize = readU32LE(chunkHdr + 4);
+            const uint64_t chunkDataPos = static_cast<uint64_t>(stream->tell());
+
+            if (std::memcmp(chunkHdr, "fmt ", 4) == 0 && chunkSize >= 16) {
+                uint8_t fmt[16]{};
+                if (stream->read(fmt, 16) != 16) return false;
+                audioFormat = readU16LE(fmt + 0);
+                channels = readU16LE(fmt + 2);
+                sampleRate = readU32LE(fmt + 4);
+                blockAlign = readU16LE(fmt + 12);
+                bitsPerSample = readU16LE(fmt + 14);
+                haveFmt = true;
+            } else if (std::memcmp(chunkHdr, "data", 4) == 0) {
+                wavDataOffset = chunkDataPos;
+                wavDataSize = std::min<uint64_t>(chunkSize, stream->size() - chunkDataPos);
+                haveData = true;
+                break;
+            }
+
+            const uint64_t nextPos = chunkDataPos + chunkSize + (chunkSize & 1u);
+            if (!stream->seek(static_cast<int64_t>(nextPos), vfs::SeekOrigin::Begin)) {
+                break;
+            }
+        }
+
+        if (!haveFmt || !haveData || channels == 0 || sampleRate == 0 || blockAlign == 0) {
+            LOG_ERROR() << "AudioSystem: incomplete WAV chunks in '" << path << "'";
+            return false;
+        }
+
+        SDL_AudioFormat fmt = SDL_AUDIO_UNKNOWN;
+        if (audioFormat == 1 && bitsPerSample == 8) fmt = SDL_AUDIO_U8;
+        else if (audioFormat == 1 && bitsPerSample == 16) fmt = SDL_AUDIO_S16LE;
+        else if (audioFormat == 1 && bitsPerSample == 32) fmt = SDL_AUDIO_S32LE;
+        else if (audioFormat == 3 && bitsPerSample == 32) fmt = SDL_AUDIO_F32LE;
+        else {
+            LOG_ERROR() << "AudioSystem: unsupported WAV PCM format (" << audioFormat
+                        << ", " << bitsPerSample << "-bit) in '" << path << "'";
+            return false;
+        }
+
+        if (!stream->seek(static_cast<int64_t>(wavDataOffset), vfs::SeekOrigin::Begin)) {
+            return false;
+        }
+
+        SDL_zero(spec);
+        spec.format = fmt;
+        spec.channels = static_cast<Uint8>(channels);
+        spec.freq = static_cast<int>(sampleRate);
+        wavBlockAlign = blockAlign;
+        totalFrames = wavDataSize / blockAlign;
+        currentFrame = 0;
+        wavStream = std::move(stream);
+        kind = Kind::Wav;
+
+        constexpr std::size_t kChunkFrames = 4096;
+        wavByteBuffer.resize(kChunkFrames * wavBlockAlign);
+        return true;
+    }
+
+    bool seekFrame(uint64_t targetFrame) {
+        if (kind == Kind::None) return false;
+        if (totalFrames > 0) {
+            targetFrame = std::min(targetFrame, totalFrames);
+        }
+        if (kind == Kind::Ogg && vorbis) {
+            if (stb_vorbis_seek(vorbis, static_cast<unsigned int>(targetFrame)) == 0) {
+                return false;
+            }
+            currentFrame = targetFrame;
+            return true;
+        }
+        if (kind == Kind::Wav && wavStream) {
+            const uint64_t byteOff = wavDataOffset + targetFrame * wavBlockAlign;
+            if (!wavStream->seek(static_cast<int64_t>(byteOff), vfs::SeekOrigin::Begin)) {
+                return false;
+            }
+            currentFrame = targetFrame;
+            return true;
+        }
+        return false;
+    }
+
+    /** Decode one chunk and push into SDL_AudioStream. Returns bytes pushed (0 = EOF). */
+    int decodeAndQueueChunk(SDL_AudioStream* sdlStream) {
+        if (!sdlStream || kind == Kind::None) return 0;
+
+        if (kind == Kind::Ogg && vorbis) {
+            const int frames = stb_vorbis_get_samples_short_interleaved(
+                vorbis, spec.channels, oggPcmBuffer.data(),
+                static_cast<int>(oggPcmBuffer.size()));
+            if (frames <= 0) {
+                return 0;
+            }
+            currentFrame += static_cast<uint64_t>(frames);
+            const int bytes = frames * spec.channels * static_cast<int>(sizeof(int16_t));
+            SDL_PutAudioStreamData(sdlStream, oggPcmBuffer.data(), bytes);
+            return bytes;
+        }
+
+        if (kind == Kind::Wav && wavStream) {
+            if (currentFrame >= totalFrames) return 0;
+            const uint64_t framesLeft = totalFrames - currentFrame;
+            const uint64_t maxBytes = std::min<uint64_t>(
+                wavByteBuffer.size(), framesLeft * wavBlockAlign);
+            const std::size_t got = wavStream->read(
+                wavByteBuffer.data(), static_cast<std::size_t>(maxBytes));
+            const std::size_t alignedBytes = (got / wavBlockAlign) * wavBlockAlign;
+            if (alignedBytes == 0) return 0;
+            currentFrame += alignedBytes / wavBlockAlign;
+            SDL_PutAudioStreamData(sdlStream, wavByteBuffer.data(),
+                                   static_cast<int>(alignedBytes));
+            return static_cast<int>(alignedBytes);
+        }
+
+        return 0;
+    }
+};
+
+} // namespace
 
 struct AudioSystem::Impl {
     SDL_AudioDeviceID deviceId = 0;
     SDL_AudioSpec deviceSpec{};
 
     std::shared_ptr<Sound> currentMusic;
+    StreamingMusicDecoder musicDecoder;
     SDL_AudioStream* musicStream = nullptr;
     bool loopMusic = false;
     float musicVolume = 1.0f;
@@ -167,8 +454,35 @@ void AudioSystem::update(float deltaTime) {
 
     // SFX streams are pre-allocated and bound in a pool, no per-frame pruning needed.
 
-    // Monitor music stream for looping refilling
-    if (m_impl->musicStream && m_impl->currentMusic && m_impl->currentMusic->m_impl) {
+    // Monitor music stream for refilling (streaming or buffered)
+    if (m_impl->musicStream && m_impl->musicDecoder.kind != StreamingMusicDecoder::Kind::None) {
+        if (m_impl->deviceId != 0 && SDL_GetAudioStreamDevice(m_impl->musicStream) == 0) {
+            SDL_BindAudioStream(m_impl->deviceId, m_impl->musicStream);
+            SDL_ResumeAudioStreamDevice(m_impl->musicStream);
+        }
+        const int targetBytes = m_impl->deviceSpec.freq * m_impl->deviceSpec.channels * 2; // ~1s
+        int avail = SDL_GetAudioStreamAvailable(m_impl->musicStream);
+        bool hitEof = false;
+        while (avail < targetBytes) {
+            const int pushed = m_impl->musicDecoder.decodeAndQueueChunk(m_impl->musicStream);
+            if (pushed <= 0) {
+                if (m_impl->loopMusic && m_impl->musicDecoder.seekFrame(0)) {
+                    const int retry = m_impl->musicDecoder.decodeAndQueueChunk(m_impl->musicStream);
+                    if (retry <= 0) {
+                        hitEof = true;
+                        break;
+                    }
+                } else {
+                    hitEof = true;
+                    break;
+                }
+            }
+            avail = SDL_GetAudioStreamAvailable(m_impl->musicStream);
+        }
+        if (hitEof && !m_impl->loopMusic && SDL_GetAudioStreamAvailable(m_impl->musicStream) <= 0) {
+            stopMusic();
+        }
+    } else if (m_impl->musicStream && m_impl->currentMusic && m_impl->currentMusic->m_impl) {
         if (m_impl->deviceId != 0 && SDL_GetAudioStreamDevice(m_impl->musicStream) == 0) {
             SDL_BindAudioStream(m_impl->deviceId, m_impl->musicStream);
             SDL_ResumeAudioStreamDevice(m_impl->musicStream);
@@ -271,18 +585,108 @@ void AudioSystem::playMusic(std::shared_ptr<Sound> music, bool loop, float volum
     LOG_INFO() << "Started playing background music.";
 }
 
+bool AudioSystem::playMusicStream(const std::string& path, bool loop, float volume) {
+    if (m_impl->deviceId == 0) {
+        LOG_ERROR() << "AudioSystem: cannot stream music before initialize()";
+        return false;
+    }
+
+    stopMusic();
+
+    if (!m_impl->musicDecoder.open(path)) {
+        return false;
+    }
+
+    m_impl->loopMusic = loop;
+    m_impl->musicVolume = volume;
+
+    m_impl->musicStream = SDL_CreateAudioStream(&m_impl->musicDecoder.spec, &m_impl->deviceSpec);
+    if (!m_impl->musicStream) {
+        LOG_ERROR() << "Failed to create audio stream for streaming BGM: " << SDL_GetError();
+        m_impl->musicDecoder.close();
+        return false;
+    }
+
+    if (!SDL_BindAudioStream(m_impl->deviceId, m_impl->musicStream)) {
+        LOG_ERROR() << "Failed to bind streaming BGM to device: " << SDL_GetError();
+        SDL_DestroyAudioStream(m_impl->musicStream);
+        m_impl->musicStream = nullptr;
+        m_impl->musicDecoder.close();
+        return false;
+    }
+
+    SDL_SetAudioStreamGain(m_impl->musicStream, m_impl->musicVolume);
+    SDL_SetAudioStreamFrequencyRatio(m_impl->musicStream,
+                                     std::lerp(0.6f, 1.0f, m_impl->timeDilation));
+
+    // Pre-fill initial chunks (~0.5s).
+    const int prefillBytes = (m_impl->deviceSpec.freq * m_impl->deviceSpec.channels * 2) / 2;
+    while (SDL_GetAudioStreamAvailable(m_impl->musicStream) < prefillBytes) {
+        if (m_impl->musicDecoder.decodeAndQueueChunk(m_impl->musicStream) <= 0) {
+            break;
+        }
+    }
+    SDL_ResumeAudioStreamDevice(m_impl->musicStream);
+
+    LOG_INFO() << "Started streaming music: " << path;
+    return true;
+}
+
+bool AudioSystem::seekMusic(double seconds) {
+    if (!m_impl->musicStream ||
+        m_impl->musicDecoder.kind == StreamingMusicDecoder::Kind::None ||
+        m_impl->musicDecoder.spec.freq <= 0) {
+        return false;
+    }
+    const double clampedSec = std::max(0.0, seconds);
+    const uint64_t targetFrame =
+        static_cast<uint64_t>(clampedSec * static_cast<double>(m_impl->musicDecoder.spec.freq));
+    if (!m_impl->musicDecoder.seekFrame(targetFrame)) {
+        return false;
+    }
+    SDL_ClearAudioStream(m_impl->musicStream);
+    m_impl->musicDecoder.decodeAndQueueChunk(m_impl->musicStream);
+    return true;
+}
+
+double AudioSystem::getMusicPositionSeconds() const {
+    if (m_impl->musicDecoder.kind == StreamingMusicDecoder::Kind::None ||
+        m_impl->musicDecoder.spec.freq <= 0) {
+        return 0.0;
+    }
+    return static_cast<double>(m_impl->musicDecoder.currentFrame) /
+           static_cast<double>(m_impl->musicDecoder.spec.freq);
+}
+
+double AudioSystem::getMusicDurationSeconds() const {
+    if (m_impl->musicDecoder.kind == StreamingMusicDecoder::Kind::None ||
+        m_impl->musicDecoder.spec.freq <= 0) {
+        return 0.0;
+    }
+    return static_cast<double>(m_impl->musicDecoder.totalFrames) /
+           static_cast<double>(m_impl->musicDecoder.spec.freq);
+}
+
+bool AudioSystem::isMusicStreaming() const noexcept {
+    return m_impl && m_impl->musicStream != nullptr &&
+           m_impl->musicDecoder.kind != StreamingMusicDecoder::Kind::None;
+}
+
 void AudioSystem::stopMusic() {
     if (m_impl->musicStream) {
         SDL_UnbindAudioStream(m_impl->musicStream);
         SDL_DestroyAudioStream(m_impl->musicStream);
         m_impl->musicStream = nullptr;
     }
+    m_impl->musicDecoder.close();
     m_impl->currentMusic.reset();
     m_impl->loopMusic = false;
 }
 
 bool AudioSystem::isMusicPlaying() const {
-    return m_impl->musicStream != nullptr && m_impl->currentMusic != nullptr;
+    return m_impl->musicStream != nullptr &&
+           (m_impl->currentMusic != nullptr ||
+            m_impl->musicDecoder.kind != StreamingMusicDecoder::Kind::None);
 }
 
 void AudioSystem::setMusicVolume(float volume) {

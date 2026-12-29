@@ -14,11 +14,35 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(THENGINE_BUILD_TESTS "Build CTest unit test suites" ON)
+option(THENGINE_BUILD_TOOLS "Build host CLI tools (thengine_asset_packer)" ON)
 option(THENGINE_FETCH_SDL "Fetch and build SDL3 + SDL3_image via FetchContent" ON)
+option(THENGINE_ENABLE_ZSTD "Enable Zstd compression support for PAK archives" ON)
+option(THENGINE_FETCH_ZSTD "Fetch and build Zstd via FetchContent when THENGINE_ENABLE_ZSTD=ON" ON)
 option(THENGINE_PREFER_SDL_STATIC "Link against SDL3::SDL3-static and SDL3_image::SDL3_image-static if targets exist" OFF)
 option(BUILD_ENGINE "Build thengine static library" ON)
 option(BUILD_SANDBOX "Build sandbox executable" ON)
 option(BUILD_VECTORBOX "Build vectorbox executable" ON)
+
+set(THENGINE_USE_PAK_ASSETS "AUTO" CACHE STRING
+    "Use PAK archives instead of loose assets (AUTO = ON in Release, OFF in Debug; or ON/OFF)")
+set_property(CACHE THENGINE_USE_PAK_ASSETS PROPERTY STRINGS AUTO ON OFF)
+
+set(THENGINE_ASSET_PROFILE "full" CACHE STRING
+    "Asset manifest profile to pack when PAK assets are enabled (e.g. full, demo)")
+
+string(TOUPPER "${THENGINE_USE_PAK_ASSETS}" _thengine_pak_mode)
+if(_thengine_pak_mode STREQUAL "AUTO")
+    if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+        set(THENGINE_USE_PAK_ASSETS_EFFECTIVE ON)
+    else()
+        set(THENGINE_USE_PAK_ASSETS_EFFECTIVE OFF)
+    endif()
+elseif(_thengine_pak_mode STREQUAL "ON" OR _thengine_pak_mode STREQUAL "TRUE" OR _thengine_pak_mode STREQUAL "1")
+    set(THENGINE_USE_PAK_ASSETS_EFFECTIVE ON)
+else()
+    set(THENGINE_USE_PAK_ASSETS_EFFECTIVE OFF)
+endif()
+message(STATUS "thengine PAK assets: ${THENGINE_USE_PAK_ASSETS_EFFECTIVE} (mode=${THENGINE_USE_PAK_ASSETS}, profile=${THENGINE_ASSET_PROFILE})")
 
 # Propagate THENGINE_BUILD_TESTS into CTest's BUILD_TESTING variable.
 set(BUILD_TESTING ${THENGINE_BUILD_TESTS})
@@ -37,8 +61,17 @@ if(THENGINE_FETCH_SDL)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchSDL.cmake")
 endif()
 
+if(THENGINE_ENABLE_ZSTD AND THENGINE_FETCH_ZSTD)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchZstd.cmake")
+endif()
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ThengineAssets.cmake")
+
 if(BUILD_ENGINE)
     add_subdirectory(engine)
+endif()
+if(THENGINE_BUILD_TOOLS AND BUILD_ENGINE)
+    add_subdirectory(tools/asset_packer)
 endif()
 if(BUILD_SANDBOX)
     add_subdirectory(sandbox)
