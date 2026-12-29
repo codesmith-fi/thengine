@@ -86,4 +86,5 @@ private:
   bool m_frozen = false;
   int m_topCount = 0;
   float m_collapseElapsed = 0.0f;
+  float m_sandClock = 0.0f;
 };

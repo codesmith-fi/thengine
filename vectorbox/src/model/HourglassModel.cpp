@@ -12,6 +12,10 @@ constexpr float kSandGravity = 220.0f;
 /** Collision radius under draw size so grains can roll past each other. */
 constexpr float kSandRadius = 1.55f;
 constexpr float kSandFriction = 0.55f;
+/** The sand is simulated in fixed steps, so the flow does not depend on FPS. */
+constexpr float kSandStep = 1.0f / 60.0f;
+/** Simulated seconds per real second: paces the glass to about a minute. */
+constexpr float kSandTimeScale = 1.0f / 10.0f;
 /**
  * Full throat gap = 2×half. Must be ≥ 3×r so a grain always fits with margin.
  * 2×6.0 = 12 ≥ 3×1.55.
@@ -225,6 +229,7 @@ void HourglassModel::reset() {
   m_phase = LifeSupportPhase::Active;
   m_frozen = false;
   m_collapseElapsed = 0.0f;
+  m_sandClock = 0.0f;
   buildGeometry();
   fillTopChamber();
   recountTop();
@@ -285,7 +290,18 @@ void HourglassModel::update(float deltaTime) {
     return;
   }
 
-  m_fluid.update(deltaTime, m_funnel, m_walls);
+  // A hitch must not dump seconds of sand at once.
+  m_sandClock += std::min(deltaTime, 0.1f) * kSandTimeScale;
+  while (m_sandClock >= kSandStep) {
+    m_sandClock -= kSandStep;
+    // A sleeping particle is only woken by a fast mover, which sand never is:
+    // left asleep, grains hang in mid-air and the neck stays blocked.
+    for (auto &grain : m_fluid.particles) {
+      grain.isSleeping = false;
+      grain.sleepTimer = 0.0f;
+    }
+    m_fluid.update(kSandStep, m_funnel, m_walls);
+  }
   recountTop();
 
   if (m_topCount <= 0) {
