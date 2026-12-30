@@ -2,6 +2,7 @@
 //   thengine_ottiaiset_tests                     checks
 //   thengine_ottiaiset_tests --report SEED SECS  prints how a world develops
 #include "Ecosystem.h"
+#include "FavoritePair.h"
 
 #include <chrono>
 #include <cstdio>
@@ -83,6 +84,27 @@ int main(int argc, char** argv) {
     if (argc == 4 && std::strcmp(argv[1], "--report") == 0) {
         report(std::strtoull(argv[2], nullptr, 10), std::strtof(argv[3], nullptr));
         return 0;
+    }
+
+    // Favorite slots hold distinct IDs; expiry/replacement never changes evolution.
+    {
+        FavoritePair pair;
+        using Change = FavoritePair::Change;
+        CHECK(!pair.ready() && pair.slotOf(0) == -1);
+        CHECK(pair.toggle(0, 0) == Change::NoSelection);
+        CHECK(pair.toggle(0, 11) == Change::Added);
+        CHECK(pair.slotOf(11) == 0 && !pair.ready());
+        CHECK(pair.toggle(1, 11) == Change::Duplicate);
+        CHECK(pair.get(1) == 0);
+        CHECK(pair.toggle(1, 22) == Change::Added && pair.ready());
+        CHECK(pair.toggle(0, 33) == Change::Added && pair.slotOf(11) == -1);
+        CHECK(pair.toggle(0, 33) == Change::Removed && !pair.ready());
+        CHECK(pair.toggle(0, 44) == Change::Added && pair.ready());
+        CHECK(pair.prune([](std::uint32_t id) { return id == 22; }));
+        CHECK(pair.get(0) == 0 && pair.get(1) == 22 && !pair.ready());
+        CHECK(!pair.prune([](std::uint32_t) { return true; }));
+        pair.clear();
+        CHECK(pair.get(0) == 0 && pair.get(1) == 0);
     }
 
     // Supplemental food is bounded, independent of natural plant slots, and expires.

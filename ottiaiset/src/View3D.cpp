@@ -253,7 +253,7 @@ void View3D::critter(const Critter& c, Gait gait, float stride, const Matrix4x4&
                        sizeof(m_skeleton.bones), 2, true);
 }
 
-void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t selected) {
+void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t selected, const FavoritePair& favorites) {
     if (!m_ground) return;
     StarLight3D sun;
     sun.position = {m_camera.position.x + 1500.0f, 4000.0f, m_camera.position.z + 900.0f};
@@ -291,9 +291,11 @@ void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t
         const bool wet = world.terrain().water(c.pos);
         const float size = c.radius() * kScale;
         critter(c, gaitIn(c.body, wet), c.stride + run / c.stepLength() * kPi, place(at, c.heading, size));
-        if (c.id == selected) { // a glowing bead overhead
+        const int favorite = favorites.slotOf(c.id);
+        if (c.id == selected || favorite >= 0) { // a glowing bead overhead
             Material3D glow;
-            glow.baseColor = {255, 250, 180};
+            glow.baseColor = favorite == 0 ? Color{255, 115, 210} :
+                favorite == 1 ? Color{120, 255, 190} : Color{255, 250, 180};
             glow.emissive = 1.0f;
             const float bob = m_skeleton.height * size + size * 1.6f + std::sin(time * 5.0f);
             m_meshes->drawMesh(*m_marker,
@@ -321,13 +323,14 @@ void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t
 #endif
     }
 #ifdef __EMSCRIPTEN__
-    // Selected creature always gets its full anatomy. Otherwise favour nearby
+    // Selected and favorite creatures get full anatomy. Otherwise favour nearby
     // creatures; render the remainder as inexpensive, coloured instances.
     const auto detailed = std::min(kWebDetailedCritters, m_visible.size());
     if (detailed < m_visible.size()) {
         std::partial_sort(m_visible.begin(), m_visible.begin() + detailed, m_visible.end(),
-            [selected](const VisibleCritter& a, const VisibleCritter& b) {
-                const bool as = a.critter->id == selected, bs = b.critter->id == selected;
+            [selected, &favorites](const VisibleCritter& a, const VisibleCritter& b) {
+                const bool as = a.critter->id == selected || favorites.slotOf(a.critter->id) >= 0;
+                const bool bs = b.critter->id == selected || favorites.slotOf(b.critter->id) >= 0;
                 if (as != bs) return as;
                 if (a.distanceSquared != b.distanceSquared) return a.distanceSquared < b.distanceSquared;
                 return a.critter->id < b.critter->id;

@@ -101,6 +101,17 @@ int main() {
     nav.update({&a, 1}, W, H, true, panels); release(a);
     CHECK(nav.update({&a, 1}, W, H, true, panels).pick);
 
+    // Favorite slots use distinct controls and cannot activate on cancelled touches.
+    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB}) {
+        r = toolRect(tool, W, H);
+        a = point(12, r.x + r.w / 2, r.y + r.h / 2);
+        CHECK(!update({&a, 1}).tool); release(a);
+        x = update({&a, 1}); CHECK(x.tool == tool && !x.pick);
+        a = point(13, r.x + r.w / 2, r.y + r.h / 2);
+        update({&a, 1}); release(a); a.canceled = true;
+        CHECK(!update({&a, 1}).tool);
+    }
+
     // Portrait layout remains inside window; all buttons are independently hit-testable.
     for (int i = 0; i < kToolCount; ++i) {
         const auto tool = static_cast<Tool>(i);

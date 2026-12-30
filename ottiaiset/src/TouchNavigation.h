@@ -13,15 +13,15 @@
 
 namespace ottiaiset {
 using thengine::Vector2;
-enum class Tool { Pause, Speed, View, Orbit, Follow, Pick, Panel, LineUp, Home, Clear, NewWorld, Fullscreen, Feed, Count };
+enum class Tool { Pause, Speed, View, Orbit, Follow, Pick, Panel, LineUp, Home, Clear, NewWorld, Fullscreen, Feed, FavoriteA, FavoriteB, Count };
 struct ToolRect { float x, y, w, h; };
 inline constexpr int kToolCount = static_cast<int>(Tool::Count);
 inline float toolScale(float w, float h) { return std::min(w / 1200.0f, h / 900.0f); }
 inline float toolbarHeight(float w, float h) { return 144 * toolScale(w, h); }
 inline ToolRect toolRect(Tool tool, float w, float h) {
-    const float u = toolScale(w, h), gap = 8 * u, bh = 64 * u, bw = (w - 8 * gap) / 7;
+    const float u = toolScale(w, h), gap = 8 * u, bh = 64 * u, bw = (w - 9 * gap) / 8;
     const int i = static_cast<int>(tool);
-    return {gap + (i % 7) * (bw + gap), gap + (i / 7) * (bh + gap), bw, bh};
+    return {gap + (i % 8) * (bw + gap), gap + (i / 8) * (bh + gap), bw, bh};
 }
 inline bool contains(ToolRect r, Vector2 p) {
     return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;

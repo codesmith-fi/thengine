@@ -43,6 +43,8 @@ constexpr float kDrawScale = 1.5f; // critters are drawn larger than they are
 const te::Color kWhite{235, 240, 255}, kDim{145, 160, 190}, kWater{90, 180, 255}, kLand{170, 220, 90},
     kHunter{255, 90, 80}, kPanel{6, 10, 20, 215}, kEdge{90, 120, 170, 160};
 
+constexpr te::Color kFavoriteColors[] = {{255, 115, 210}, {120, 255, 190}};
+
 struct Options {
     std::uint64_t seed = 0; // 0: a new one each time
     float warp = 0.0f;      // world seconds to run before showing
@@ -128,6 +130,8 @@ protected:
         readNavigation();
         if (m_navigation.tool) applyTool(*m_navigation.tool);
         if (Input::isKeyJustPressed(Key::B)) applyTool(ot::Tool::Feed);
+        if (Input::isKeyJustPressed(Key::Z)) applyTool(ot::Tool::FavoriteA);
+        if (Input::isKeyJustPressed(Key::X)) applyTool(ot::Tool::FavoriteB);
 
         m_time += dt;
         if (!m_paused) {
@@ -146,6 +150,8 @@ protected:
             }
             m_clock = std::min(m_clock, ot::kTick);
         }
+        if (m_favorites.prune([&](std::uint32_t id) { return m_world.find(id) >= 0; }))
+            favoriteNotice("A favorite died; its slot is now free");
         if (m_3d) look3d();
         else look();
         if (Input::isMouseButtonJustReleased(te::MouseButton::Left)) m_mouseClickValid = false;
@@ -168,7 +174,7 @@ protected:
             const float aspect = m_width / m_height;
             if (m_lineUp.empty()) {
                 static_cast<void>(m_view.aim(m_orbit, aspect));
-                m_view.draw(m_world, m_paused ? 0.0f : m_clock, m_time, m_selected);
+                m_view.draw(m_world, m_paused ? 0.0f : m_clock, m_time, m_selected, m_favorites);
             } else {
                 static_cast<void>(m_view.aim(kLineUpView, aspect));
                 m_view.drawLineUp(m_lineUp, m_time);
@@ -277,6 +283,8 @@ private:
         case Tool::NewWorld: newWorld(0); break;
         case Tool::Fullscreen: setFullscreen(!isFullscreen()); break;
         case Tool::Feed: if (m_lineUp.empty()) { m_feeding = !m_feeding; m_feedMessageUntil = 0; } break;
+        case Tool::FavoriteA: chooseFavorite(0); break;
+        case Tool::FavoriteB: chooseFavorite(1); break;
         default: break;
         }
         // A toolbar action and view motion in the same frame must not leak
@@ -289,25 +297,61 @@ private:
         m_touch.reset();
     }
 
+    void favoriteNotice(const char* message) {
+        m_favoriteMessage = message;
+        m_favoriteMessageUntil = m_time + 2.5f;
+    }
+
+    void chooseFavorite(std::size_t slot) {
+        if (!m_lineUp.empty()) return;
+        m_feeding = false;
+        if (m_world.find(m_selected) < 0) {
+            const auto id = m_favorites.get(slot);
+            if (m_world.find(id) >= 0) {
+                m_selected = id;
+                m_follow = true;
+                favoriteNotice("Following favorite");
+            } else favoriteNotice("Inspect a critter first, then choose Fav A or Fav B");
+            return;
+        }
+        using Change = ot::FavoritePair::Change;
+        switch (m_favorites.toggle(slot, m_selected)) {
+        case Change::Added: favoriteNotice(m_favorites.ready() ? "Favorite pair selected" : "Favorite selected"); break;
+        case Change::Removed: favoriteNotice("Favorite removed"); break;
+        case Change::Duplicate: favoriteNotice("This critter is already in the other slot"); break;
+        default: break;
+        }
+    }
+
     void drawToolbar() {
         using ot::Tool;
         const float u = ot::toolScale(m_width, m_height);
-        char speed[24];
+        char speed[24], favoriteA[32], favoriteB[32];
+        const auto label = [&](char* out, std::size_t size, std::size_t slot) {
+            if (const auto id = m_favorites.get(slot)) std::snprintf(out, size, "Fav %c: #%u", 'A' + static_cast<int>(slot), static_cast<unsigned>(id));
+            else std::snprintf(out, size, "Fav %c: empty", 'A' + static_cast<int>(slot));
+        };
+        label(favoriteA, sizeof favoriteA, 0);
+        label(favoriteB, sizeof favoriteB, 1);
         std::snprintf(speed, sizeof speed, "Speed %dx", kSpeeds[static_cast<std::size_t>(m_speed)]);
         const char* labels[ot::kToolCount] = {m_paused ? "Resume" : "Pause", speed,
             m_has3d ? (m_3d ? "2D view" : "3D view") : "2D only", m_touchOrbit && m_3d ? "Orbit: on" : "Orbit: off",
             m_follow ? "Following" : "Follow", "Find critter", "Panel", m_lineUp.empty() ? "Line-up" : "World",
-            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off"};
+            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off", favoriteA, favoriteB};
         for (int i = 0; i < ot::kToolCount; ++i) {
             const auto tool = static_cast<Tool>(i);
             const auto r = ot::toolRect(tool, m_width, m_height);
+            const int favorite = tool == Tool::FavoriteA ? 0 : (tool == Tool::FavoriteB ? 1 : -1);
             const bool enabled = ((tool != Tool::View && tool != Tool::LineUp) || m_has3d) &&
-                                 (tool != Tool::Orbit || m_3d) && (tool != Tool::Feed || m_lineUp.empty());
+                                 (tool != Tool::Orbit || m_3d) && ((tool != Tool::Feed && favorite < 0) || m_lineUp.empty());
             box(r.x, r.y, r.w, r.h);
             if (tool == Tool::Feed && m_feeding) m_vectors->drawRect({r.x, r.y}, {r.x + r.w, r.y + r.h}, 2.0f, {255,195,65});
+            if (favorite >= 0 && m_favorites.get(static_cast<std::size_t>(favorite)))
+                m_vectors->drawRect({r.x, r.y}, {r.x + r.w, r.y + r.h}, 2.0f, kFavoriteColors[favorite]);
+            const auto color = enabled ? (favorite >= 0 ? kFavoriteColors[favorite] : kWhite) : kDim;
             const float size = std::min(24.0f * u, r.w / (0.63f * static_cast<float>(std::strlen(labels[i]) + 1)));
             text({r.x + (r.w - size * 0.60f * std::strlen(labels[i])) * 0.5f,
-                  r.y + r.h * 0.5f + size * 0.35f}, size / m_u, enabled ? kWhite : kDim, labels[i]);
+                  r.y + r.h * 0.5f + size * 0.35f}, size / m_u, color, labels[i]);
         }
     }
 
@@ -323,6 +367,8 @@ private:
     void newWorld(std::uint64_t seed) {
         m_seed = seed ? seed : (std::random_device{}() % 100000u) + 1u;
         m_world.reset(m_seed);
+        m_favorites.clear();
+        m_favoriteMessageUntil = 0;
         m_ground.build(m_world.terrain());
         if (m_has3d) m_view.build(getRenderer(), m_world.terrain());
         m_lineUp.clear();
@@ -579,6 +625,8 @@ private:
             const float ahead = m_paused ? 0.0f : c.speed * m_clock;
             const Vector2 pos{c.pos.x + std::cos(c.heading) * ahead, c.pos.y + std::sin(c.heading) * ahead};
             ot::drawCritter(b, c, m_world.terrain().water(c.pos), ahead, kDrawScale);
+            const int favorite = m_favorites.slotOf(c.id);
+            if (favorite >= 0) b.drawCircle(pos, c.radius() * kDrawScale * 2.8f, 3.0f, kFavoriteColors[favorite], 32);
             if (c.id == m_selected) {
                 b.drawCircle(pos, c.radius() * kDrawScale * 2.2f, 2.0f, kWhite, 28);
                 b.drawCircle(pos, 30.0f + 190.0f * c.genes[ot::kSense], 1.0f, {235, 240, 255, 60}, 48);
@@ -621,11 +669,14 @@ private:
         text({150 * u, top + 132 * u}, 15, kDim, "Seed %u", static_cast<unsigned>(m_seed));
 
         const float hintY = m_height - 18 * u;
-        const char* hint = m_feeding ? (m_time < m_feedMessageUntil ? m_feedMessage : "Tap / click to feed | Drag to move | Feed or B to exit") : te::Input::hasTouchInput()
+        const char* hint = te::Input::hasTouchInput()
             ? (m_3d ? "Tap to inspect | Drag to move | Pinch or twist | Orbit to turn"
                     : "Tap to inspect | Drag to move | Pinch to zoom")
             : (m_3d ? "Drag: move | Right drag: orbit | Wheel: zoom | Click: inspect | Space: pause"
                     : "Drag: move | Wheel: zoom | Click: inspect | Space: pause");
+        if (m_feeding) hint = m_time < m_feedMessageUntil ? m_feedMessage : "Tap / click to feed | Drag to move | Feed or B to exit";
+        else if (m_time < m_favoriteMessageUntil) hint = m_favoriteMessage;
+        else if (m_world.find(m_selected) >= 0) hint = "Fav A / Fav B: mark selected critter | Deselect to follow a favorite";
         const float hintSize = std::min(16.0f, (m_width - 40 * u) / (0.62f * std::strlen(hint) * u));
         box(12 * u, hintY - 18 * u, std::min(m_width - 24 * u, (std::strlen(hint) * hintSize * .62f + 22) * u), 24 * u);
         text({22 * u, hintY}, hintSize, m_feeding ? te::Color{255,195,65} : kDim, hint);
@@ -716,6 +767,8 @@ private:
         const ot::Critter& c = m_world.critters()[static_cast<std::size_t>(index)];
         const float u = m_u, x = 12 * u, y = ot::toolbarHeight(m_width, m_height) + 156 * u;
         box(x, y, 330 * u, 506 * u);
+        const int favorite = m_favorites.slotOf(c.id);
+        if (favorite >= 0) m_vectors->drawRect({x, y}, {x + 330 * u, y + 506 * u}, 2 * u, kFavoriteColors[favorite]);
         static constexpr const char* kMoods[] = {"Wandering", "Seeking food", "Hunting", "Fleeing",
                                                  "Gasping"};
         text({x + 12 * u, y + 24 * u}, 15, ot::familyColour(c.genes[ot::kHue]), "Critter %u",
@@ -762,6 +815,9 @@ private:
     std::uniform_int_distribution<std::uint32_t> m_pick;
     std::uint64_t m_seed = 1;
     std::uint32_t m_selected = 0;
+    ot::FavoritePair m_favorites;
+    float m_favoriteMessageUntil = 0;
+    const char* m_favoriteMessage = "";
     Vector2 m_centre{ot::kWorldWidth / 2, ot::kWorldHeight / 2}, m_lastMouse, m_pressed;
     float m_zoom = 1.0f, m_clock = 0.0f, m_time = 0.0f, m_width = 1600.0f, m_height = 900.0f, m_u = 1.0f;
     int m_speed = 0, m_panel = 0;

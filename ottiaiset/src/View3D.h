@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Ecosystem.h"
+#include "FavoritePair.h"
 #include "Rig.h"
 
 #include "thengine/graphics3d/Camera3D.h"
@@ -45,7 +46,7 @@ public:
     [[nodiscard]] const thengine::g3d::Camera3D& aim(const Orbit& orbit, float aspect);
 
     // `ahead`: the part of a step not yet simulated, in seconds.
-    void draw(const Ecosystem& world, float ahead, float time, std::uint32_t selected);
+    void draw(const Ecosystem& world, float ahead, float time, std::uint32_t selected, const FavoritePair& favorites);
     // A line-up of different critters stepping on the spot.
     void drawLineUp(const std::vector<Critter>& critters, float time);
 
