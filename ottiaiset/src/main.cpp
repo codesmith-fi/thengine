@@ -132,6 +132,7 @@ protected:
         if (Input::isKeyJustPressed(Key::B)) applyTool(ot::Tool::Feed);
         if (Input::isKeyJustPressed(Key::Z)) applyTool(ot::Tool::FavoriteA);
         if (Input::isKeyJustPressed(Key::X)) applyTool(ot::Tool::FavoriteB);
+        if (Input::isKeyJustPressed(Key::Y)) applyTool(ot::Tool::Breed);
 
         m_time += dt;
         if (!m_paused) {
@@ -285,6 +286,7 @@ private:
         case Tool::Feed: if (m_lineUp.empty()) { m_feeding = !m_feeding; m_feedMessageUntil = 0; } break;
         case Tool::FavoriteA: chooseFavorite(0); break;
         case Tool::FavoriteB: chooseFavorite(1); break;
+        case Tool::Breed: breedFavorites(); break;
         default: break;
         }
         // A toolbar action and view motion in the same frame must not leak
@@ -323,6 +325,30 @@ private:
         }
     }
 
+    void breedFavorites() {
+        if (!m_lineUp.empty()) return;
+        m_feeding = false;
+        const auto result = m_world.breedFavorites(m_favorites.get(0), m_favorites.get(1));
+        using Status = ot::BreedStatus;
+        switch (result.status) {
+        case Status::Success:
+            m_selected = result.childId;
+            m_follow = true;
+            favoriteNotice("Offspring born! Following your new critter");
+            // Avoid losing a newborn to fast-forward before it can be inspected.
+            m_speed = 0;
+            m_clock = 0;
+            break;
+        case Status::MissingParents: favoriteNotice("Choose two living favorites first"); break;
+        case Status::SameParent: favoriteNotice("Choose two different favorites"); break;
+        case Status::PopulationFull: favoriteNotice("Population limit reached"); break;
+        case Status::TooYoung: favoriteNotice("Both favorites must be at least 6 seconds old"); break;
+        case Status::LowEnergy: favoriteNotice("Both favorites need at least 40% energy"); break;
+        case Status::LowOxygen: favoriteNotice("Both favorites need at least 35% oxygen"); break;
+        case Status::CoolingDown: favoriteNotice("Parents need 5 world seconds between assisted births"); break;
+        }
+    }
+
     void drawToolbar() {
         using ot::Tool;
         const float u = ot::toolScale(m_width, m_height);
@@ -337,13 +363,14 @@ private:
         const char* labels[ot::kToolCount] = {m_paused ? "Resume" : "Pause", speed,
             m_has3d ? (m_3d ? "2D view" : "3D view") : "2D only", m_touchOrbit && m_3d ? "Orbit: on" : "Orbit: off",
             m_follow ? "Following" : "Follow", "Find critter", "Panel", m_lineUp.empty() ? "Line-up" : "World",
-            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off", favoriteA, favoriteB};
+            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off", favoriteA, favoriteB, "Breed pair"};
         for (int i = 0; i < ot::kToolCount; ++i) {
             const auto tool = static_cast<Tool>(i);
             const auto r = ot::toolRect(tool, m_width, m_height);
             const int favorite = tool == Tool::FavoriteA ? 0 : (tool == Tool::FavoriteB ? 1 : -1);
             const bool enabled = ((tool != Tool::View && tool != Tool::LineUp) || m_has3d) &&
-                                 (tool != Tool::Orbit || m_3d) && ((tool != Tool::Feed && favorite < 0) || m_lineUp.empty());
+                                 (tool != Tool::Orbit || m_3d) && ((tool != Tool::Feed && tool != Tool::Breed && favorite < 0) || m_lineUp.empty()) &&
+                                 (tool != Tool::Breed || m_favorites.ready());
             box(r.x, r.y, r.w, r.h);
             if (tool == Tool::Feed && m_feeding) m_vectors->drawRect({r.x, r.y}, {r.x + r.w, r.y + r.h}, 2.0f, {255,195,65});
             if (favorite >= 0 && m_favorites.get(static_cast<std::size_t>(favorite)))
@@ -677,6 +704,7 @@ private:
         if (m_feeding) hint = m_time < m_feedMessageUntil ? m_feedMessage : "Tap / click to feed | Drag to move | Feed or B to exit";
         else if (m_time < m_favoriteMessageUntil) hint = m_favoriteMessage;
         else if (m_world.find(m_selected) >= 0) hint = "Fav A / Fav B: mark selected critter | Deselect to follow a favorite";
+        else if (m_favorites.ready()) hint = "Breed pair (Y): create offspring from your two favorites";
         const float hintSize = std::min(16.0f, (m_width - 40 * u) / (0.62f * std::strlen(hint) * u));
         box(12 * u, hintY - 18 * u, std::min(m_width - 24 * u, (std::strlen(hint) * hintSize * .62f + 22) * u), 24 * u);
         text({22 * u, hintY}, hintSize, m_feeding ? te::Color{255,195,65} : kDim, hint);
@@ -794,6 +822,12 @@ private:
         for (std::size_t i = 0; i < ot::kGeneCount; ++i)
             bar(y + (136 + 21 * static_cast<float>(i)) * u, kEnglishGenes[i], c.genes[i],
                 ot::familyColour(c.genes[ot::kHue]));
+        if (c.parentB)
+            text({x + 12 * u, y + 496 * u}, 13, kDim, "%s #%u + #%u", c.assisted ? "Assisted parents" : "Parents",
+                 static_cast<unsigned>(c.parentA), static_cast<unsigned>(c.parentB));
+        else if (c.parentA)
+            text({x + 12 * u, y + 496 * u}, 13, kDim, "Parent #%u", static_cast<unsigned>(c.parentA));
+        else text({x + 12 * u, y + 496 * u}, 13, kDim, "Founder");
     }
 
     Options m_options;

@@ -13,7 +13,7 @@
 
 namespace ottiaiset {
 using thengine::Vector2;
-enum class Tool { Pause, Speed, View, Orbit, Follow, Pick, Panel, LineUp, Home, Clear, NewWorld, Fullscreen, Feed, FavoriteA, FavoriteB, Count };
+enum class Tool { Pause, Speed, View, Orbit, Follow, Pick, Panel, LineUp, Home, Clear, NewWorld, Fullscreen, Feed, FavoriteA, FavoriteB, Breed, Count };
 struct ToolRect { float x, y, w, h; };
 inline constexpr int kToolCount = static_cast<int>(Tool::Count);
 inline float toolScale(float w, float h) { return std::min(w / 1200.0f, h / 900.0f); }

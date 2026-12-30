@@ -183,6 +183,7 @@ Ecosystem::Ecosystem() {
 
 void Ecosystem::reset(std::uint64_t seed, int founders) {
     m_rng = Rng(seed);
+    m_assistedRng = Rng(seed ^ 0xD6E8FEB86659FD93ull);
     m_terrain.generate(m_rng);
     m_critters.clear();
     m_young.clear();
@@ -441,11 +442,54 @@ void Ecosystem::breed(std::size_t index) {
     child.pos = mother.pos;
     child.heading = m_rng.range(-kPi, kPi);
     child.generation = mother.generation + 1;
+    child.parentA = mother.id;
+    child.parentB = mate >= 0 ? m_critters[static_cast<std::size_t>(mate)].id : 0;
     child.id = m_nextId++;
     child.think = m_rng.range(0.0f, 0.3f);
     ++mother.children;
     ++m_births;
     m_young.push_back(child);
+}
+
+BreedResult Ecosystem::breedFavorites(std::uint32_t a, std::uint32_t b) {
+    const int ia = find(a), ib = find(b);
+    if (ia < 0 || ib < 0) return {BreedStatus::MissingParents};
+    if (ia == ib) return {BreedStatus::SameParent};
+    if (m_critters.size() >= kMaxCritters) return {BreedStatus::PopulationFull};
+    auto& first = m_critters[static_cast<std::size_t>(ia)];
+    auto& second = m_critters[static_cast<std::size_t>(ib)];
+    if (first.dead || second.dead) return {BreedStatus::MissingParents};
+    if (first.age < 6.0f || second.age < 6.0f) return {BreedStatus::TooYoung};
+    if (m_time < first.assistedReadyAt || m_time < second.assistedReadyAt) return {BreedStatus::CoolingDown};
+    if (first.energy < first.maxEnergy() * 0.4f || second.energy < second.maxEnergy() * 0.4f)
+        return {BreedStatus::LowEnergy};
+    if (first.oxygen < 0.35f || second.oxygen < 0.35f) return {BreedStatus::LowOxygen};
+
+    Critter child;
+    child.genes = crossover(first.genes, second.genes, m_assistedRng);
+    mutate(child.genes, m_assistedRng);
+    child.body = buildBody(child.genes);
+    // Each parent contributes energy; the birth itself costs another 3 each.
+    const float giftA = first.energy * (0.2f + 0.15f * first.genes[kCare]);
+    const float giftB = second.energy * (0.2f + 0.15f * second.genes[kCare]);
+    child.energy = std::min(child.maxEnergy(), giftA + giftB);
+    // Assisted breeding may cross distant critters. Spawn by the parent whose
+    // environment best matches the child's inherited breathing apparatus.
+    const bool wetA = m_terrain.water(first.pos), wetB = m_terrain.water(second.pos);
+    const bool prefersWater = child.genes[kGills] >= 0.5f;
+    child.pos = wetA != wetB && wetB == prefersWater ? second.pos : first.pos;
+    child.heading = m_assistedRng.range(-kPi, kPi);
+    child.think = m_assistedRng.range(0.0f, 0.3f);
+    child.generation = std::max(first.generation, second.generation) + 1;
+    child.id = m_nextId++;
+    child.parentA = a; child.parentB = b; child.assisted = true;
+    first.energy -= giftA + 3.0f;
+    second.energy -= giftB + 3.0f;
+    first.assistedReadyAt = second.assistedReadyAt = m_time + kAssistedCooldown;
+    ++first.children; ++second.children; ++m_births;
+    // Called between simulation ticks; the vector was reserved to kMaxCritters.
+    m_critters.push_back(child);
+    return {BreedStatus::Success, child.id};
 }
 
 void Ecosystem::step() {

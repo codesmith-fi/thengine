@@ -107,6 +107,46 @@ int main(int argc, char** argv) {
         CHECK(pair.get(0) == 0 && pair.get(1) == 0);
     }
 
+    // Assisted breeding is an explicit, bounded two-parent intervention.
+    {
+        Ecosystem eco, replay;
+        eco.reset(123, 80);
+        replay.reset(123, 80);
+        std::uint32_t a = 0, b = 0, juvenile = 0;
+        for (const Critter& c : eco.critters()) {
+            if (c.age >= 6.0f) {
+                if (!a) a = c.id; else if (!b) b = c.id;
+            } else juvenile = c.id;
+        }
+        CHECK(a && b && juvenile);
+        CHECK(eco.breedFavorites(a, 0).status == BreedStatus::MissingParents);
+        CHECK(eco.breedFavorites(a, a).status == BreedStatus::SameParent);
+        CHECK(eco.breedFavorites(a, juvenile).status == BreedStatus::TooYoung);
+        CHECK(eco.births() == 0 && eco.critters().size() == 80);
+        const Critter beforeA = eco.critters()[static_cast<std::size_t>(eco.find(a))];
+        const Critter beforeB = eco.critters()[static_cast<std::size_t>(eco.find(b))];
+        const auto result = eco.breedFavorites(a, b);
+        const auto same = replay.breedFavorites(a, b);
+        CHECK(result.status == BreedStatus::Success && same.status == BreedStatus::Success);
+        CHECK(result.childId != 0 && result.childId == same.childId);
+        CHECK(eco.births() == 1 && eco.critters().size() == 81);
+        const auto& child = eco.critters().back();
+        CHECK(child.id == result.childId && child.assisted && child.parentA == a && child.parentB == b);
+        CHECK(child.genes == replay.critters().back().genes);
+        CHECK(child.generation == 1 && child.age == 0);
+        CHECK(child.energy > 0 && child.energy <= child.maxEnergy());
+        for (float v : child.genes) CHECK(v >= 0 && v <= 1);
+        const auto& afterA = eco.critters()[static_cast<std::size_t>(eco.find(a))];
+        const auto& afterB = eco.critters()[static_cast<std::size_t>(eco.find(b))];
+        CHECK(afterA.energy < beforeA.energy && afterB.energy < beforeB.energy);
+        CHECK(afterA.children == beforeA.children + 1 && afterB.children == beforeB.children + 1);
+        CHECK(eco.breedFavorites(b, a).status == BreedStatus::CoolingDown);
+        CHECK(eco.births() == 1 && eco.critters().size() == 81);
+        eco.reset(123, Ecosystem::kMaxCritters);
+        CHECK(eco.breedFavorites(1, 2).status == BreedStatus::PopulationFull);
+        CHECK(eco.births() == 0 && eco.critters().size() == Ecosystem::kMaxCritters);
+    }
+
     // Supplemental food is bounded, independent of natural plant slots, and expires.
     {
         Ecosystem eco;
@@ -194,6 +234,7 @@ int main(int argc, char** argv) {
         CHECK(smallest > 30);
         CHECK(biggest < Ecosystem::kMaxCritters);
         CHECK(last.generation > 15);
+        for (const auto& c : a.critters()) if (c.generation > 0) CHECK(c.parentA != 0 && !c.assisted);
         CHECK(distance(first.mean, last.mean) > 0.03f);
         Genome wet, dry;
         int wets, drys;

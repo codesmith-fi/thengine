@@ -58,6 +58,9 @@ struct Critter {
     int targetPlant = -1;
     Mood mood = Mood::Wander;
     std::uint32_t id = 0;
+    std::uint32_t parentA = 0, parentB = 0; // 0 for absent parent
+    double assistedReadyAt = 0.0;
+    bool assisted = false;
     int generation = 0;
     int children = 0;
     bool dead = false;
@@ -86,6 +89,12 @@ struct Sample {
     Genome mean{};
 };
 
+enum class BreedStatus { Success, MissingParents, SameParent, PopulationFull, TooYoung, LowEnergy, LowOxygen, CoolingDown };
+struct BreedResult {
+    BreedStatus status;
+    std::uint32_t childId = 0;
+};
+
 class Ecosystem {
 public:
     static constexpr int kMaxCritters = 1500; // room, not a target; food sets the size
@@ -100,6 +109,9 @@ public:
     void step(); // advances the world by kTick
     // Adds edible plants near a tap, without displacing natural plants.
     int sprinkleFood(Vec centre);
+    // Optional assisted cross, independent of natural breeding and bounded by resources.
+    static constexpr double kAssistedCooldown = 5.0;
+    [[nodiscard]] BreedResult breedFavorites(std::uint32_t a, std::uint32_t b);
 
     [[nodiscard]] const Terrain& terrain() const { return m_terrain; }
     [[nodiscard]] const std::vector<Critter>& critters() const { return m_critters; }
@@ -136,7 +148,7 @@ private:
     void grow(int count);
     void record();
 
-    Rng m_rng;
+    Rng m_rng, m_assistedRng;
     Terrain m_terrain;
     std::vector<Critter> m_critters, m_young;
     std::vector<Plant> m_plants;

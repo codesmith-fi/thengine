@@ -102,7 +102,7 @@ int main() {
     CHECK(nav.update({&a, 1}, W, H, true, panels).pick);
 
     // Favorite slots use distinct controls and cannot activate on cancelled touches.
-    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB}) {
+    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB, Tool::Breed}) {
         r = toolRect(tool, W, H);
         a = point(12, r.x + r.w / 2, r.y + r.h / 2);
         CHECK(!update({&a, 1}).tool); release(a);
