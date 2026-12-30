@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Öttiäiset</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #070914; color: #96a5c8; font: 16px monospace; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  /* 16:9, as large as the window allows. SDL maps the mouse through the CSS size. */
+  #canvas { width: min(100vw, 177.78vh) !important; height: min(56.25vw, 100vh) !important; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #status { position: fixed; bottom: 12px; left: 0; right: 0; text-align: center; white-space: pre-wrap; }
+  #status.error { top: 50%; bottom: auto; transform: translateY(-50%); margin: 0 auto; max-width: 36em; padding: 1em; background: #070914; color: #e1e7f5; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+<div id="status" role="status">Checking WebGPU support…</div>
+<!-- Emscripten supplies the script tag; keep it inert until the browser check passes. -->
+<template id="game-script">{{{ SCRIPT }}}</template>
+<script>
+  const status = document.getElementById('status');
+  const canvas = document.getElementById('canvas');
+  const webgpuHelp = 'Try an up-to-date version of Chrome or Edge, and check your browser’s hardware acceleration settings and graphics drivers. On Linux, WebGPU support also depends on the browser and graphics environment. Alternatively, use the downloadable native version.';
+  let failed = false;
+  function showError(message, detail) {
+    if (failed) return;
+    failed = true;
+    status.classList.add('error');
+    status.textContent = message + '\n\n' + webgpuHelp;
+    if (detail) console.error(detail);
+  }
+  function reportLog(text, fallback) {
+    const message = String(text);
+    if (/WebGPU device has been lost|WebGPU uncaptured error|Cannot push (?:vertex|fragment|compute) uniform data/i.test(message)) {
+      console.error(message);
+      // Device loss is fatal. Validation failures are useful diagnostics but
+      // may be recoverable, so do not cover the canvas for those.
+      if (/WebGPU device has been lost/i.test(message))
+        showError('The graphics device was lost. Reload the aquarium and try 2D view.', message);
+    } else fallback(text);
+  }
+  const query = new URLSearchParams(location.search);
+  const args = [];
+  if (query.has('2d')) args.push('--2d');
+  if (query.has('seed')) args.push('--seed', query.get('seed'));
+  var Module = {
+    canvas,
+    arguments: args,
+    print: (text) => reportLog(text, console.log),
+    printErr: (text) => reportLog(text, console.warn),
+    setStatus: (text) => { if (!failed) status.textContent = text ? 'Loading…' : ''; },
+    onAbort: (reason) => showError('The aquarium has stopped unexpectedly.', reason),
+    reportStartupError: () => showError('Failed to initialize the aquarium’s graphics or other resources.'),
+    onRuntimeInitialized: () => canvas.focus(),
+  };
+  canvas.addEventListener('pointerdown', () => canvas.focus());
+  window.addEventListener('error', (event) => showError('An error occurred while running the aquarium.', event.error || event.message));
+  window.addEventListener('unhandledrejection', (event) => showError('An error occurred while running the aquarium.', event.reason));
+
+  async function startGame() {
+    if (!window.isSecureContext) {
+      showError('WebGPU requires a secure context (HTTPS or localhost).');
+      return;
+    }
+    if (!navigator.gpu) {
+      showError('WebGPU is not available in this browser.');
+      return;
+    }
+    try {
+      // The API can exist even when no usable GPU adapter is available.
+      // SDL still creates its own GPU device using its actual requirements.
+      if (!await navigator.gpu.requestAdapter()) {
+        showError('The browser could not find a WebGPU-compatible graphics adapter.');
+        return;
+      }
+      status.textContent = 'Loading…';
+      const source = document.getElementById('game-script').content.querySelector('script');
+      const script = document.createElement('script');
+      for (const attr of source.attributes) script.setAttribute(attr.name, attr.value);
+      script.textContent = source.textContent;
+      script.onerror = () => showError('Failed to load the aquarium files.');
+      document.body.appendChild(script);
+    } catch (error) {
+      showError('Failed to initialize WebGPU or start the aquarium.', error);
+    }
+  }
+  startGame();
+</script>
+</body>
+</html>

@@ -518,7 +518,8 @@ int Game::run() {
 
   m_windowContext = std::make_unique<WindowContext>();
   m_windowContext->window =
-      SDL_CreateWindow(m_title.c_str(), m_width, m_height, SDL_WINDOW_HIGH_PIXEL_DENSITY);
+      SDL_CreateWindow(m_title.c_str(), m_width, m_height,
+                       m_highPixelDensity ? SDL_WINDOW_HIGH_PIXEL_DENSITY : 0);
   if (!m_windowContext->window) {
     LOG_ERROR() << "Failed to create SDL window: " << SDL_GetError();
     return -1;

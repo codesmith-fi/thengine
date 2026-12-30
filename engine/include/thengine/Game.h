@@ -34,6 +34,8 @@ public:
 
     // Configuration
     void setFramerateLimit(int fps) noexcept;
+    /** Request native pixel density (default true). Set before run() or in onPreWindowCreate(). */
+    void setHighPixelDensity(bool enabled) noexcept { m_highPixelDensity = enabled; }
 
     // Window / display (SDL-free public API; PIMPL keeps SDL in Game.cpp)
     [[nodiscard]] int getWindowWidth() const noexcept;
@@ -125,6 +127,7 @@ private:
     std::string m_windowIconPath;
     int m_width;
     int m_height;
+    bool m_highPixelDensity = true;
     bool m_fullscreen = false;
     DisplayMode m_displayMode = DisplayMode::Windowed;
     bool m_isRunning;

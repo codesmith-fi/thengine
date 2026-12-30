@@ -52,7 +52,8 @@ def convert(source, out, scratch):
 
 def main():
     folders = [pathlib.Path(a).resolve() for a in sys.argv[1:]] or [ROOT / "engine/assets/shaders",
-                                                                    ROOT / "linkotahti/assets/shaders"]
+                                                                    ROOT / "linkotahti/assets/shaders",
+                                                                    ROOT / "ottiaiset/assets/shaders"]
     ok = True
     with tempfile.TemporaryDirectory() as temp:
         for folder in folders:

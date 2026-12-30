@@ -3,6 +3,7 @@
 #include "CritterArt.h"
 #include "Ecosystem.h"
 #include "View3D.h"
+#include "TouchNavigation.h"
 
 #include "thengine/ContentManager.h"
 #include "thengine/Game.h"
@@ -16,11 +17,16 @@
 
 #include <array>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <random>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 namespace te = thengine;
 namespace ot = ottiaiset;
@@ -30,6 +36,9 @@ namespace {
 
 constexpr std::array<int, 6> kSpeeds{1, 2, 4, 8, 16, 64};
 constexpr ot::Orbit kLineUpView{0.0f, 25.0f, 0.0f, 0.75f, 720.0f};
+constexpr std::array<const char*, ot::kGeneCount> kEnglishGenes{
+    "Size", "Slenderness", "Muscle", "Leg pairs", "Joints", "Leg length", "Step rate", "Fins",
+    "Gills", "Sense", "Diet", "Fear", "Habitat", "Fertility", "Care", "Wander", "Hue"};
 constexpr float kDrawScale = 1.5f; // critters are drawn larger than they are
 const te::Color kWhite{235, 240, 255}, kDim{145, 160, 190}, kWater{90, 180, 255}, kLand{170, 220, 90},
     kHunter{255, 90, 80}, kPanel{6, 10, 20, 215}, kEdge{90, 120, 170, 160};
@@ -48,10 +57,18 @@ class Sandbox : public te::Game {
 public:
     explicit Sandbox(Options options)
         : te::Game("Öttiäiset", 1600, 900), m_options(options), m_speed(options.speed) {
+#ifdef __EMSCRIPTEN__
+        setFramerateLimit(60);
+        // Avoid mobile DPR multiplying the swapchain and depth buffer sizes.
+        setHighPixelDensity(false);
+#else
         setFramerateLimit(120);
+#endif
     }
 
 protected:
+    void onPreWindowCreate() override { te::Input::setTouchMouseEmulation(false); }
+
     void onLoadContent() override {
         te::Renderer& r = getRenderer();
         m_content = std::make_unique<te::ContentManager>(r);
@@ -77,6 +94,9 @@ protected:
         using te::Key;
         if (!m_font) {
             std::fprintf(stderr, "Öttiäiset: assets are missing\n");
+#ifdef __EMSCRIPTEN__
+            EM_ASM({ if (Module['reportStartupError']) Module['reportStartupError'](); });
+#endif
             return false;
         }
         if (Input::isKeyJustPressed(Key::Q)) return false;
@@ -102,19 +122,24 @@ protected:
         if (Input::isKeyJustPressed(Key::Tab)) pickCritter(Input::isKeyPressed(Key::LeftShift));
         if (Input::isKeyJustPressed(Key::F)) m_follow = !m_follow;
         if (Input::isKeyJustPressed(Key::Escape)) m_selected = 0;
-        if (Input::isKeyJustPressed(Key::C)) {
-            m_zoom = 1.0f;
-            m_follow = false;
-            m_centre = {ot::kWorldWidth / 2, ot::kWorldHeight / 2};
-            m_orbit = {};
-            m_orbit.distance = 2100.0f;
-        }
+        if (Input::isKeyJustPressed(Key::C)) resetCamera();
+        m_width = static_cast<float>(std::max(1, getWindowWidth()));
+        m_height = static_cast<float>(std::max(1, getWindowHeight()));
+        readNavigation();
+        if (m_navigation.tool) applyTool(*m_navigation.tool);
 
         m_time += dt;
         if (!m_paused) {
             m_clock += std::min(dt, 0.05f) * static_cast<float>(kSpeeds[static_cast<std::size_t>(m_speed)]);
             // A slow machine falls behind the wanted speed, not behind the screen.
+            #ifdef __EMSCRIPTEN__
+            // Fast-forward must yield to the browser even on a slow phone.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(8);
+#endif
             for (int steps = 0; m_clock >= ot::kTick && steps < 120; ++steps) {
+#ifdef __EMSCRIPTEN__
+                if (steps > 0 && std::chrono::steady_clock::now() >= deadline) break;
+#endif
                 m_world.step();
                 m_clock -= ot::kTick;
             }
@@ -122,6 +147,7 @@ protected:
         }
         if (m_3d) look3d();
         else look();
+        if (Input::isMouseButtonJustReleased(te::MouseButton::Left)) m_mouseClickValid = false;
         return true;
     }
 
@@ -168,6 +194,7 @@ protected:
             drawPanel();
             drawSelected();
         }
+        drawToolbar();
         m_vectors->end();
         m_batch->begin();
         for (std::size_t i = 0; i < m_textCount; ++i) {
@@ -179,6 +206,94 @@ protected:
     }
 
 private:
+    void resetCamera() {
+        m_zoom = 1.0f;
+        m_follow = false;
+        m_centre = {ot::kWorldWidth / 2, ot::kWorldHeight / 2};
+        m_orbit = {};
+        m_orbit.distance = 2100.0f;
+    }
+
+    void readNavigation() {
+        using te::Input;
+        using te::MouseButton;
+        m_navigation = m_touch.update(Input::getTouches(), m_width, m_height, hasWindowFocus());
+        m_suppressMouse = m_navigation.active;
+        Vector2 mouse;
+        Input::getMousePosition(&mouse.x, &mouse.y);
+        if (m_suppressMouse || !hasWindowFocus()) {
+            m_mouseToolbar = false;
+            m_mouseTool.reset();
+            m_mouseClickValid = false;
+            m_suppressMouse = true;
+            return;
+        }
+        if (Input::isMouseButtonJustPressed(MouseButton::Left)) {
+            m_mouseToolbar = ot::inToolbar(mouse, m_width, m_height);
+            m_mouseTool = ot::toolAt(mouse, m_width, m_height);
+            m_mouseClickValid = !m_mouseToolbar;
+        }
+        if (m_mouseToolbar) {
+            m_suppressMouse = true;
+            if (Input::isMouseButtonJustReleased(MouseButton::Left)) {
+                if (m_mouseTool && m_mouseTool == ot::toolAt(mouse, m_width, m_height))
+                    m_navigation.tool = m_mouseTool;
+                m_mouseToolbar = false;
+                m_mouseTool.reset();
+            }
+        }
+    }
+
+    void applyTool(ot::Tool tool) {
+        using ot::Tool;
+        switch (tool) {
+        case Tool::Pause: m_paused = !m_paused; break;
+        case Tool::Speed: m_speed = (m_speed + 1) % static_cast<int>(kSpeeds.size()); m_paused = false; break;
+        case Tool::View: if (m_has3d) { m_3d = !m_3d; m_lineUp.clear(); } break;
+        case Tool::Orbit: if (m_3d) m_touchOrbit = !m_touchOrbit; break;
+        case Tool::Follow:
+            if (m_world.find(m_selected) < 0) pickCritter(false);
+            else m_follow = !m_follow;
+            break;
+        case Tool::Pick: pickCritter(false); break;
+        case Tool::Panel: m_panel = (m_panel + 1) % 3; break;
+        case Tool::LineUp: if (m_has3d) { if (m_lineUp.empty()) showLineUp(); else m_lineUp.clear(); } break;
+        case Tool::Home: resetCamera(); break;
+        case Tool::Clear: m_selected = 0; m_follow = false; break;
+        case Tool::NewWorld: newWorld(0); break;
+        case Tool::Fullscreen: setFullscreen(!isFullscreen()); break;
+        default: break;
+        }
+        // A toolbar action and view motion in the same frame must not leak
+        // into a newly selected view or world.
+        m_navigation.drag = {};
+        m_navigation.zoom = 1.0f;
+        m_navigation.twist = 0;
+        m_navigation.pick = false;
+        m_touch.reset();
+    }
+
+    void drawToolbar() {
+        using ot::Tool;
+        const float u = ot::toolScale(m_width, m_height);
+        char speed[24];
+        std::snprintf(speed, sizeof speed, "Speed %dx", kSpeeds[static_cast<std::size_t>(m_speed)]);
+        const char* labels[ot::kToolCount] = {m_paused ? "Resume" : "Pause", speed,
+            m_has3d ? (m_3d ? "2D view" : "3D view") : "2D only", m_touchOrbit && m_3d ? "Orbit: on" : "Orbit: off",
+            m_follow ? "Following" : "Follow", "Find critter", "Panel", m_lineUp.empty() ? "Line-up" : "World",
+            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen"};
+        for (int i = 0; i < ot::kToolCount; ++i) {
+            const auto tool = static_cast<Tool>(i);
+            const auto r = ot::toolRect(tool, m_width, m_height);
+            const bool enabled = ((tool != Tool::View && tool != Tool::LineUp) || m_has3d) &&
+                                 (tool != Tool::Orbit || m_3d);
+            box(r.x, r.y, r.w, r.h);
+            const float size = std::min(24.0f * u, r.w / (0.63f * static_cast<float>(std::strlen(labels[i]) + 1)));
+            text({r.x + (r.w - size * 0.60f * std::strlen(labels[i])) * 0.5f,
+                  r.y + r.h * 0.5f + size * 0.35f}, size / m_u, enabled ? kWhite : kDim, labels[i]);
+        }
+    }
+
     struct Text {
         char chars[160];
         Vector2 pos; // baseline, pixels
@@ -252,8 +367,9 @@ private:
 
     void drawLineUpText() {
         const float u = m_u;
-        text({24 * u, 40 * u}, 19, kWhite, "Kaksitoista erilaista tästä maailmasta");
-        text({24 * u, 64 * u}, 13, kDim, "L takaisin maailmaan   V 2D-näkymä");
+        const float top = ot::toolbarHeight(m_width, m_height);
+        text({24 * u, top + 40 * u}, 19, kWhite, "Twelve different critters from this world");
+        text({24 * u, top + 64 * u}, 13, kDim, "L: return to world   V: 2D view");
         const auto& camera = m_view.aim(kLineUpView, m_width / m_height);
         for (std::size_t i = 0; i < m_lineUp.size(); ++i) {
             const ot::Critter& c = m_lineUp[i];
@@ -263,11 +379,11 @@ private:
             if (!camera.projectWorldToNdc(below, x, y, depth)) continue;
             const Vector2 at{(x + 1) / 2 * m_width - 90 * u, (1 - y) / 2 * m_height};
             if (c.body.legPairs > 0)
-                text(at, 13, ot::familyColour(c.genes[ot::kHue]), "%d paria, %d niveltä%s", c.body.legPairs,
-                     c.body.bones, c.genes[ot::kGills] > 0.5f ? ", uija" : "");
+                text(at, 13, ot::familyColour(c.genes[ot::kHue]), "%d pairs, %d joints%s", c.body.legPairs,
+                     c.body.bones, c.genes[ot::kGills] > 0.5f ? ", swimmer" : "");
             else
-                text(at, 13, ot::familyColour(c.genes[ot::kHue]), "jalaton%s",
-                     c.genes[ot::kGills] > 0.5f ? ", uija" : ", ryömijä");
+                text(at, 13, ot::familyColour(c.genes[ot::kHue]), "Legless%s",
+                     c.genes[ot::kGills] > 0.5f ? ", swimmer" : ", crawler");
         }
     }
 
@@ -278,36 +394,45 @@ private:
         Vector2 mouse;
         Input::getMousePosition(&mouse.x, &mouse.y);
         const Vector2 moved = mouse - m_lastMouse;
-        const float wheel = Input::getMouseWheelDelta();
-        m_orbit.distance = std::clamp(m_orbit.distance * std::pow(0.85f, wheel), 50.0f, 2600.0f);
-        if (Input::isMouseButtonJustPressed(MouseButton::Left)) m_pressed = mouse;
-        const bool turning = Input::isMouseButtonPressed(MouseButton::Right) ||
-                             Input::isMouseButtonPressed(MouseButton::Middle);
-        const bool dragging = Input::isMouseButtonPressed(MouseButton::Left);
-        if (turning && m_dragging) {
-            m_orbit.yaw -= moved.x * 0.006f;
-            m_orbit.pitch = std::clamp(m_orbit.pitch + moved.y * 0.005f, 0.2f, 1.45f);
-        } else if (dragging && m_dragging && (mouse - m_pressed).length() > 6.0f) {
+        const float wheel = m_suppressMouse ? 0 : Input::getMouseWheelDelta();
+        m_orbit.distance = std::clamp(m_orbit.distance * std::pow(0.85f, wheel) / m_navigation.zoom, 50.0f, 2600.0f);
+        if (!m_suppressMouse && Input::isMouseButtonJustPressed(MouseButton::Left)) m_pressed = mouse;
+        const bool turning = !m_suppressMouse && (Input::isMouseButtonPressed(MouseButton::Right) ||
+                             Input::isMouseButtonPressed(MouseButton::Middle));
+        const bool dragging = !m_suppressMouse && Input::isMouseButtonPressed(MouseButton::Left);
+        const auto turn = [&](Vector2 d) {
+            m_orbit.yaw -= d.x * 0.006f;
+            m_orbit.pitch = std::clamp(m_orbit.pitch + d.y * 0.005f, 0.2f, 1.45f);
+        };
+        const auto pan = [&](Vector2 d) {
             // Pull the ground along with the cursor.
             const float k = m_orbit.distance * 0.85f / m_height;
             const float c = std::cos(m_orbit.yaw), s = std::sin(m_orbit.yaw);
-            const float along = moved.y * k / std::max(0.4f, std::sin(m_orbit.pitch));
-            m_orbit.x += -moved.x * k * c - along * s;
-            m_orbit.z += moved.x * k * s - along * c;
+            const float along = d.y * k / std::max(0.4f, std::sin(m_orbit.pitch));
+            m_orbit.x += -d.x * k * c - along * s;
+            m_orbit.z += d.x * k * s - along * c;
             m_follow = false;
+        };
+        if (turning && m_dragging) turn(moved);
+        else if (dragging && m_dragging && (mouse - m_pressed).length() > 6.0f) pan(moved);
+        if (m_navigation.twoFinger) m_orbit.yaw -= m_navigation.twist;
+        if (m_navigation.drag.length() > 0) {
+            if (m_touchOrbit && !m_navigation.twoFinger) turn(m_navigation.drag * (900.0f / m_height));
+            else pan(m_navigation.drag);
         }
         m_dragging = turning || dragging;
         m_lastMouse = mouse;
 
-        if (Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f &&
-            m_lineUp.empty()) {
+        const bool picked = m_navigation.pick || (!m_suppressMouse && m_mouseClickValid && Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f);
+        if (picked && m_lineUp.empty()) {
+            const Vector2 point = m_navigation.pick ? m_navigation.pickAt : mouse;
             const auto& camera = m_view.aim(m_orbit, m_width / m_height);
             m_selected = 0;
-            float nearest = 40.0f;
+            float nearest = m_navigation.pick ? std::max(25.0f, 40.0f * m_height / 900.0f) : 40.0f;
             for (const ot::Critter& c : m_world.critters()) {
                 float x = 0, y = 0, depth = 0;
                 if (!camera.projectWorldToNdc(ot::View3D::position(m_world.terrain(), c), x, y, depth)) continue;
-                const float d = (Vector2{(x + 1) / 2 * m_width, (1 - y) / 2 * m_height} - mouse).length();
+                const float d = (Vector2{(x + 1) / 2 * m_width, (1 - y) / 2 * m_height} - point).length();
                 if (d < nearest) {
                     nearest = d;
                     m_selected = c.id;
@@ -319,6 +444,10 @@ private:
             const ot::Critter& c = m_world.critters()[static_cast<std::size_t>(index)];
             m_orbit.x = c.pos.x;
             m_orbit.z = c.pos.y;
+        }
+        if (!ot::validOrbit(m_orbit)) {
+            std::fprintf(stderr, "Invalid camera state; resetting the view.\n");
+            resetCamera();
         }
         m_orbit.x = std::clamp(m_orbit.x, 0.0f, ot::kWorldWidth);
         m_orbit.z = std::clamp(m_orbit.z, 0.0f, ot::kWorldHeight);
@@ -333,18 +462,24 @@ private:
         using te::MouseButton;
         Vector2 mouse;
         Input::getMousePosition(&mouse.x, &mouse.y);
-        const float wheel = Input::getMouseWheelDelta();
-        if (wheel != 0.0f) {
+        const float wheel = m_suppressMouse ? 0 : Input::getMouseWheelDelta();
+        const auto zoomAt = [&](Vector2 point, float factor) {
             // Zoom towards the cursor.
-            const Vector2 under = m_camera.screenToWorld(mouse.x, mouse.y, m_width, m_height);
+            const Vector2 under = m_centre + (point - Vector2{m_width / 2, m_height / 2}) / viewScale();
             const float before = m_zoom;
-            m_zoom = std::clamp(m_zoom * std::pow(1.2f, wheel), 1.0f, 8.0f);
+            m_zoom = std::clamp(m_zoom * factor, 1.0f, 8.0f);
             if (!m_follow) m_centre = under + (m_centre - under) * (before / m_zoom);
+        };
+        if (wheel != 0.0f) zoomAt(mouse, std::pow(1.2f, wheel));
+        if (m_navigation.zoom != 1.0f) zoomAt(m_navigation.centre - m_navigation.drag, m_navigation.zoom);
+        if (m_navigation.drag.length() > 0) {
+            m_centre -= m_navigation.drag / viewScale();
+            m_follow = false;
         }
-        const bool left = Input::isMouseButtonPressed(MouseButton::Left);
-        const bool drag = left || Input::isMouseButtonPressed(MouseButton::Right) ||
-                          Input::isMouseButtonPressed(MouseButton::Middle);
-        if (Input::isMouseButtonJustPressed(MouseButton::Left)) m_pressed = mouse;
+        const bool left = !m_suppressMouse && Input::isMouseButtonPressed(MouseButton::Left);
+        const bool drag = !m_suppressMouse && (left || Input::isMouseButtonPressed(MouseButton::Right) ||
+                          Input::isMouseButtonPressed(MouseButton::Middle));
+        if (!m_suppressMouse && Input::isMouseButtonJustPressed(MouseButton::Left)) m_pressed = mouse;
         if (drag && (mouse - m_lastMouse).length() > 0.0f && m_dragging) {
             if ((mouse - m_pressed).length() > 6.0f || !left) {
                 m_centre -= (mouse - m_lastMouse) / viewScale();
@@ -354,10 +489,11 @@ private:
         m_dragging = drag;
         m_lastMouse = mouse;
         // A click that did not drag picks the critter under it.
-        if (Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f) {
-            const Vector2 at = m_camera.screenToWorld(mouse.x, mouse.y, m_width, m_height);
+        if (m_navigation.pick || (!m_suppressMouse && m_mouseClickValid && Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f)) {
+            const Vector2 point = m_navigation.pick ? m_navigation.pickAt : mouse;
+            const Vector2 at = m_centre + (point - Vector2{m_width / 2, m_height / 2}) / viewScale();
             m_selected = 0;
-            float nearest = 30.0f;
+            float nearest = m_navigation.pick ? std::max(30.0f, 20.0f / viewScale()) : 30.0f;
             for (const ot::Critter& c : m_world.critters()) {
                 const float d = (Vector2{c.pos.x, c.pos.y} - at).length() - c.radius() * kDrawScale;
                 if (d < nearest) {
@@ -429,32 +565,35 @@ private:
     void drawStatus() {
         const float u = m_u;
         const ot::Sample s = m_world.sample();
-        box(12 * u, 12 * u, 330 * u, 132 * u);
+        const float top = ot::toolbarHeight(m_width, m_height);
+        box(12 * u, top + 12 * u, 330 * u, 132 * u);
         const int seconds = static_cast<int>(m_world.time());
-        text({24 * u, 38 * u}, 19, kWhite, "Öttiäisiä %d", s.population);
-        text({24 * u, 62 * u}, 15, kWater, "vedessä %d", s.inWater);
-        text({150 * u, 62 * u}, 15, kLand, "maalla %d", s.population - s.inWater);
-        text({24 * u, 84 * u}, 15, kHunter, "petoja %d", s.hunters);
-        text({150 * u, 84 * u}, 15, kDim, "sukupolvi %d", s.generation);
-        text({24 * u, 108 * u}, 15, kDim, "aika %d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
-        if (m_paused) text({24 * u, 132 * u}, 15, kWhite, "TAUKO");
-        else text({24 * u, 132 * u}, 15, kWhite, "nopeus %dx", kSpeeds[static_cast<std::size_t>(m_speed)]);
-        text({150 * u, 132 * u}, 15, kDim, "maailma %u", static_cast<unsigned>(m_seed));
+        text({24 * u, top + 38 * u}, 19, kWhite, "Critters %d", s.population);
+        text({24 * u, top + 62 * u}, 15, kWater, "Water %d", s.inWater);
+        text({150 * u, top + 62 * u}, 15, kLand, "Land %d", s.population - s.inWater);
+        text({24 * u, top + 84 * u}, 15, kHunter, "Hunters %d", s.hunters);
+        text({150 * u, top + 84 * u}, 15, kDim, "Gen %d", s.generation);
+        text({24 * u, top + 108 * u}, 15, kDim, "Time %d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+        if (m_paused) text({24 * u, top + 132 * u}, 15, kWhite, "PAUSED");
+        else text({24 * u, top + 132 * u}, 15, kWhite, "Speed %dx", kSpeeds[static_cast<std::size_t>(m_speed)]);
+        text({150 * u, top + 132 * u}, 15, kDim, "Seed %u", static_cast<unsigned>(m_seed));
 
-        box(12 * u, m_height - 38 * u, 1090 * u, 28 * u);
-        text({22 * u, m_height - 19 * u}, 13, kDim,
-             "%s",
-             m_3d ? "Välilyönti tauko  1-6 nopeus  veto siirrä, oikea veto kierrä, rulla  klikkaus/Tab  F seuraa  "
-                    "L rivi  V 2D  G  C  R"
-                  : "Välilyönti tauko  1-6 nopeus  rulla/veto näkymä  klikkaus/Tab valitse  F seuraa  "
-                    "C koko maailma  V 3D  G paneeli  R uusi");
+        const float hintY = m_height - 18 * u;
+        const char* hint = te::Input::hasTouchInput()
+            ? (m_3d ? "Tap to inspect | Drag to move | Pinch or twist | Orbit to turn"
+                    : "Tap to inspect | Drag to move | Pinch to zoom")
+            : (m_3d ? "Drag: move | Right drag: orbit | Wheel: zoom | Click: inspect | Space: pause"
+                    : "Drag: move | Wheel: zoom | Click: inspect | Space: pause");
+        const float hintSize = std::min(16.0f, (m_width - 40 * u) / (0.62f * std::strlen(hint) * u));
+        box(12 * u, hintY - 18 * u, std::min(m_width - 24 * u, (std::strlen(hint) * hintSize * .62f + 22) * u), 24 * u);
+        text({22 * u, hintY}, hintSize, kDim, hint);
         if (s.population == 0)
-            text({m_width / 2 - 230 * u, m_height / 2}, 22, kWhite, "Kaikki kuolivat. R aloittaa uuden maailman.");
+            text({m_width / 2 - 230 * u, m_height / 2}, 22, kWhite, "All critters died. Start a new world.");
     }
 
     void drawPanel() {
         if (m_panel == 2) return;
-        const float u = m_u, x = m_width - 352 * u, y = 12 * u;
+        const float u = m_u, x = m_width - 352 * u, y = ot::toolbarHeight(m_width, m_height) + 12 * u;
         box(x, y, 340 * u, 526 * u);
         if (m_panel == 0) drawElements(x, y);
         else drawGeneHistory(x, y);
@@ -472,12 +611,12 @@ private:
             for (std::size_t i = 0; i < ot::kGeneCount; ++i) sum[i] += c.genes[i];
             ++(water ? wets : drys);
         }
-        text({x + 12 * u, y + 24 * u}, 15, kWhite, "Geenit keskimäärin");
-        text({x + 196 * u, y + 24 * u}, 14, kWater, "vesi");
-        text({x + 256 * u, y + 24 * u}, 14, kLand, "maa");
+        text({x + 12 * u, y + 24 * u}, 15, kWhite, "Average genes");
+        text({x + 196 * u, y + 24 * u}, 14, kWater, "Water");
+        text({x + 256 * u, y + 24 * u}, 14, kLand, "Land");
         for (std::size_t i = 0; i < ot::kHue; ++i) {
             const float row = y + (48 + 20 * static_cast<float>(i)) * u;
-            text({x + 12 * u, row + 4 * u}, 13, kDim, ot::kGeneNames[i]);
+            text({x + 12 * u, row + 4 * u}, 13, kDim, kEnglishGenes[i]);
             m_vectors->fillRect({x + 180 * u, row - 7 * u},
                                 {x + (180 + 150 * wet[i] / std::max(1, wets)) * u, row - 1 * u}, kWater);
             m_vectors->fillRect({x + 180 * u, row},
@@ -500,7 +639,7 @@ private:
 
     void drawGeneHistory(float x, float y) {
         const float u = m_u;
-        text({x + 12 * u, y + 24 * u}, 15, kWhite, "Geenien kehitys (0-1)");
+        text({x + 12 * u, y + 24 * u}, 15, kWhite, "Gene history (0-1)");
         struct Curve { std::size_t gene; te::Color color; float (*value)(const ot::Sample&); };
         const Curve curves[6] = {{ot::kSize, {255, 255, 255}, mean<ot::kSize>},
                                  {ot::kLegs, {255, 180, 60}, mean<ot::kLegs>},
@@ -512,7 +651,7 @@ private:
         for (std::size_t i = 0; i < 6; ++i) {
             line(x + 12 * u, y + 38 * u, 316 * u, 180 * u, 1.0f, curves[i].color, curves[i].value);
             text({x + (12 + 108 * static_cast<float>(i % 3)) * u, y + (240 + 20 * static_cast<float>(i / 3)) * u}, 13,
-                 curves[i].color, ot::kGeneNames[curves[i].gene]);
+                 curves[i].color, kEnglishGenes[curves[i].gene]);
         }
     }
 
@@ -521,7 +660,7 @@ private:
         float top = 100.0f;
         for (std::size_t i = 0; i < m_world.historySize(); ++i)
             top = std::max(top, static_cast<float>(m_world.history(i).population));
-        text({x + 12 * u, y + 12 * u}, 14, kWhite, "Kanta (enintään %d)", static_cast<int>(top));
+        text({x + 12 * u, y + 12 * u}, 14, kWhite, "Population (max %d)", static_cast<int>(top));
         const float gx = x + 12 * u, gy = y + 24 * u, gw = 316 * u, gh = 108 * u;
         m_vectors->drawRect({gx, gy}, {gx + gw, gy + gh}, 1.0f, kEdge);
         line(gx, gy, gw, gh, top, kWhite, [](const ot::Sample& s) { return static_cast<float>(s.population); });
@@ -533,32 +672,32 @@ private:
         const int index = m_world.find(m_selected);
         if (index < 0) return;
         const ot::Critter& c = m_world.critters()[static_cast<std::size_t>(index)];
-        const float u = m_u, x = 12 * u, y = 156 * u;
+        const float u = m_u, x = 12 * u, y = ot::toolbarHeight(m_width, m_height) + 156 * u;
         box(x, y, 330 * u, 506 * u);
-        static constexpr const char* kMoods[] = {"harhailee", "hakee kasvia", "saalistaa", "pakenee",
-                                                 "haukkoo happea"};
-        text({x + 12 * u, y + 24 * u}, 15, ot::familyColour(c.genes[ot::kHue]), "Öttiäinen %u",
+        static constexpr const char* kMoods[] = {"Wandering", "Seeking food", "Hunting", "Fleeing",
+                                                 "Gasping"};
+        text({x + 12 * u, y + 24 * u}, 15, ot::familyColour(c.genes[ot::kHue]), "Critter %u",
              static_cast<unsigned>(c.id));
         text({x + 170 * u, y + 24 * u}, 14, kDim, kMoods[static_cast<int>(c.mood)]);
-        text({x + 12 * u, y + 46 * u}, 13, kDim, "sukupolvi %d, lapsia %d, ikä %.0f s", c.generation, c.children,
+        text({x + 12 * u, y + 46 * u}, 13, kDim, "Gen %d, young %d, age %.0f s", c.generation, c.children,
              static_cast<double>(c.age));
         const auto bar = [&](float row, const char* name, float value, te::Color color) {
             text({x + 12 * u, row + 5 * u}, 13, kDim, name);
             m_vectors->drawRect({x + 180 * u, row - 5 * u}, {x + 318 * u, row + 5 * u}, 1.0f, kEdge);
             m_vectors->fillRect({x + 180 * u, row - 5 * u}, {x + (180 + 138 * value) * u, row + 5 * u}, color);
         };
-        static constexpr const char* kGaits[] = {"ui", "kävelee", "ryömii"};
+        static constexpr const char* kGaits[] = {"Swims", "Walks", "Crawls"};
         const ot::Gait gait = ot::gaitIn(c.body, m_world.terrain().water(c.pos));
         if (c.body.legPairs > 0)
-            text({x + 12 * u, y + 66 * u}, 13, kWhite, "%s, %d jalkaparia, %d niveltä, massa %.1f",
+            text({x + 12 * u, y + 66 * u}, 13, kWhite, "%s, %d pairs, %d joints, mass %.1f",
                  kGaits[static_cast<int>(gait)], c.body.legPairs, c.body.bones, static_cast<double>(c.body.mass));
         else
-            text({x + 12 * u, y + 66 * u}, 13, kWhite, "%s, jalaton, massa %.1f", kGaits[static_cast<int>(gait)],
+            text({x + 12 * u, y + 66 * u}, 13, kWhite, "%s, legless, mass %.1f", kGaits[static_cast<int>(gait)],
                  static_cast<double>(c.body.mass));
-        bar(y + 90 * u, "energia", c.energy / c.maxEnergy(), {255, 190, 60});
-        bar(y + 108 * u, "happi", c.oxygen, {120, 200, 255});
+        bar(y + 90 * u, "Energy", c.energy / c.maxEnergy(), {255, 190, 60});
+        bar(y + 108 * u, "Oxygen", c.oxygen, {120, 200, 255});
         for (std::size_t i = 0; i < ot::kGeneCount; ++i)
-            bar(y + (136 + 21 * static_cast<float>(i)) * u, ot::kGeneNames[i], c.genes[i],
+            bar(y + (136 + 21 * static_cast<float>(i)) * u, kEnglishGenes[i], c.genes[i],
                 ot::familyColour(c.genes[ot::kHue]));
     }
 
@@ -585,6 +724,10 @@ private:
     float m_zoom = 1.0f, m_clock = 0.0f, m_time = 0.0f, m_width = 1600.0f, m_height = 900.0f, m_u = 1.0f;
     int m_speed = 0, m_panel = 0;
     bool m_paused = false, m_follow = false, m_dragging = false;
+    ot::TouchNavigation m_touch;
+    ot::Navigation m_navigation;
+    std::optional<ot::Tool> m_mouseTool;
+    bool m_mouseToolbar = false, m_suppressMouse = false, m_touchOrbit = false, m_mouseClickValid = false;
 };
 
 } // namespace
@@ -610,5 +753,9 @@ int main(int argc, char** argv) {
         else if (more && std::strcmp(argv[i], "--distance") == 0) options.distance = std::strtof(argv[++i], nullptr);
     }
     Sandbox game(options);
-    return game.run();
+    const int result = game.run();
+#ifdef __EMSCRIPTEN__
+    if (result != 0) EM_ASM({ if (Module['reportStartupError']) Module['reportStartupError'](); });
+#endif
+    return result;
 }

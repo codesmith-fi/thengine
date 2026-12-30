@@ -10,6 +10,7 @@
 #include "thengine/graphics3d/MeshRenderer3D.h"
 
 #include <array>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -20,6 +21,18 @@ struct Orbit {
     float x = kWorldWidth / 2, z = kWorldHeight / 2;
     float yaw = 0.0f, pitch = 0.85f, distance = 700.0f;
 };
+
+inline bool validOrbit(const Orbit& o) {
+    return std::isfinite(o.x) && std::isfinite(o.z) && std::isfinite(o.yaw) &&
+           std::isfinite(o.pitch) && std::isfinite(o.distance) && o.distance > 0;
+}
+
+// SDL's WebGPU backend currently has a fixed 1 MiB uniform arena per slot.
+// Keep 25% headroom; one skinned critter uses one aligned palette in slot 2.
+inline constexpr std::size_t kWebUniformBudget = 768 * 1024;
+inline constexpr std::size_t kSkinUniformBytes = (sizeof(thengine::animation::BonePalette) + 255) & ~std::size_t{255};
+inline constexpr std::size_t kWebDetailedCritters = kWebUniformBudget / kSkinUniformBytes;
+static_assert(kWebDetailedCritters > 12);
 
 class View3D {
 public:
@@ -45,6 +58,15 @@ private:
     std::shared_ptr<thengine::g3d::Pipeline3D> m_skinned, m_water, m_instanced;
     std::shared_ptr<thengine::g3d::Mesh3D> m_body, m_ground, m_sea, m_plant, m_floor, m_marker;
     std::array<std::vector<thengine::g3d::MeshInstance3D>, 2> m_plants; // on land, in water
+#ifdef __EMSCRIPTEN__
+    struct VisibleCritter {
+        const Critter* critter;
+        thengine::Vector3 at;
+        float run, distanceSquared;
+    };
+    std::vector<VisibleCritter> m_visible;
+    std::vector<thengine::g3d::MeshInstance3D> m_proxies;
+#endif
     thengine::g3d::Camera3D m_camera;
     Skeleton m_skeleton;
 };

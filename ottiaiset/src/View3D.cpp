@@ -5,6 +5,7 @@
 #include "thengine/graphics/Shader.h"
 #include "thengine/graphics3d/Primitives3D.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ottiaiset {
@@ -208,6 +209,10 @@ bool View3D::load(thengine::Renderer& renderer) {
     m_plant = upload(renderer, Primitives3D::createIcosphere(0, 1.0f));
     m_marker = upload(renderer, Primitives3D::createIcosphere(2, 1.0f));
     for (auto& list : m_plants) list.reserve(Ecosystem::kMaxPlants);
+#ifdef __EMSCRIPTEN__
+    m_visible.reserve(Ecosystem::kMaxCritters);
+    m_proxies.reserve(Ecosystem::kMaxCritters);
+#endif
     return m_skinned && m_instanced && m_water && m_body && m_sea && m_plant && m_marker && m_floor;
 }
 
@@ -215,7 +220,9 @@ void View3D::build(thengine::Renderer& renderer, const Terrain& terrain) {
     m_ground = upload(renderer, groundMesh(terrain));
 }
 
-const Camera3D& View3D::aim(const Orbit& o, float aspect) {
+const Camera3D& View3D::aim(const Orbit& requested, float aspect) {
+    const Orbit o = validOrbit(requested) ? requested : Orbit{};
+    if (!std::isfinite(aspect) || aspect <= 0) aspect = 16.0f / 9.0f;
     const Vector3 target{o.x, 0, o.z};
     const Vector3 back{std::sin(o.yaw) * std::cos(o.pitch), std::sin(o.pitch), std::cos(o.yaw) * std::cos(o.pitch)};
     m_camera.setPerspective(0.8f, aspect, 4.0f, 12000.0f);
@@ -280,13 +287,7 @@ void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t
                                         static_cast<std::uint32_t>(std::min(kMaxMeshInstances3D, list.size() - i)),
                                         {}, m_instanced);
 
-    for (const Critter& c : world.critters()) {
-        const float run = c.speed * ahead;
-        Critter moved;
-        moved.pos = {c.pos.x + std::cos(c.heading) * run, c.pos.y + std::sin(c.heading) * run};
-        moved.genes = c.genes;
-        const Vector3 at = position(world.terrain(), moved);
-        if (!seen(at)) continue;
+    const auto drawDetailed = [&](const Critter& c, Vector3 at, float run) {
         const bool wet = world.terrain().water(c.pos);
         const float size = c.radius() * kScale;
         critter(c, gaitIn(c.body, wet), c.stride + run / c.stepLength() * kPi, place(at, c.heading, size));
@@ -300,7 +301,57 @@ void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t
                                    Matrix4x4::createScale(size * 0.35f, size * 0.35f, size * 0.35f),
                                glow);
         }
+    };
+#ifdef __EMSCRIPTEN__
+    m_visible.clear();
+    m_proxies.clear();
+#endif
+    for (const Critter& c : world.critters()) {
+        const float run = c.speed * ahead;
+        Critter moved;
+        moved.pos = {c.pos.x + std::cos(c.heading) * run, c.pos.y + std::sin(c.heading) * run};
+        moved.genes = c.genes;
+        const Vector3 at = position(world.terrain(), moved);
+        if (!seen(at)) continue;
+#ifdef __EMSCRIPTEN__
+        const Vector3 d = at - m_camera.position;
+        m_visible.push_back({&c, at, run, d.x*d.x + d.y*d.y + d.z*d.z});
+#else
+        drawDetailed(c, at, run);
+#endif
     }
+#ifdef __EMSCRIPTEN__
+    // Selected creature always gets its full anatomy. Otherwise favour nearby
+    // creatures; render the remainder as inexpensive, coloured instances.
+    const auto detailed = std::min(kWebDetailedCritters, m_visible.size());
+    if (detailed < m_visible.size()) {
+        std::partial_sort(m_visible.begin(), m_visible.begin() + detailed, m_visible.end(),
+            [selected](const VisibleCritter& a, const VisibleCritter& b) {
+                const bool as = a.critter->id == selected, bs = b.critter->id == selected;
+                if (as != bs) return as;
+                if (a.distanceSquared != b.distanceSquared) return a.distanceSquared < b.distanceSquared;
+                return a.critter->id < b.critter->id;
+            });
+    }
+    for (std::size_t i = 0; i < m_visible.size(); ++i) {
+        const auto& v = m_visible[i];
+        const auto& c = *v.critter;
+        if (i < detailed) {
+            drawDetailed(c, v.at, v.run);
+        } else {
+            const float size = c.radius() * kScale;
+            MeshInstance3D proxy;
+            proxy.model = place({v.at.x, v.at.y + size * 0.3f, v.at.z}, c.heading, size) *
+                          Matrix4x4::createScale(1.0f + c.genes[kSlender], 0.45f, 0.55f);
+            proxy.color = familyColour(c.genes[kHue]);
+            m_proxies.push_back(proxy);
+        }
+    }
+    for (std::size_t i = 0; i < m_proxies.size(); i += kMaxMeshInstances3D)
+        m_meshes->drawMeshInstanced(*m_plant, m_proxies.data() + i,
+                                   static_cast<std::uint32_t>(std::min(kMaxMeshInstances3D, m_proxies.size() - i)),
+                                   {}, m_instanced);
+#endif
 
     Material3D water;
     water.baseColor = {40, 130, 200, 105};

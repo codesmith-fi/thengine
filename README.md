@@ -52,7 +52,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 - **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers, plus a post-processing example (`TAB`): a 3D scene rendered offscreen and drawn through a vignette `FullscreenPass`.
 - **`animbox`** — 3D animation and model examples, switched with `TAB`: a landing gear state machine, inverse kinematics for legs and a tracking arm, skinned fish, a turret with blended layers, and textured glTF characters (`--robot`).
 - **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics. Also runs in the browser, see [Web build](#web-build-linkotähti) ([README](linkotahti/README.md)).
-- **`ottiaiset`** — a sandbox of critters in water and on land that evolve by natural selection ([README](ottiaiset/README.md)).
+- **`ottiaiset`** — a sandbox of critters in water and on land that evolve by natural selection, with touch navigation and a WebGPU browser build ([README](ottiaiset/README.md)).
 - **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
 
 ---
@@ -129,9 +129,9 @@ cmake --build build -j
 | `THENGINE_FETCH_SDL` | `ON` | Fetch and build SDL3 + SDL3_image via `FetchContent` |
 | `THENGINE_PREFER_SDL_STATIC` | `OFF` | Link `SDL3::SDL3-static` and `SDL3_image::SDL3_image-static` when available |
 
-### Web Build (Linkotähti)
+### Web Build (Linkotähti and Öttiäiset)
 
-Linkotähti also builds for the browser with Emscripten and WebGPU. The other demo applications have no web build yet.
+Linkotähti and Öttiäiset build for the browser with Emscripten and WebGPU. Both support touch as well as desktop input.
 
 **Requirements:** [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (tested with 7.0.5), CMake, Ninja and a browser with WebGPU.
 
@@ -147,6 +147,8 @@ source ~/emsdk/emsdk_env.sh
 ./build_web.sh   # -> build-web/linkotahti/
 python3 -m http.server -d build-web/linkotahti 8000
 ```
+
+For Öttiäiset, use `./build_web.sh ottiaiset`, serve `build-web/ottiaiset/`, and open `ottiaiset.html`.
 
 Then open <http://localhost:8000/linkotahti.html>. The page has to come from a web server; opening the file directly does not work. WebGPU availability depends on the browser, OS, GPU and driver (see the [WebGPU implementation status](https://github.com/gpuweb/gpuweb/wiki/Implementation-Status)). On Linux it may not be enabled by default. The page checks for WebGPU and a usable adapter before loading the game. Keep browser security settings at their defaults for release testing; use the native build if WebGPU is unavailable. To publish the game, copy the files in `build-web/linkotahti/` to any static web server with HTTPS.
 

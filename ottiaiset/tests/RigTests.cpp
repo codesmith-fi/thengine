@@ -1,6 +1,8 @@
 // The skeletons: whatever the genes, knees fold the right way and legs neither
 // cross each other nor go through the body.
 #include "Rig.h"
+#include "View3D.h"
+#include <limits>
 
 #include <cmath>
 #include <cstdio>
@@ -8,6 +10,15 @@
 using namespace ottiaiset;
 
 int main() {
+    static_assert(kWebDetailedCritters * kSkinUniformBytes <= kWebUniformBudget);
+    static_assert(kWebDetailedCritters == 192);
+    Orbit invalid;
+    if (!validOrbit(invalid)) return 1;
+    invalid.distance = 0;
+    if (validOrbit(invalid)) return 1;
+    invalid.distance = 100;
+    invalid.yaw = std::numeric_limits<float>::quiet_NaN();
+    if (validOrbit(invalid)) return 1;
     Rng rng(11);
     Skeleton s;
     int failures = 0, poses = 0;
