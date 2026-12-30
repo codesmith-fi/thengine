@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const html = readFileSync(join(__dirname, '../web/shell.html'), 'utf8');
 const code = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-async function startup({ secure = true, gpu } = {}) {
+async function startup({ secure = true, gpu, storage } = {}) {
   const classes = new Set();
   const status = { textContent: '', classList: { add: (name) => classes.add(name) } };
   const canvas = { addEventListener() {}, focus() {} };
@@ -21,7 +21,7 @@ async function startup({ secure = true, gpu } = {}) {
       body: { appendChild: (script) => loaded.push(script) },
     },
     navigator: { gpu },
-    window: { isSecureContext: secure, addEventListener: (name, fn) => { listeners[name] = fn; } },
+    window: { localStorage: storage, isSecureContext: secure, addEventListener: (name, fn) => { listeners[name] = fn; } },
     location: { search: '?2d&seed=123' }, URLSearchParams,
     console: { log() {}, warn() {}, error() {} },
   };
@@ -88,4 +88,44 @@ test('device loss is explained and validation logs do not block controls', async
   result.module.printErr('WebGPU device has been lost.');
   assert.match(result.status.textContent, /graphics device was lost/);
   assert.ok(result.classes.has('error'));
+});
+
+test('terrarium storage survives a new shell instance', async () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const gpu = { requestAdapter: async () => ({}) };
+  const first = await startup({ gpu, storage });
+  assert.equal(first.module.readTerrarium(), undefined);
+  const save = 'OTTIAISET_TERRARIUM 2\n0 1\n';
+  assert.equal(first.module.writeTerrarium(save), true);
+  const reopened = await startup({ gpu, storage });
+  assert.equal(reopened.module.readTerrarium(), save);
+  assert.equal(reopened.module.writeTerrarium('x'.repeat(65537)), false);
+  assert.equal(reopened.module.readTerrarium(), save);
+});
+test('storage denial or quota failure does not stop the shell', async () => {
+  const storage = { getItem() { throw Error('denied'); }, setItem() { throw Error('quota'); } };
+  const result = await startup({ gpu: { requestAdapter: async () => ({}) }, storage });
+  assert.equal(result.module.readTerrarium(), null);
+  assert.equal(result.module.writeTerrarium('save'), false);
+  assert.equal(result.module.backupTerrarium(1, 'save'), false);
+  assert.equal(result.loaded.length, 1);
+  assert.ok(!result.classes.has('error'));
+});
+
+test('stable save key, legacy lookup and non-destructive migration backups', async () => {
+  const values = new Map([['ottiaiset.terrarium.v1', 'legacy']]);
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const result = await startup({ gpu: { requestAdapter: async () => ({}) }, storage });
+  const m = result.module;
+  assert.equal(m.readTerrarium(), undefined);
+  assert.equal(m.readLegacyTerrarium(), 'legacy');
+  assert.equal(m.backupTerrarium(1, 'old A'), true);
+  assert.equal(m.backupTerrarium(1, 'old B'), true);
+  assert.equal(m.backupTerrarium(1, 'old A'), true);
+  assert.equal(values.get('ottiaiset.terrarium.backup.v1'), 'old A');
+  assert.equal(values.get('ottiaiset.terrarium.backup.v1.1'), 'old B');
+  assert.equal(m.writeTerrarium('migrated'), true);
+  assert.equal(m.readTerrarium(), 'migrated');
+  assert.equal(m.readLegacyTerrarium(), 'legacy');
 });

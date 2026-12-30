@@ -31,6 +31,8 @@ compatibility, allocation, GPU resource lifetime and rendering performance.
 - Build the changed targets, run relevant CTest tests and browser shell tests
   for web changes. Distinguish automated checks from real-device validation.
   Update the API and user documentation when a public capability changes.
+- Persistent game data must follow the save versioning and migration rules in
+  Architecture.md; preserve old saves and test migrations before release.
 - User-facing documentation and error messages are in English.
 - The optional skills in .agent/skills include some legacy game-specific
   examples. Apply those only to the appropriate project; they do not

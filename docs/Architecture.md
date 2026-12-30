@@ -83,3 +83,24 @@ units, ownership, failure behavior, tested platforms and constraints. Use
 English for user-facing documentation and errors. Keep the existing public
 API compatible; tests and demo builds are necessary but do not replace
 physical-device tests for rendering and input changes.
+
+## 10. Persistent game data and migrations
+
+- Every persistent game save must carry a format/schema version. Keep its file
+  name or browser storage key stable across versions; do not make a new empty
+  collection merely because a build changes.
+- Decode and validate into temporary state before replacing the active state.
+  When adding fields or changing their representation, explicitly migrate
+  supported earlier schemas and keep immutable old-format test fixtures.
+- Before replacing an older save, preserve its original bytes in a distinct
+  backup (or keep the original legacy file/key untouched). Commit native
+  writes by temporary file and rename; report browser storage failures without
+  breaking gameplay. If the read, migration, or backup fails, do not overwrite
+  the original. Unknown newer versions must also be protected from overwrite.
+- Test old save -> migrate -> save -> reload, data/identity retention, corrupt
+  and newer version rejection, and backup/write failure. Document limits,
+  storage scope and recovery paths in the application's README. Browser
+  storage is origin-local and cannot guarantee survival of cleared site data,
+  private sessions, or hosting-origin changes.
+- Öttiäiset's versioned terrarium (`ottiaiset/src/Terrarium.*` and
+  `TerrariumStorage.*`) is an example of application-owned migration logic.

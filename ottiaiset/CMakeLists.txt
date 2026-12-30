@@ -1,5 +1,5 @@
 # Öttiäiset: a sandbox of critters that evolve by natural selection.
-add_executable(ottiaiset src/main.cpp src/Ecosystem.cpp src/CritterArt.cpp src/Rig.cpp src/View3D.cpp)
+add_executable(ottiaiset src/main.cpp src/Ecosystem.cpp src/CritterArt.cpp src/Rig.cpp src/View3D.cpp src/Terrarium.cpp src/TerrariumStorage.cpp)
 target_link_libraries(ottiaiset PRIVATE thengine::thengine)
 target_compile_features(ottiaiset PRIVATE cxx_std_20)
 
@@ -54,6 +54,11 @@ if(BUILD_TESTING)
     target_include_directories(thengine_ottiaiset_tests PRIVATE src)
     target_compile_features(thengine_ottiaiset_tests PRIVATE cxx_std_20)
     add_test(NAME thengine_ottiaiset_tests COMMAND thengine_ottiaiset_tests)
+
+    add_executable(thengine_ottiaiset_terrarium_tests tests/TerrariumTests.cpp src/Ecosystem.cpp src/Terrarium.cpp src/TerrariumStorage.cpp)
+    target_include_directories(thengine_ottiaiset_terrarium_tests PRIVATE src)
+    target_compile_features(thengine_ottiaiset_terrarium_tests PRIVATE cxx_std_20)
+    add_test(NAME thengine_ottiaiset_terrarium_tests COMMAND thengine_ottiaiset_terrarium_tests)
 
     # The skeletons the genes build; engine math and IK, no window.
     add_executable(thengine_ottiaiset_rig_tests tests/RigTests.cpp src/Rig.cpp)

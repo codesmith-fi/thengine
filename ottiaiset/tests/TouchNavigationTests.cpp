@@ -83,7 +83,7 @@ int main() {
     // Fullscreen exit hints at the bottom cannot cover any controls.
     CHECK(inToolbar({W / 2, 1}, W, H));
     CHECK(!inToolbar({W / 2, H - 1}, W, H));
-    for (int i = 0; i < kToolCount; ++i) {
+    for (int i = 0; i < kWorldToolCount; ++i) {
         r = toolRect(static_cast<Tool>(i), W, H);
         CHECK(r.y + r.h <= toolbarHeight(W, H));
     }
@@ -102,7 +102,7 @@ int main() {
     CHECK(nav.update({&a, 1}, W, H, true, panels).pick);
 
     // Favorite slots use distinct controls and cannot activate on cancelled touches.
-    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB, Tool::Breed}) {
+    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB, Tool::Breed, Tool::Collect, Tool::Terrarium}) {
         r = toolRect(tool, W, H);
         a = point(12, r.x + r.w / 2, r.y + r.h / 2);
         CHECK(!update({&a, 1}).tool); release(a);
@@ -113,10 +113,44 @@ int main() {
     }
 
     // Portrait layout remains inside window; all buttons are independently hit-testable.
-    for (int i = 0; i < kToolCount; ++i) {
+    for (int i = 0; i < kWorldToolCount; ++i) {
         const auto tool = static_cast<Tool>(i);
         r = toolRect(tool, 400, 800);
         CHECK(r.x >= 0 && r.y >= 0 && r.x + r.w <= 400 && r.y + r.h <= 800);
         CHECK(toolAt({r.x + r.w / 2, r.y + r.h / 2}, 400, 800) == tool);
     }
+    // The collection controls are modal and use different hit geometry.
+    for (const auto size : {Vector2{W, H}, Vector2{400, 800}, Vector2{900, 400}}) {
+        const auto layout = galleryLayout(size.x, size.y);
+        for (auto tool : kGalleryTools) {
+            r = toolRect(tool, size.x, size.y, true);
+            CHECK(r.w > 0 && r.h > 0 && r.x >= 0 && r.x + r.w <= size.x);
+            CHECK(toolAt({r.x + r.w/2, r.y + r.h/2}, size.x, size.y, true) == tool);
+        }
+        for (std::size_t n = 0; n < layout.cards.size(); ++n) {
+            r = layout.cards[n];
+            CHECK(r.w > 0 && r.h > 0 && r.y >= layout.heading.y + layout.heading.h && r.y + r.h < layout.details.y);
+            CHECK(galleryCardAt({r.x+r.w/2, r.y+r.h/2}, size.x, size.y) == n);
+        }
+        CHECK(!galleryCardAt({layout.details.x + 1, layout.details.y + 1}, size.x, size.y));
+    }
+    auto galleryUpdate = [&](std::span<const TouchPoint> t, bool gallery = true) {
+        return nav.update(t, W, H, true, {}, gallery);
+    };
+    for (auto tool : {Tool::Terrarium, Tool::PreviousPage, Tool::NextPage, Tool::Release}) {
+        r = toolRect(tool, W, H, true);
+        a = point(14, r.x+r.w/2, r.y+r.h/2);
+        CHECK(!galleryUpdate({&a, 1}).tool);
+        release(a); x = galleryUpdate({&a, 1}); CHECK(x.tool == tool && !x.pick);
+        a = point(15, r.x+r.w/2, r.y+r.h/2);
+        galleryUpdate({&a, 1}); release(a); a.canceled = true;
+        CHECK(!galleryUpdate({&a, 1}).tool);
+    }
+    r = galleryLayout(W, H).cards[0];
+    a = point(16, r.x+r.w/2, r.y+r.h/2);
+    galleryUpdate({&a, 1}); release(a);
+    x = galleryUpdate({&a, 1}); CHECK(x.pick && galleryCardAt(x.pickAt, W, H) == 0);
+    // A held contact may not leak through a mode change.
+    a = point(17, 600, 400); galleryUpdate({&a, 1}); release(a);
+    CHECK(!galleryUpdate({&a, 1}, false).pick);
 }

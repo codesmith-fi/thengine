@@ -44,7 +44,32 @@
   const args = [];
   if (query.has('2d')) args.push('--2d');
   if (query.has('seed')) args.push('--seed', query.get('seed'));
+  // Save only the small, versioned collection. Storage errors never stop the aquarium.
+  const terrariumKey = 'ottiaiset.terrarium'; // stable across schema versions
+  const readCollection = (key) => {
+    try { return window.localStorage.getItem(key) ?? undefined; }
+    catch (error) { console.warn('Terrarium storage is unavailable.', error); return null; }
+  };
+  const writeCollection = (key, value) => {
+    if (typeof value !== 'string' || value.length > 65536) return false;
+    try { window.localStorage.setItem(key, value); return true; }
+    catch (error) { console.warn('Could not save the terrarium.', error); return false; }
+  };
   var Module = {
+    readTerrarium: () => readCollection(terrariumKey),
+    readLegacyTerrarium: () => readCollection('ottiaiset.terrarium.v1'),
+    writeTerrarium: (value) => writeCollection(terrariumKey, value),
+    backupTerrarium: (version, value) => {
+      if (!Number.isInteger(version) || version < 1 || typeof value !== 'string' || value.length > 65536) return false;
+      for (let attempt = 0; attempt < 8; ++attempt) {
+        const key = terrariumKey + '.backup.v' + version + (attempt ? '.' + attempt : '');
+        const existing = readCollection(key);
+        if (existing === value) return true;
+        if (existing === undefined) return writeCollection(key, value);
+        if (existing === null) return false;
+      }
+      return false;
+    },
     canvas,
     arguments: args,
     print: (text) => reportLog(text, console.log),
