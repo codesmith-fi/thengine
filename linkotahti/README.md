@@ -55,6 +55,25 @@ Levels are in `src/Puzzle.cpp`. After changing one, run
 WebGPU. `?kentta=4` in the address plays the known solutions from that level on. The high score is
 kept in the browser.
 
+### Browser release smoke test
+
+Test the published itch.io embed with a fresh browser profile, without experimental flags:
+
+| OS | Browser | Expected |
+| --- | --- | --- |
+| Windows | Chrome / Edge stable | Title screen and playable game on supported GPUs |
+| Windows | Firefox stable | Title screen and playable game on supported GPUs |
+| Linux | Chrome stable | Game or clear WebGPU compatibility message (GPU, driver and X11/Wayland matter) |
+| Linux | Firefox stable | Game or clear WebGPU compatibility message (depends on browser support) |
+
+For successful starts, check input, audio after interaction and high-score persistence after reload.
+For failures, record the browser version, GPU, driver, X11/Wayland (Linux), console messages and
+whether the page was embedded or standalone. An unsupported WebGPU configuration is not itself
+a game bug, but a blank screen instead of an explanation is. See the [implementation status](https://github.com/gpuweb/gpuweb/wiki/Implementation-Status).
+
+Run the shell's simulated browser checks with `node --test linkotahti/tests/WebShellTests.cjs`
+from the repository root. This is not a substitute for testing the actual published build.
+
 The web build reads `.wgsl` shaders from the `assets_web` folders. After changing any GLSL shader, run
 `python3 tools/build_wgsl.py` next to rebuilding its `.spv` and `.dxil`.
 

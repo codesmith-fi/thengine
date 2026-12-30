@@ -539,6 +539,12 @@ int Game::run() {
     const std::string title =
         (m_title.empty() ? std::string("thengine") : m_title) +
         " — graphics init failed";
+#ifdef __EMSCRIPTEN__
+    const char* message =
+        "Could not initialize WebGPU.\n\n"
+        "Check browser WebGPU support, hardware acceleration and graphics "
+        "drivers. See the browser console for details.";
+#else
     const char* message =
         "Could not create a usable GPU pipeline.\n\n"
         "Need a usable GPU backend:\n"
@@ -547,6 +553,7 @@ int Game::run() {
         "Win11 VMs often lack Vulkan — rebuild with DXIL packaged, or install "
         "a GPU driver with Vulkan and optionally set SDL_GPU_DRIVER=vulkan.\n\n"
         "Keep shader binaries next to the executable. See the log for details.";
+#endif
     LOG_ERROR() << message;
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message,
                              m_windowContext->window);

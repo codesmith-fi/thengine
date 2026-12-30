@@ -33,6 +33,10 @@
 #include <string>
 #include <vector>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 namespace te = thengine;
 namespace pz = linkotahti::puzzle;
 using te::Vector2;
@@ -963,5 +967,11 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--autoplay-puzzle") == 0)
         puzzle = argc > 2 ? std::clamp(std::atoi(argv[2]) - 1, 0, pz::kLevelCount - 1) : 0;
     LinkoGame game(autoplay || puzzle >= 0, puzzle);
-    return game.run();
+    const int result = game.run();
+#ifdef __EMSCRIPTEN__
+    if (result != 0) {
+        EM_ASM({ if (Module['reportStartupError']) Module['reportStartupError'](); });
+    }
+#endif
+    return result;
 }

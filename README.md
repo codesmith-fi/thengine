@@ -148,7 +148,7 @@ source ~/emsdk/emsdk_env.sh
 python3 -m http.server -d build-web/linkotahti 8000
 ```
 
-Then open <http://localhost:8000/linkotahti.html>. The page has to come from a web server; opening the file directly does not work. On Linux, Chrome may need `--enable-unsafe-webgpu --ignore-gpu-blocklist --enable-features=Vulkan`. To publish the game, copy the files in `build-web/linkotahti/` to any static web server with HTTPS.
+Then open <http://localhost:8000/linkotahti.html>. The page has to come from a web server; opening the file directly does not work. WebGPU availability depends on the browser, OS, GPU and driver (see the [WebGPU implementation status](https://github.com/gpuweb/gpuweb/wiki/Implementation-Status)). On Linux it may not be enabled by default. The page checks for WebGPU and a usable adapter before loading the game. Keep browser security settings at their defaults for release testing; use the native build if WebGPU is unavailable. To publish the game, copy the files in `build-web/linkotahti/` to any static web server with HTTPS.
 
 The WGSL shaders are checked in. After changing a GLSL shader, regenerate them with `python3 tools/build_wgsl.py` (needs `glslangValidator` and [naga-cli](https://crates.io/crates/naga-cli): `cargo install naga-cli`).
 
