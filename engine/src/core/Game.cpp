@@ -2,6 +2,7 @@
 #include "thengine/Renderer.h"
 #include "thengine/Input.h"
 #include "../input/ControllerState.h"
+#include "../input/TouchState.h"
 #include "thengine/ui/UIManager.h"
 #include "thengine/ui/UIWindow.h"
 #include "thengine/vfs/VirtualFileSystem.h"
@@ -47,6 +48,7 @@ struct SDLContext {
     }
   }
   ~SDLContext() {
+    thengine::detail::resetTouches();
     thengine::detail::shutdownControllers();
     SDL_Quit();
   }
@@ -598,11 +600,20 @@ int Game::run() {
       } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
                  event.type == SDL_EVENT_WINDOW_MINIMIZED) {
         m_hasWindowFocus = false;
+        thengine::detail::cancelTouches();
         onWindowFocusLost();
       } else if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
                  event.type == SDL_EVENT_WINDOW_RESTORED) {
         m_hasWindowFocus = true;
         onWindowFocusGained();
+      } else if (event.type == SDL_EVENT_FINGER_DOWN ||
+                 event.type == SDL_EVENT_FINGER_MOTION ||
+                 event.type == SDL_EVENT_FINGER_UP ||
+                 event.type == SDL_EVENT_FINGER_CANCELED) {
+        if (m_hasWindowFocus || event.type == SDL_EVENT_FINGER_UP ||
+            event.type == SDL_EVENT_FINGER_CANCELED) {
+          thengine::detail::processTouchEvent(event.tfinger);
+        }
       } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
         thengine::Input::accumulateMouseDelta(event.motion.xrel, event.motion.yrel);
       } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {

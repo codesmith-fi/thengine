@@ -1,13 +1,16 @@
 #include "thengine/Input.h"
 
 #include "ControllerState.h"
+#include "TouchState.h"
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_version.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_touch.h>
 
 #include <algorithm>
 #include <array>
@@ -46,6 +49,8 @@ float s_mousePixelScaleY = 1.0f;
 float s_mouseDeltaX = 0.0f;
 float s_mouseDeltaY = 0.0f;
 std::string s_textInputThisFrame;
+std::vector<TouchPoint> s_touches;
+bool s_hasTouchInput = false;
 
 struct GamepadSlot {
     GamepadType type = GamepadType::Unknown;
@@ -520,12 +525,67 @@ JoystickHat Input::getJoystickHat(int hat, int index) noexcept {
 }
 
 void Input::beginFrame() noexcept {
+    std::erase_if(s_touches, [](const TouchPoint& touch) { return !touch.down; });
+    for (auto& touch : s_touches) {
+        touch.justPressed = false;
+        touch.deltaX = touch.deltaY = 0;
+    }
     clearMouseWheelDelta();
     clearMouseDelta();
     clearTextInput();
     updateKeyboard();
     updateMouse();
     updateControllers();
+}
+
+std::span<const TouchPoint> Input::getTouches() noexcept { return s_touches; }
+bool Input::hasTouchInput() noexcept { return s_hasTouchInput; }
+bool Input::setTouchMouseEmulation(bool enabled) noexcept {
+    return SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, enabled ? "1" : "0");
+}
+
+void detail::processTouchEvent(const SDL_TouchFingerEvent& event) {
+    // Do not turn a normal desktop mouse into an on-screen controller.
+    if (event.touchID == SDL_MOUSE_TOUCHID) return;
+    const auto it = std::find_if(s_touches.begin(), s_touches.end(), [&](const TouchPoint& touch) {
+        return touch.down && touch.deviceId == event.touchID && touch.fingerId == event.fingerID;
+    });
+    const bool outside = event.x < 0 || event.x > 1 || event.y < 0 || event.y > 1;
+    if (event.type == SDL_EVENT_FINGER_DOWN) {
+        if (it != s_touches.end()) return;
+        s_hasTouchInput = true;
+        s_touches.push_back({event.touchID, event.fingerID, event.x, event.y,
+                             event.x, event.y, 0, 0, event.pressure, true, true, false, false, outside});
+        return;
+    }
+    if (it == s_touches.end()) return; // A canceled/unknown contact cannot start an action.
+    auto& touch = *it;
+    touch.deltaX += event.x - touch.x;
+    touch.deltaY += event.y - touch.y;
+    touch.x = event.x;
+    touch.y = event.y;
+    touch.pressure = event.pressure;
+    touch.leftWindow = touch.leftWindow || outside;
+    if (event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED) {
+        touch.down = false;
+        touch.justReleased = true;
+        touch.canceled = event.type == SDL_EVENT_FINGER_CANCELED;
+    }
+}
+
+void detail::cancelTouches() noexcept {
+    for (auto& touch : s_touches) {
+        if (!touch.down) continue;
+        touch.down = false;
+        touch.justReleased = true;
+        touch.canceled = true;
+        touch.pressure = 0;
+    }
+}
+
+void detail::resetTouches() noexcept {
+    s_touches.clear();
+    s_hasTouchInput = false;
 }
 
 void Input::appendTextInput(std::string_view utf8) noexcept {

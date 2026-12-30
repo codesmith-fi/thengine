@@ -44,17 +44,17 @@ Bumper makeBumper(Vector2 pos, float radius) {
 } // namespace
 
 const char* Puzzle::name(int level) {
-    static const char* const names[kLevelCount] = {"Tolpat", "Nostovesi", "Hyytelövahdit", "Limasilta", "Pallopato"};
+    static const char* const names[kLevelCount] = {"Posts", "Rising Water", "Jelly Guards", "Goo Bridge", "Bubble Dam"};
     return names[level];
 }
 
 const char* Puzzle::hint(int level) {
     static const char* const hints[kLevelCount] = {
-        "Sytytä kytkimet järjestyksessä. Köysi kiertyy tolppien ympäri.",
-        "Avaa hana, anna veden nostaa kellukytkin ja osu siihen.",
-        "Puhkaise hyytelöt ja sytytä kytkimet.",
-        "G = lima. Lima venyy tolpasta niin pitkälle kuin yltää. Ketjuta limakytkimeen.",
-        "Osu samanvärisiin palloihin: pato aukeaa ja vesi nostaa kellun. Hyytelö: boing!",
+        "Light the switches in order. The rope wraps around posts.",
+        "Open the valve, let the water raise the float switch, then hit it.",
+        "Pop the jellies and light the switches.",
+        "Goo (G or Goo button) stretches from posts. Chain it to the goo switch.",
+        "Hit matching bubbles to open the dam and raise the float. Jellies bounce!",
     };
     return hints[level];
 }

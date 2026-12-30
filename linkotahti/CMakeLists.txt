@@ -65,6 +65,12 @@ if(BUILD_TESTING)
     target_compile_features(thengine_linkotahti_tests PRIVATE cxx_std_20)
     add_test(NAME thengine_linkotahti_tests COMMAND thengine_linkotahti_tests)
 
+    # Gesture routing, without a renderer or a physical touchscreen.
+    add_executable(thengine_linkotahti_touch_tests tests/TouchControlsTests.cpp src/World.cpp)
+    target_include_directories(thengine_linkotahti_touch_tests PRIVATE src ../engine/include)
+    target_compile_features(thengine_linkotahti_touch_tests PRIVATE cxx_std_20)
+    add_test(NAME thengine_linkotahti_touch_tests COMMAND thengine_linkotahti_touch_tests)
+
     # Puzzle rules on the engine's physics; no window.
     add_executable(thengine_linkotahti_puzzle_tests tests/PuzzleTests.cpp src/Puzzle.cpp)
     target_include_directories(thengine_linkotahti_puzzle_tests PRIVATE src)

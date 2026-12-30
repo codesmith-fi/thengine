@@ -8,7 +8,7 @@
   html, body { margin: 0; height: 100%; background: #070914; color: #96a5c8; font: 16px monospace; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
   /* 16:9, as large as the window allows. SDL maps the mouse through the CSS size. */
-  #canvas { width: min(100vw, 177.78vh) !important; height: min(56.25vw, 100vh) !important; outline: none; }
+  #canvas { width: min(100vw, 177.78vh) !important; height: min(56.25vw, 100vh) !important; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
   #status { position: fixed; bottom: 12px; left: 0; right: 0; text-align: center; white-space: pre-wrap; }
   #status.error { top: 50%; bottom: auto; transform: translateY(-50%); margin: 0 auto; max-width: 36em; padding: 1em; background: #070914; color: #e1e7f5; }
 </style>

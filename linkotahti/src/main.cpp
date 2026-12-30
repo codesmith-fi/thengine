@@ -1,6 +1,7 @@
 // Linkotähti: swing the orb on its rope through the enemies (arcade), or throw it
 // through puzzle levels.
 #include "Puzzle.h"
+#include "TouchControls.h"
 #include "Vectors.h"
 #include "World.h"
 
@@ -42,6 +43,14 @@ namespace pz = linkotahti::puzzle;
 using te::Vector2;
 using linkotahti::Vec;
 using linkotahti::Kind;
+using linkotahti::touchMove;
+using linkotahti::touchReel;
+using linkotahti::touchPause;
+using linkotahti::touchMenu;
+using linkotahti::touchRestart;
+using linkotahti::touchGoo;
+using linkotahti::touchConfirm;
+using linkotahti::touchRadius;
 
 namespace {
 
@@ -79,7 +88,9 @@ public:
         : Game("Linkotähti", 1280, 720), m_autoplay(autoplay), m_autoPuzzle(autoPuzzle) {}
 
 protected:
-    enum class Screen { Title, Playing, Paused, Over, Puzzle };
+    using Screen = linkotahti::TouchScreen;
+
+    void onPreWindowCreate() override { te::Input::setTouchMouseEmulation(false); }
 
     void onLoadContent() override {
         te::Renderer& r = getRenderer();
@@ -147,14 +158,16 @@ protected:
         }
         m_audio.update(dt);
         m_time += dt;
+        const Screen screenBefore = m_screen;
+        updateTouchControls();
 
         const bool confirm = Input::isKeyJustPressed(Key::Enter) || Input::isKeyJustPressed(Key::Space) ||
                              Input::isMouseButtonJustPressed(te::MouseButton::Left) ||
                              Input::isGamepadButtonJustPressed(GamepadButton::A);
         const bool pause = Input::isKeyJustPressed(Key::Escape) || Input::isKeyJustPressed(Key::P) ||
-                           Input::isGamepadButtonJustPressed(GamepadButton::Start);
+                           Input::isGamepadButtonJustPressed(GamepadButton::Start) || m_touch.pause;
         const bool quit = Input::isKeyJustPressed(Key::Q) ||
-                          Input::isGamepadButtonJustPressed(GamepadButton::Back);
+                          Input::isGamepadButtonJustPressed(GamepadButton::Back) || m_touch.menu;
         if (Input::isKeyJustPressed(Key::F11) || Input::isGamepadButtonJustPressed(GamepadButton::Y))
             setFullscreen(!isFullscreen());
         if (Input::isKeyJustPressed(Key::M) || Input::isGamepadButtonJustPressed(GamepadButton::X)) {
@@ -181,7 +194,8 @@ protected:
                 }
             }
             const bool click = Input::isMouseButtonJustPressed(te::MouseButton::Left);
-            if ((confirm && (!click || onItem)) || pause) {
+            if (m_touch.selection >= 0) m_menu = m_touch.selection;
+            if ((confirm && (!click || onItem)) || pause || m_touch.selection >= 0) {
                 if (m_menu == 0) start();
                 else startPuzzle(0);
             }
@@ -193,13 +207,13 @@ protected:
             break;
         case Screen::Paused:
             if (quit) m_screen = Screen::Title;
-            else if (pause || confirm) m_screen = Screen::Playing;
+            else if (pause || confirm || m_touch.confirm) m_screen = Screen::Playing;
             break;
         case Screen::Over:
             m_overTime += dt;
             updateEffects(dt);
             if (quit || pause) m_screen = Screen::Title;
-            else if (m_overTime > 0.8f && (confirm || m_autoplay)) start();
+            else if (m_overTime > 0.8f && (confirm || m_autoplay || m_touch.confirm)) start();
             break;
         case Screen::Playing:
             if (pause || (!hasWindowFocus() && !m_autoplay)) {
@@ -209,6 +223,9 @@ protected:
             play(dt);
             break;
         }
+        // A finger that selected a menu or changed screens must not launch or
+        // steer in the new screen until the player starts a new contact.
+        if (screenBefore != m_screen) m_touchControls.reset();
         m_lastMouse = mouseWorld();
         m_camera.updateTrauma(dt);
         return true;
@@ -251,11 +268,14 @@ protected:
         m_vectors->end();
         m_bloom->end();
 
+        if (te::Input::hasTouchInput()) drawTouchControls();
+
         m_batch->begin();
         for (const auto& p : m_popups) text(m_font, p.text, p.pos, 1.0f, fade(kWhite, p.life * 2));
         if (m_screen == Screen::Title) drawTitleText();
         else if (m_screen == Screen::Puzzle) drawPuzzleText();
         else drawArcadeText();
+        if (te::Input::hasTouchInput()) drawTouchLabels();
         m_batch->end();
     }
 
@@ -265,7 +285,52 @@ protected:
     }
 
 private:
+    void updateTouchControls() {
+        m_touch = m_touchControls.update(te::Input::getTouches(), m_screen,
+            getWindowWidth(), getWindowHeight(), m_puzzle.gooLeft > 0,
+            hasWindowFocus(), m_aim.angle, m_aim.power);
+    }
+
+    void drawTouchControls() {
+        te::Camera2D hud;
+        hud.setPosition({640, 360});
+        hud.setZoom(m_scale);
+        m_vectors->begin(hud);
+        auto button = [&](Vec center, float hw = 85, float hh = 35) {
+            const auto lo = v2(center - Vec{hw, hh}), hi = v2(center + Vec{hw, hh});
+            m_vectors->fillRect(lo, hi, {6, 8, 18, 180});
+            m_vectors->drawRect(lo, hi, 2, fade(kShipColor, 0.85f));
+        };
+        if (m_screen == Screen::Playing) {
+            m_vectors->fillCircle(v2(touchMove), touchRadius, {6, 8, 18, 150});
+            m_vectors->drawCircle(v2(touchMove), touchRadius, 3, fade(kShipColor, 0.8f));
+            m_vectors->fillCircle(v2(touchMove + m_touch.move * (touchRadius - 30)), 30, fade(kShipColor, 0.65f));
+            m_vectors->fillCircle(v2(touchReel), touchRadius, fade(kGold, m_touch.reel ? 0.65f : 0.15f));
+            m_vectors->drawCircle(v2(touchReel), touchRadius, 3, fade(kGold, 0.9f));
+            button(touchPause);
+        } else if (m_screen == Screen::Puzzle) {
+            button(touchMenu); button(touchRestart);
+            if (m_puzzle.gooLeft > 0) button(touchGoo);
+        } else if (m_screen == Screen::Paused || m_screen == Screen::Over) {
+            button(touchMenu); button(touchConfirm, 145, 40);
+        }
+        m_vectors->end();
+    }
+    void drawTouchLabels() {
+        auto label = [&](const char* name, Vec center) { text(m_font, name, center, 0.9f, kWhite); };
+        if (m_screen == Screen::Playing) {
+            label("Reel", touchReel); label("Pause", touchPause);
+            text(m_font, "Move", {touchMove.x, touchMove.y - touchRadius - 16}, 0.8f, kDim);
+        } else if (m_screen == Screen::Puzzle) {
+            label("Menu", touchMenu); label("Restart", touchRestart);
+            if (m_puzzle.gooLeft > 0) label(m_aim.goo ? "Star" : "Goo", touchGoo);
+        } else if (m_screen == Screen::Paused || m_screen == Screen::Over) {
+            label("Menu", touchMenu); label(m_screen == Screen::Paused ? "Resume" : "Play again", touchConfirm);
+        }
+    }
+
     void start() {
+        m_touchControls.reset();
         m_world.reset(m_autoplay ? 7u : std::random_device{}());
         clearEffects();
         m_jellies.clear();
@@ -301,6 +366,8 @@ private:
                   Input::isMouseButtonPressed(te::MouseButton::Left) || pad(GamepadButton::A) ||
                   pad(GamepadButton::RightShoulder) ||
                   Input::getGamepadAxis(GamepadAxis::RightTrigger) > 0.3f;
+        if (m_touch.moving) in.move = m_touch.move;
+        in.reel = in.reel || m_touch.reel;
         return in;
     }
 
@@ -526,28 +593,28 @@ private:
         using linkotahti::kHeight;
         using linkotahti::kWidth;
         const float cx = kWidth / 2, cy = kHeight / 2;
-        text(m_font, "Pisteet " + std::to_string(m_world.score), {120, 30}, 1.0f, kWhite);
-        text(m_font, "Aalto " + std::to_string(m_world.wave), {cx, 30}, 1.0f, kDim);
-        text(m_font, "Elämät " + std::to_string(m_world.lives), {kWidth - 110, 30}, 1.0f, kShipColor);
-        if (m_world.combo > 1) text(m_font, "Kombo x" + std::to_string(m_world.combo), {120, 64}, 0.9f, kOrbColor);
+        text(m_font, "Score " + std::to_string(m_world.score), {120, 30}, 1.0f, kWhite);
+        text(m_font, "Wave " + std::to_string(m_world.wave), {cx, 30}, 1.0f, kDim);
+        text(m_font, "Lives " + std::to_string(m_world.lives), {kWidth - 110, 30}, 1.0f, kShipColor);
+        if (m_world.combo > 1) text(m_font, "Combo x" + std::to_string(m_world.combo), {120, 64}, 0.9f, kOrbColor);
         if (m_banner > 0.0f && m_screen == Screen::Playing) {
-            text(m_bigFont, "Aalto " + std::to_string(m_world.wave), {cx, 170}, 0.7f, fade(kWhite, m_banner));
-            const char* hint = m_world.wave == 2 ? "Violetit tähtäävät ja syöksyvät!"
-                             : m_world.wave == 4 ? "Vihreät kuoret vaativat kovan iskun, kahdesti!"
+            text(m_bigFont, "Wave " + std::to_string(m_world.wave), {cx, 170}, 0.7f, fade(kWhite, m_banner));
+            const char* hint = m_world.wave == 2 ? "Purple enemies aim and charge!"
+                             : m_world.wave == 4 ? "Green shells need two heavy hits!"
                                                  : nullptr;
             if (hint) text(m_font, hint, {cx, 230}, 1.0f, fade(kOrbColor, m_banner));
         }
         if (m_screen == Screen::Paused) {
-            text(m_bigFont, "Tauko", {cx, cy - 40}, 1.0f, kWhite);
-            text(m_font, "Jatka: Esc / Enter / Start     Valikkoon: Q / Back", {cx, cy + 40}, 1.0f, kDim);
+            text(m_bigFont, "Pause", {cx, cy - 40}, 1.0f, kWhite);
+            if (!te::Input::hasTouchInput()) text(m_font, "Resume: Esc / Enter / Start     Menu: Q / Back", {cx, cy + 40}, 1.0f, kDim);
         }
         if (m_screen == Screen::Over) {
-            text(m_bigFont, "Peli ohi", {cx, cy - 90}, 1.0f, kWhite);
-            text(m_font, "Pisteet " + std::to_string(m_world.score) + "   Aalto " + std::to_string(m_world.wave),
+            text(m_bigFont, "Game over", {cx, cy - 90}, 1.0f, kWhite);
+            text(m_font, "Score " + std::to_string(m_world.score) + "   Wave " + std::to_string(m_world.wave),
                  {cx, cy}, 1.2f, kWhite);
-            text(m_font, m_newBest ? std::string("Uusi ennätys!") : "Ennätys " + std::to_string(m_best),
+            text(m_font, m_newBest ? std::string("New high score!") : "Best " + std::to_string(m_best),
                  {cx, cy + 45}, 1.0f, kOrbColor);
-            text(m_font, "Uudestaan: Enter / klikkaus / A     Valikkoon: Esc / Start", {cx, kHeight - 120}, 0.9f, kDim);
+            if (!te::Input::hasTouchInput()) text(m_font, "Retry: Enter / click / A     Menu: Esc / Start", {cx, kHeight - 120}, 0.9f, kDim);
         }
     }
 
@@ -565,20 +632,21 @@ private:
     void drawTitleText() {
         const float cx = linkotahti::kWidth / 2;
         text(m_bigFont, "LINKOTÄHTI", {cx, 190}, 1.2f, kWhite);
-        text(m_font, "Heiluta ja linkoa tähteä köyden päässä.", {cx, 340}, 0.9f, kDim);
+        text(m_font, "Swing and sling the star on its rope.", {cx, 340}, 0.9f, kDim);
         const char* const items[2] = {"Arcade", "Puzzle"};
         for (int i = 0; i < 2; ++i) {
             text(m_font, m_menu == i ? "> " + std::string(items[i]) + " <" : std::string(items[i]), {cx, menuY(i)},
                  1.3f, m_menu == i ? kGold : kWhite);
         }
-        text(m_font, "Valitse: nuolet / ristiohjain     Aloita: Enter / klikkaus / A", {cx, 600}, 0.9f, kShipColor);
-        text(m_font, "Q lopeta   M musiikki   F11 koko näyttö   (ohjain: Back, X, Y)", {cx, 660}, 0.75f, kDim);
-        if (m_best > 0) text(m_font, "Arcade-ennätys " + std::to_string(m_best), {cx, 695}, 0.8f, kOrbColor);
+        text(m_font, te::Input::hasTouchInput() ? "Tap a mode to play" : "Choose: arrows / D-pad     Start: Enter / click / tap / A", {cx, 600}, 0.9f, kShipColor);
+        text(m_font, "Q quit   M music   F11 fullscreen   (gamepad: Back, X, Y)", {cx, 660}, 0.75f, kDim);
+        if (m_best > 0) text(m_font, "Arcade best " + std::to_string(m_best), {cx, 695}, 0.8f, kOrbColor);
     }
 
     // ---- puzzle -------------------------------------------------------------
 
     void startPuzzle(int level) {
+        m_touchControls.reset();
         m_puzzle.load(level);
         clearEffects();
         m_demo = pz::Puzzle::solution(level);
@@ -596,7 +664,7 @@ private:
         using te::Input;
         using te::Key;
         updateEffects(dt);
-        if (Input::isKeyJustPressed(Key::R) || Input::isGamepadButtonJustPressed(GamepadButton::B)) {
+        if (Input::isKeyJustPressed(Key::R) || Input::isGamepadButtonJustPressed(GamepadButton::B) || m_touch.restart) {
             startPuzzle(m_puzzle.level);
             return;
         }
@@ -608,12 +676,12 @@ private:
         }
         if (m_puzzle.gooLeft > 0 && !m_autoplay &&
             (Input::isKeyJustPressed(Key::G) || Input::isMouseButtonJustPressed(te::MouseButton::Right) ||
-             Input::isGamepadButtonJustPressed(GamepadButton::LeftShoulder))) {
+             Input::isGamepadButtonJustPressed(GamepadButton::LeftShoulder) || m_touch.goo)) {
             m_aim.goo = !m_aim.goo;
         }
         const bool launch = Input::isKeyJustPressed(Key::Space) || Input::isKeyJustPressed(Key::Enter) ||
                             Input::isMouseButtonJustPressed(te::MouseButton::Left) ||
-                            Input::isGamepadButtonJustPressed(GamepadButton::A);
+                            Input::isGamepadButtonJustPressed(GamepadButton::A) || m_touch.launch;
         if (m_puzzle.solved()) {
             m_solvedTime += dt;
             if (m_solvedTime > (m_autoplay ? 3.0f : 0.6f) && (launch || m_autoplay)) {
@@ -664,8 +732,8 @@ private:
             m_aim.power = (stick.length() - 0.4f) / 0.6f;
         }
         const Vec mouse = mouseWorld();
-        if (mouseMoved(mouse)) {
-            const Vec d = mouse - vec(m_puzzle.ship);
+        if (m_touch.aiming || mouseMoved(mouse)) {
+            const Vec d = (m_touch.aiming ? m_touch.aim : mouse) - vec(m_puzzle.ship);
             m_aim.angle = std::atan2(d.y, d.x);
             m_aim.power = (d.length() - 40.0f) / 450.0f;
         }
@@ -885,33 +953,33 @@ private:
     void drawPuzzleText() {
         const auto& p = m_puzzle;
         const float cx = linkotahti::kWidth / 2;
-        text(m_font, "Kenttä " + std::to_string(p.level + 1) + ": " + pz::Puzzle::name(p.level), {170, 30}, 1.0f, kWhite);
-        text(m_font, "Heitot " + std::to_string(p.throws) + " / par " + std::to_string(pz::Puzzle::par(p.level)),
+        text(m_font, "Level " + std::to_string(p.level + 1) + ": " + pz::Puzzle::name(p.level), {170, 30}, 1.0f, kWhite);
+        text(m_font, "Throws " + std::to_string(p.throws) + " / par " + std::to_string(pz::Puzzle::par(p.level)),
              {cx, 30}, 1.0f, kGold);
         text(m_font, pz::Puzzle::hint(p.level), {cx, 64}, 0.62f, kDim);
         if (p.gooLeft > 0 || !p.goo.empty()) {
-            text(m_font, "Limapalloja " + std::to_string(p.gooLeft) + (m_aim.goo ? "   [LIMA]" : "   [TÄHTI]") +
-                             "   vaihda: G / hiiren oikea",
+            text(m_font, "Goo balls " + std::to_string(p.gooLeft) + (m_aim.goo ? "   [GOO]" : "   [STAR]") +
+                             "   Switch: G / right click / Goo button",
                  {cx, 670}, 0.75f, m_aim.goo ? kGoo : kGold);
         }
         for (const auto& t : p.targets)
             if (t.order > 0 && !t.active) text(m_font, std::to_string(t.order), {t.pos.x - 58, t.pos.y}, 1.0f, kWhite);
         for (const auto& t : p.targets) {
             if (t.kind == pz::TargetKind::Goo && !t.active)
-                text(m_font, "LIMAKYTKIN", {t.pos.x + 118, t.pos.y}, 0.8f, kGoo);
+                text(m_font, "GOO SWITCH", {t.pos.x + 118, t.pos.y}, 0.8f, kGoo);
             if (t.kind == pz::TargetKind::Float && !t.active)
-                text(m_font, t.armed ? "OSU KELLUUN" : "NOSTA VEDELLÄ", {t.pos.x - 185, t.pos.y - 20}, 0.75f, kCyan);
+                text(m_font, t.armed ? "HIT FLOAT" : "RAISE WITH WATER", {t.pos.x - 185, t.pos.y - 20}, 0.75f, kCyan);
         }
         // The last level has its float where the help line would be.
-        if (p.level + 1 < pz::kLevelCount) text(m_font, "Tähtää: hiiri / nuolet (Shift tarkka)   Heitä tai kelaa: klikkaus / välilyönti / A   R alusta   1-5 kenttä   Esc valikko",
+        if (p.level + 1 < pz::kLevelCount) text(m_font, te::Input::hasTouchInput() ? "Drag to aim, release to throw or recall" : "Aim: mouse/arrows (Shift fine)   Throw/recall: click/Space/A   R restart   1-5 level   Esc menu",
              {cx, 700}, 0.65f, kDim);
         if (p.solved()) {
             const int extra = p.throws - pz::Puzzle::par(p.level);
-            const char* verdict = extra <= 0 ? "Kolme tähteä!" : extra <= 2 ? "Kaksi tähteä" : "Yksi tähti";
-            text(m_bigFont, "Ratkaistu", {cx, 300}, 1.0f, kWhite);
+            const char* verdict = extra <= 0 ? "Three stars!" : extra <= 2 ? "Two stars" : "One star";
+            text(m_bigFont, "Solved", {cx, 300}, 1.0f, kWhite);
             text(m_font, verdict, {cx, 370}, 1.3f, kGold);
-            text(m_font, p.level + 1 < pz::kLevelCount ? "Seuraava kenttä: klikkaus / Enter / A"
-                                                        : "Kaikki kentät läpi! Alusta: klikkaus / Enter / A",
+            text(m_font, p.level + 1 < pz::kLevelCount ? "Next level: click / tap / Enter / A"
+                                                        : "All levels cleared! Restart: click / tap / Enter / A",
                  {cx, 420}, 0.9f, kShipColor);
         }
     }
@@ -919,6 +987,8 @@ private:
     linkotahti::World m_world;
     Screen m_screen = Screen::Title;
     bool m_autoplay = false;
+    linkotahti::TouchControls m_touchControls;
+    linkotahti::TouchActions m_touch;
     bool m_ok = false;
     bool m_music = true;
     bool m_newBest = false;

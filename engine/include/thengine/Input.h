@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -85,6 +86,17 @@ enum class MouseButton {
     Count
 };
 
+/** A contact is identified by the pair (deviceId, fingerId), not by its index. */
+struct TouchPoint {
+    std::uint64_t deviceId = 0, fingerId = 0;
+    // Normalized window coordinates (may be outside [0,1] at the edges).
+    float x = 0, y = 0, startX = 0, startY = 0;
+    float deltaX = 0, deltaY = 0, pressure = 0;
+    bool down = false, justPressed = false, justReleased = false, canceled = false;
+    // Sticky for this contact, including an out-and-back motion within one frame.
+    bool leftWindow = false;
+};
+
 enum class GamepadType { Unknown, Xbox, PlayStation, Nintendo };
 enum class InputDeviceType { Unknown, Gamepad, Joystick };
 
@@ -160,6 +172,12 @@ public:
     static void getMouseDelta(float* dx, float* dy) noexcept;
     static void accumulateMouseDelta(float dx, float dy) noexcept;
     static void clearMouseDelta() noexcept;
+    /** Active and ended contacts for onUpdate/onRender. Do not retain the span across frames. */
+    [[nodiscard]] static std::span<const TouchPoint> getTouches() noexcept;
+    /** True after this game has received at least one real touch. */
+    [[nodiscard]] static bool hasTouchInput() noexcept;
+    /** Set before handling touches; disable when implementing independent touch controls. */
+    static bool setTouchMouseEmulation(bool enabled) noexcept;
     /** Human-readable short name for a Key (for settings / keybinding UI). */
     [[nodiscard]] static std::string_view keyName(Key key) noexcept;
 

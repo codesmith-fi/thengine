@@ -1,5 +1,6 @@
 #include "thengine/Input.h"
 #include "../src/input/ControllerState.h"
+#include "../src/input/TouchState.h"
 #include <SDL3/SDL.h>
 #include <array>
 #include <cstdio>
@@ -14,6 +15,65 @@ using namespace thengine;
 static void frame() {
     SDL_PumpEvents();
     Input::beginFrame();
+}
+
+static void touch(Uint32 type, SDL_TouchID device, SDL_FingerID finger, float x, float y) {
+    SDL_TouchFingerEvent event{};
+    event.type = static_cast<SDL_EventType>(type);
+    event.touchID = device;
+    event.fingerID = finger;
+    event.x = x; event.y = y;
+    event.pressure = 1;
+    detail::processTouchEvent(event);
+}
+
+static void testTouches() {
+    detail::resetTouches();
+    frame();
+    touch(SDL_EVENT_FINGER_DOWN, SDL_MOUSE_TOUCHID, 1, .5f, .5f);
+    CHECK(!Input::hasTouchInput() && Input::getTouches().empty());
+    touch(SDL_EVENT_FINGER_DOWN, 1, 7, .125f, .25f);
+    touch(SDL_EVENT_FINGER_DOWN, 1, 8, .75f, .75f);
+    touch(SDL_EVENT_FINGER_DOWN, 2, 7, .5f, .5f); // same finger ID, other device
+    CHECK(Input::hasTouchInput() && Input::getTouches().size() == 3);
+    CHECK(Input::getTouches()[0].justPressed && Input::getTouches()[0].down);
+    touch(SDL_EVENT_FINGER_MOTION, 1, 7, .25f, .5f);
+    touch(SDL_EVENT_FINGER_MOTION, 1, 7, .375f, .625f);
+    CHECK(Input::getTouches()[0].deltaX == .25f && Input::getTouches()[0].deltaY == .375f);
+    CHECK(Input::getTouches()[0].startX == .125f);
+    CHECK(Input::getTouches()[1].x == .75f && Input::getTouches()[2].x == .5f);
+    frame();
+    CHECK(!Input::getTouches()[0].justPressed && Input::getTouches()[0].deltaX == 0);
+    touch(SDL_EVENT_FINGER_UP, 1, 7, .5f, .625f);
+    CHECK(!Input::getTouches()[0].down && Input::getTouches()[0].justReleased);
+    CHECK(Input::getTouches()[1].down && Input::getTouches()[2].down);
+    touch(SDL_EVENT_FINGER_CANCELED, 1, 8, .75f, .75f);
+    CHECK(Input::getTouches()[1].canceled && Input::getTouches()[1].justReleased);
+    frame();
+    CHECK(Input::getTouches().size() == 1 && Input::getTouches()[0].deviceId == 2);
+    detail::cancelTouches(); // focus loss
+    CHECK(Input::getTouches()[0].canceled && !Input::getTouches()[0].down);
+    touch(SDL_EVENT_FINGER_MOTION, 2, 7, .25f, .25f); // stale motion cannot revive contact
+    frame();
+    CHECK(Input::getTouches().empty());
+    // A quick tap entirely between frames must still expose both edges.
+    touch(SDL_EVENT_FINGER_DOWN, 1, 9, .5f, .5f);
+    touch(SDL_EVENT_FINGER_UP, 1, 9, .5f, .5f);
+    CHECK(Input::getTouches().size() == 1 && Input::getTouches()[0].justPressed &&
+          Input::getTouches()[0].justReleased && !Input::getTouches()[0].canceled);
+    frame();
+    CHECK(Input::getTouches().empty() && Input::hasTouchInput());
+    touch(SDL_EVENT_FINGER_DOWN, 1, 10, .5f, .5f);
+    touch(SDL_EVENT_FINGER_MOTION, 1, 10, 1.1f, .5f);
+    touch(SDL_EVENT_FINGER_MOTION, 1, 10, .5f, .5f);
+    touch(SDL_EVENT_FINGER_UP, 1, 10, .5f, .5f);
+    CHECK(Input::getTouches()[0].leftWindow && Input::getTouches()[0].justReleased);
+    frame();
+    CHECK(Input::setTouchMouseEmulation(false));
+    CHECK(!SDL_GetHintBoolean(SDL_HINT_TOUCH_MOUSE_EVENTS, true));
+    CHECK(Input::setTouchMouseEmulation(true));
+    detail::resetTouches();
+    CHECK(!Input::hasTouchInput());
 }
 
 static SDL_JoystickID attach(const char* name, Uint16 product, bool pad = false) {
@@ -132,6 +192,7 @@ static void testGamepadIndexChange(int index) {
 
 int main() {
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
+    testTouches();
     frame();
     CHECK(Input::getJoystickInfo(-1).type == InputDeviceType::Unknown);
     CHECK(Input::getGamepadButtonName(GamepadButton::Count).empty());

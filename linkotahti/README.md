@@ -1,8 +1,8 @@
 # Linkotähti
 
 A small game and the engine's demo and test project for PAK assets, streamed music, keyboard,
-mouse and gamepad input, `VectorBatch`, `PostProcessBloom` and 2D physics. The game's own texts
-are in Finnish. It has two modes:
+mouse, gamepad and touch input, `VectorBatch`, `PostProcessBloom` and 2D physics. The game UI
+is in English. It has two modes:
 
 - **Arcade:** swing the Glenz star on its rope through waves of jellies.
 - **Puzzle:** throw the star from a fixed launcher. The rope catches on posts, a valve fills a
@@ -44,6 +44,15 @@ In the puzzle mode:
 The dotted line shows the first two seconds of the throw, and a gold ring marks what it would
 light.
 
+### Touch controls (tablets)
+
+Tap a mode in the title menu. Landscape orientation is recommended. Keyboard, mouse and gamepad
+controls remain available.
+
+- **Arcade:** left on-screen stick to move, hold **Reel** with a second finger and release it to sling. **Pause** opens the pause menu.
+- **Puzzle:** drag to aim, release to throw or recall the star. **Restart**, **Menu** and (when available) **Goo** are independent touch buttons. A canceled or out-of-canvas aim gesture does not throw the star.
+- **Paused/Game over:** tap **Resume** / **Play again**, or **Menu**.
+
 Levels are in `src/Puzzle.cpp`. After changing one, run
 `thengine_linkotahti_puzzle_tests --solve` to search for throws that solve it, and put them in
 `Puzzle::solution`.
@@ -65,11 +74,18 @@ Test the published itch.io embed with a fresh browser profile, without experimen
 | Windows | Firefox stable | Title screen and playable game on supported GPUs |
 | Linux | Chrome stable | Game or clear WebGPU compatibility message (GPU, driver and X11/Wayland matter) |
 | Linux | Firefox stable | Game or clear WebGPU compatibility message (depends on browser support) |
+| Android tablet | Chrome stable | Game or compatibility message; verify touch controls when supported |
+| iPad | Safari | Game or compatibility message; verify touch controls when supported |
 
 For successful starts, check input, audio after interaction and high-score persistence after reload.
 For failures, record the browser version, GPU, driver, X11/Wayland (Linux), console messages and
 whether the page was embedded or standalone. An unsupported WebGPU configuration is not itself
 a game bug, but a blank screen instead of an explanation is. See the [implementation status](https://github.com/gpuweb/gpuweb/wiki/Implementation-Status).
+
+On a physical tablet, use two fingers simultaneously (move and reel), release each independently,
+drag out of the canvas and back, interrupt a drag by switching apps/tabs, and verify that menu taps
+never perform a second action. Also test drag-to-aim and release-to-throw in every puzzle level,
+including the Goo toggle, portrait/landscape rotation and returning to the desktop controls.
 
 Run the shell's simulated browser checks with `node --test linkotahti/tests/WebShellTests.cjs`
 from the repository root. This is not a substitute for testing the actual published build.

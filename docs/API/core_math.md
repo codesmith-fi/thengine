@@ -16,7 +16,7 @@ Back to: [API Index](README.md)
 | `ActiveRenderObject` | `thengine/core/ActiveRenderObject.h` | `Current` | Optional toggleable update/render participant (non-modal by default). |
 | `Entity` | `thengine/Entity.h` | `Current` | Abstract 2D game entity with position, scale, and rotation. |
 | `ContentManager` | `thengine/ContentManager.h` | `Current` | Path-keyed asset loader and `std::shared_ptr` cache. |
-| `Input` | `thengine/Input.h` | `Current` | Static, SDL-free input facade for keyboard, mouse, UTF-8 text input, up to 4 gamepads, and native joysticks. |
+| `Input` | `thengine/Input.h` | `Current` | Static, SDL-free input facade for keyboard, mouse, multi-touch, UTF-8 text input, up to 4 gamepads, and native joysticks. |
 | `FpsCounter` | `thengine/FpsCounter.h` | `Current` | Sliding-interval frames-per-second counter. |
 | `DebugLogger` | `thengine/DebugLogger.h` | `Current` | Thread-safe RAII stream logger writing to `std::cerr` (`LOG_DEBUG`/`INFO`/`WARN`/`ERROR`). |
 | `ActiveObject` | `thengine/ActiveObject.h` | `[[deprecated]]` | Legacy abstract `update(float)` interface. Replacement: `GameStateLayer` / `Entity` / `ui::UIComponent`. |
@@ -39,6 +39,8 @@ Back to: [API Index](README.md)
   - Keyboard: `isKeyPressed`, `isKeyJustPressed`, `isKeyJustReleased`, `keyName(Key)`.
   - Mouse: `isMouseButtonPressed`/`JustPressed`/`JustReleased`, `getMousePosition`, `getMouseWheelDelta`, `getMouseDelta`, `setMousePixelScale`.
   - Text: `textInputThisFrame()`, `clearTextInput()` (cleared at `beginFrame()`).
+  - Touch: `getTouches()` exposes independent `TouchPoint`s identified by `(deviceId, fingerId)`. Coordinates (`x/y`, `startX/startY`, `deltaX/deltaY`) are normalized to the window; multiply by drawable width/height for pixel coordinates. Coordinates may extend outside [0,1]. `leftWindow` records any such excursion until the contact ends. `justPressed` and `justReleased` may both be true for a fast tap; ended contacts remain available until the next frame. `canceled` accompanies a canceled release (including focus loss), not a normal tap. `hasTouchInput()` becomes true on the first real touch. Mouse-generated synthetic touch is ignored.
+  - Games with their own touch controls should call `Input::setTouchMouseEmulation(false)` in `onPreWindowCreate()` to suppress SDL's touch-generated mouse events while leaving real mouse input intact. This is a global SDL hint, not a per-region filter. Implement direct touch interaction for menus as well, or leave emulation enabled for existing mouse-only UIs. Never trigger a throw or tap action on a canceled contact.
   - Gamepad (`MaxGamepads = 4`): `isGamepadConnected`, `isGamepadButtonPressed`/`JustPressed`/`JustReleased`, `getGamepadAxis` (sticks in `[-1, 1]` with deadzone, triggers in `[0, 1]`).
   - Gamepad prompts: `getGamepadType(index)` returns `GamepadType::Xbox`, `PlayStation`, `Nintendo` or `Unknown`. Pass the existing positional buttons to `getGamepadButtonName(button, index)`. For example, `GamepadButton::A` is always south and displays A, CROSS, B or South respectively. Shoulders use LB/RB, L1/R1, L/R or generic labels.
   - Joysticks: enumerate `0 .. getJoystickCount() - 1`. SDL-mapped gamepads are excluded, even beyond the four gamepad slots. Each unmapped device (stick, throttle, pedals etc.) has independent `getJoystickAxisCount`, `getJoystickButtonCount` and `getJoystickHatCount` values. All device and control indices start at zero. Device indices default to 0.
