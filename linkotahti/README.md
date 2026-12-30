@@ -1,5 +1,7 @@
 # Linkotähti
 
+[Try in your browser](https://signalsanctum.itch.io/linkothti) · [Engine API](../docs/API/README.md) · [Web deployment](../docs/Web.md)
+
 A small game and the engine's demo and test project for PAK assets, streamed music, keyboard,
 mouse, gamepad and touch input, `VectorBatch`, `PostProcessBloom` and 2D physics. The game UI
 is in English. It has two modes:

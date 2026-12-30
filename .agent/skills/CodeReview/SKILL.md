@@ -8,6 +8,8 @@ disable-model-invocation: true
 
 # Inspection hints
 
+Follow [the engine architecture rules](../../../docs/Architecture.md) and frozen API policy. Do not remove or break existing public interfaces to resolve a code smell.
+
 ## Parallel System (Reinvented Wheel)
 new manager, pool, or helper duplicating an existing system in the codebase instead of extending it. → merge into the existing owner; delete the parallel copy.
 

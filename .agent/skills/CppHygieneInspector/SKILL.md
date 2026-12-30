@@ -1,7 +1,7 @@
 ---
 name: CppHygieneInspector
 description: >-
-  Enforce C++20 hygiene for thengine2/voidstrike: max ~40–50 line methods, no
+  Enforce C++20 hygiene for thengine and dependent games: max ~40–50 line methods, no
   nested/mega lambdas, std::span/string_view/ranges, [[nodiscard]], no hot-path
   heap (update/draw), const& params, disciplined auto. Use when writing or
   reviewing C++ (.h/.hpp/.cpp), refactoring AI output, inspecting update()/draw()
@@ -11,17 +11,17 @@ disable-model-invocation: true
 
 # C++ Hygiene Inspector
 
-Opinionated C++20 checklist for this repo. Targets AI failure modes (mega-methods,
+Opinionated C++20 checklist for this repo. Do not break the frozen public API to satisfy a style preference; game-specific names below are illustrative. Targets AI failure modes (mega-methods,
 nested `auto` lambdas, hot-path allocs) — not a language textbook.
 
 Layer / MVC placement is **out of scope**. Cross-link only:
-- [.cursor/skills/SpareTheCombatLayer/SKILL.md](../SpareTheCombatLayer/SKILL.md)
+- [SpareTheCombatLayer (external game pattern)](../SpareTheCombatLayer/SKILL.md)
 - [docs/Architecture.md](../../../docs/Architecture.md)
-- [docs/MVCLayerSeparationInspectionRules.md](../../../docs/MVCLayerSeparationInspectionRules.md)
+- [Public API reference](../../../docs/API/README.md)
 
 ## When to use
 
-- Writing or reviewing `.h` / `.hpp` / `.cpp` under `voidstrike/` or `engine/`
+- Writing or reviewing `.h` / `.hpp` / `.cpp` under `engine/`, demo applications or dependent games
 - Diffs that grow hotspots, `update()` / `draw()`, or multi-step logic
 - Cleaning AI output with nested lambdas / mystery `auto` / heap in loops
 
@@ -31,7 +31,7 @@ Layer / MVC placement is **out of scope**. Cross-link only:
 |--------|----------------|
 | Naming | Types `PascalCase`; methods/vars camelCase; members `m_`; constants `kName` |
 | Helpers | Short public API + private methods + anon-namespace free functions (`OrbitAutopilotController`) |
-| Ownership | `unique_ptr` exclusive; `shared_ptr` only shared UI/layer lifetime; raw **non-owning** (`Host*`) |
+| Ownership | `unique_ptr` exclusive; `shared_ptr` for explicitly shared assets, GPU resources, clips or UI/layer lifetime; raw **non-owning** (`Host*`) |
 | Optional | `std::optional` for absent values |
 | Errors | `try`/`catch` for parse/IO only — **not** sim/control-flow |
 | Vecs | `thengine::Vector2` (and similar small trivially-copyable) may pass by value |

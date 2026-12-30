@@ -37,3 +37,49 @@
 - **Options Structs for New APIs:** Prefer passing a `struct` with default member initializers (e.g., `DrawOptions opts = {}`) for newly introduced methods that may grow additional parameters over time.
 - **Soft Deprecation:** If an older method should be phased out for new code, mark it `[[deprecated("Use <newMethod> instead")]]` without removing it or breaking existing builds.
 - **Keep Backend Details Private:** Game code must never include or call `SDL3` headers/APIs directly. Link backend dependencies as `PRIVATE` in CMake so API leaks are caught at compile time.
+
+## 7. Game / engine separation and resource lifetime
+
+- The engine owns reusable capabilities and SDL/GPU resources; game code owns
+  simulation rules, content, domain state and action bindings.
+- Keep the SDL-free public API as the only game-facing surface. Prefer
+  existing helpers instead of duplicate implementations. Consult the
+  [API index](API/README.md); inspect headers for exact signatures.
+- In Game callbacks, do not manually acquire or submit frames or poll the
+  SDL event loop. Load resources in initialization/content hooks. Keep
+  resources queued in a renderer alive until its end call.
+- Reallocation on a genuine size/resource change is different from
+  per-frame churn. Recreate size-dependent targets only when necessary;
+  derive projection and UI layout from the current drawable/target size,
+  not from the startup window dimensions. Skip invalid/zero extents.
+- Keep fixed-step catch-up bounded. Simulation speed and rendering quality
+  are separate policies; changing visual LOD should not change game rules.
+
+## 8. WebGPU and mobile
+
+- Browser builds require WebGPU (no WebGL fallback); keep backend-specific
+  work inside the engine and regenerate WGSL whenever shader sources change.
+- Current SDL WebGPU has a 1 MiB per-slot, per-command-buffer uniform arena
+  with 256-byte alignment. Treat it as a backend-specific budget; measure
+  scene, material and custom payloads, cap costly draws and use instancing
+  or lower-detail representations. The 192 full-skinning limit in Öttiäiset
+  is a game-level headroom policy, not an engine-wide guarantee.
+- GPU memory and shading cost scale with drawable pixels. For constrained
+  web applications, opt out of high pixel density via
+  `Game::setHighPixelDensity(false)` before window creation. Preserve the
+  native default for existing games unless the project chooses otherwise.
+- Avoid long synchronous work, excessive simulation fast-forward and
+  unbounded command queues. Yield to the browser between frames; validate
+  runtime errors, device loss, fullscreen, focus and resize on actual devices.
+- Track touch contacts by device and finger IDs, cancel gestures on canceled
+  or out-of-window contacts, and suppress synthetic mouse events when
+  processing touch independently. Real mouse and keyboard must remain usable.
+- See [Web deployment and troubleshooting](Web.md) and [Input API](API/Input.md).
+
+## 9. Documentation and compatibility checks
+
+Document added public APIs in the [API reference](API/README.md), including
+units, ownership, failure behavior, tested platforms and constraints. Use
+English for user-facing documentation and errors. Keep the existing public
+API compatible; tests and demo builds are necessary but do not replace
+physical-device tests for rendering and input changes.

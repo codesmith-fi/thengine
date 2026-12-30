@@ -1,5 +1,7 @@
 # Öttiäiset
 
+[Try in your browser](https://signalsanctum.itch.io/ttiiset) · [Engine API](../docs/API/README.md) · [Web deployment](../docs/Web.md)
+
 A sandbox demo: critters live in water and on land and evolve by natural selection. There is no
 score and no fitness function. A critter that stays fed, breathing and uneaten long enough has
 young, and their genes differ a little from its own. The interface is in English.
@@ -65,23 +67,23 @@ Every critter has the same seventeen, each from 0 to 1. `src/Body.h` turns them 
 
 | Gene | Effect | Price |
 | --- | --- | --- |
-| koko (size) | harder to eat, can eat the smaller, more storage, more mass | upkeep grows with the square, slower |
-| pitkulaisuus (slender) | long body: wriggles well on its belly and swims a little better | |
-| lihakset (muscle) | speed | energy, with the cube, times mass |
-| jalkaparit (leg pairs) | 0 to 4; two or three balance best | weight and upkeep, drag in water |
-| nivelet (joints) | 1 to 4 bones in a leg; more reach | upkeep for every bone |
-| jalan pituus (leg length) | longer strides | weight, slow to swing |
-| askeltiheys (rhythm) | quick steps or long slow ones; must suit the leg length | quick steps burn energy |
-| evät (fins) | tail and side fins: faster in water | in the way on land |
-| kidukset (gills) | lungs at 0, gills at 1: where it can breathe | in between it runs out of air in both |
-| aisti (sense) | how far it sees | energy |
-| lihansyönti (diet) | plants at 0, meat at 1 | in between gets little out of either |
-| arkuus (fear) | how early it flees | time away from food |
-| vesihakuisuus (habitat) | which element it heads for | |
-| lisääntymiskynnys (fertility) | how full it must be to breed | |
-| hoiva (care) | share of energy given to the young | |
-| vaeltelu (wander) | how often it turns | |
-| väri (hue) | colour only, so it shows family and drift | |
+| Size | harder to eat, can eat the smaller, more storage, more mass | upkeep grows with the square, slower |
+| Slenderness | long body: wriggles well on its belly and swims a little better | |
+| Muscle | speed | energy, with the cube, times mass |
+| Leg pairs | 0 to 4; two or three balance best | weight and upkeep, drag in water |
+| Joints | 1 to 4 bones in a leg; more reach | upkeep for every bone |
+| Leg length | longer strides | weight, slow to swing |
+| Step rate | quick steps or long slow ones; must suit the leg length | quick steps burn energy |
+| Fins | tail and side fins: faster in water | in the way on land |
+| Gills | lungs at 0, gills at 1: where it can breathe | in between it runs out of air in both |
+| Sense | how far it sees | energy |
+| Diet | plants at 0, meat at 1 | in between gets little out of either |
+| Fear | how early it flees | time away from food |
+| Habitat | which element it heads for | |
+| Fertility | how full it must be to breed | |
+| Care | share of energy given to the young | |
+| Wander | how often it turns | |
+| Hue | colour only, so it shows family and drift | |
 
 In water a critter swims. On land it walks or crawls, whichever its body does faster.
 

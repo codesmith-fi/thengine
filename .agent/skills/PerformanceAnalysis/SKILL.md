@@ -2,7 +2,7 @@
 name: PerformanceAnalysis
 description: >-
   Game-loop and rendering performance audit for C++ game engines and simulations
-  (thengine / voidstrike), targeting frame-time spikes, per-frame allocations,
+  (thengine and dependent games), targeting frame-time spikes, per-frame allocations,
   draw-call fragmentation, and O(N^2) bottlenecks.
 disable-model-invocation: true
 ---
@@ -19,7 +19,7 @@ nested loops over entities, projectiles, particles, or sector nodes for collisio
 frequent shader binds, texture swaps, render-target switches, or `SpriteBatch` flushes interleaved inside entity/UI draw loops. → sort by layer/material/texture and batch contiguous geometry before flushing.
 
 ## Dynamic Vertex / Buffer Churn
-re-creating VBOs/VAOs, uploading oversized vertex buffers, or redundant `glUniform*` / state changes per entity instead of per batch/frame. → stream into persistent/orphaned dynamic buffers and cache GL state.
+re-creating SDL_GPU resources, oversized per-frame uploads, redundant uniform pushes or pipeline binds per draw. → reuse preallocated ring buffers, batch/instance draws and respect per-frame capacity. Never wrap into already recorded upload ranges.
 
 ## Heavy Per-Frame String & UI Formatting
 `std::to_string`, `snprintf`, `std::ostringstream`, or layout recalculations running every frame for HUD readouts, debug logs, or static panels. → update formatted text only when the underlying value changes (`dirty` flag).
@@ -35,6 +35,12 @@ macro economy, AI target re-evaluation, pathfinding, or radar scans ticking at f
 
 ## Unbounded Container Growth
 particle lists, projectile vectors, toast queues, or combat logs without a hard capacity cap or swap-and-pop removal (`erase(begin())` O(N) shifts). → enforce ring buffers / fixed pools and swap-and-pop erasure.
+
+## WebGPU / Mobile
+Check high-DPR drawable sizes, bounded simulation updates, shader complexity,
+per-slot uniform capacity, instance staging and shader regeneration. See
+[architecture](../../../docs/Architecture.md) and [WebGPU](../../../docs/Web.md).
+Verify on physical devices; native success alone is not sufficient.
 
 # Output Rules
 - Report **only** concrete findings in the reviewed scope; skip categories with zero hits.

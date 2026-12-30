@@ -12,12 +12,12 @@ disable-model-invocation: true
 
 # Spare The Combat Layer
 
-On-demand gate for features, extracts, and PR review near combat hotspots.
+Game-specific on-demand gate for features, extracts, and PR review near combat hotspots. The Voidstrike paths and types below are examples from a dependent game, not files or APIs in the thengine repository. Apply this pattern only to a game that owns the corresponding domain.
 `CombatLayer` is an **orchestrator + presenter bridge only** — not a domain dump.
 
 Authoritative rules: cite, do not paste —
 - [docs/Architecture.md](../../../docs/Architecture.md)
-- [docs/MVCLayerSeparationInspectionRules.md](../../../docs/MVCLayerSeparationInspectionRules.md)
+- [Core API and game lifecycle](../../../docs/API/Core.md)
 
 ## Checklist
 
@@ -54,7 +54,7 @@ Where does the logic belong? Prefer packages over `CombatLayer.cpp`:
 
 ### 3. No hardware in sim
 
-Domain / `src/sim/` controllers **never** poll keyboard, mouse, gamepad, OpenGL, SDL, or audio.
+Domain / `src/sim/` controllers **never** poll keyboard, mouse, touch, gamepad, renderer, SDL, or audio.
 Pass **intent flags** from the orchestrator (e.g. `dockPressed`, `togglePressed`, `manualControlActive`).
 
 ### 4. Boy Scout / LOC ceiling

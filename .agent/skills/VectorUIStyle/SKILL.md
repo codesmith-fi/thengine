@@ -9,6 +9,8 @@ disable-model-invocation: true
 
 # Vector & UI Style Guide
 
+This is a game-specific style, not a mandatory visual style for thengine or its other games. The Voidstrike paths and types below are dependent-game examples, not engine APIs. For reusable vector UI components, consult the [engine UI API](../../../docs/API/UI.md).
+
 Voidstrike UI is hard-edged industrial CAD / tactical CRT: vector strokes, chamfer
 panels, monospace telemetry. No glossy/rounded CSS panels, soft bitmap skins, or
 invented palettes.

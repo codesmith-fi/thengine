@@ -5,7 +5,7 @@ description: Audits game code, network messages, state synchronization, and new 
 
 # multiplayer-netcode-auditor
 
-Audits multiplayer game code, network payloads, and gameplay features to ensure strict host authority, deterministic synchronization, bandwidth discipline, and zero-allocation safety.
+Audits multiplayer game code, network payloads, and gameplay features to ensure strict host authority, deterministic synchronization, bandwidth discipline, and zero-allocation safety. The space-game examples are domain-specific, not engine-provided gameplay APIs. Consult the [native networking API](../../../docs/API/AudioNetworking.md) for engine transport capabilities.
 
 ## When to Use
 
@@ -32,12 +32,12 @@ Audits multiplayer game code, network payloads, and gameplay features to ensure 
    - Confirm that when a multiplayer session is active, no menu, settings screen, station interface, or local input can pause `stepFixed`, `GalaxyTime`, orbital motion, NPC traffic, or background economy.
 
 5. **Validate Zero-Allocation, POD Payloads, and MVC Boundaries**
-   - Check that all network messages, snapshots, and sync buffers use fixed-size `POD` structures in the `Model` layer with zero per-frame heap allocations (`new`, `malloc`, dynamic containers, or `std::string` in hot paths).
+   - Check that all network messages, snapshots, and sync buffers use bounded payloads with explicit wire serialization (never raw struct-memory transmission) in the `Model` layer with zero per-frame heap allocations (`new`, `malloc`, dynamic containers, or `std::string` in hot paths).
    - Verify that the `View` layer only renders synchronized `Model` state and never sends network packets or runs sync logic directly.
 
 6. **Produce Structured Audit Report**
    - Group findings by severity (`Critical`, `Warning`, `OK`).
-   - Cite the exact file, struct, or function, explain the desync or bandwidth risk, and provide a concrete fix aligned with `ARCHITECTURE.md`.
+   - Cite the exact file, struct, or function, explain the desync or bandwidth risk, and provide a concrete fix aligned with [docs/Architecture.md](../../../docs/Architecture.md).
 
 ## Gotchas
 

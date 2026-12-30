@@ -4,9 +4,11 @@
 
 Games keep using their existing `"assets/..."` paths unchanged across loose-file and PAK builds.
 
-**PAK mode is opt-in.** A game that leaves it off does not fetch or link zstd and does not build the packer. `THENGINE_USE_PAK_ASSETS` is `OFF` by default. A game that packs its assets turns it on: `ON`, or `AUTO` for `PakOnly` in Release builds and loose files in Debug.
+**PAK mode is opt-in.** Browser demo builds use preloaded loose assets; see [Web deployment](Web.md). A game that leaves it off does not fetch or link zstd and does not build the packer. `THENGINE_USE_PAK_ASSETS` is `OFF` by default. A game that packs its assets turns it on: `ON`, or `AUTO` for `PakOnly` in Release, RelWithDebInfo and MinSizeRel builds and loose files in Debug (or unspecified build type).
 
 ---
+
+[API index](API/README.md) · [Core and VFS](API/Core.md)
 
 ## Quick start: a new game
 
@@ -137,7 +139,7 @@ The release build has `paks/` and `licenses/` next to the executable and no `ass
 - Use relative `assets/...` paths. PAK mode rejects absolute paths and `..`.
 - Match the file name's case exactly. PAK lookups are case sensitive, loose files on Windows are not.
 - Read your own data with `VirtualFileSystem` (`readText`, `readBytes`, `listFiles`, `openStream`), not `std::ifstream` or `std::filesystem`.
-- Write saves, settings and logs under `Game::getWritablePrefPath()` and read them with normal file functions.
+- Write saves, settings and logs under `Game::getWritablePrefPath(org, app)` and read them with normal file functions.
 - Set `CMAKE_BUILD_TYPE`: with `AUTO`, a build without it uses loose files.
 
 ---

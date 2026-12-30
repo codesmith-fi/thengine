@@ -1,4 +1,6 @@
-# Rigid animation and AnimBox
+# Animation, skinned models and AnimBox
+
+[API index](API/README.md) · [3D rendering API](API/Rendering3D.md)
 
 Build the standalone demo from the repository root with CMake and a C++20 compiler.
 
@@ -76,8 +78,7 @@ for the contact pad. See animbox/src/IKDemo.h for both examples.
 
 Run `./build/animbox/animbox --fish` or press Tab three times. The upper
 cyan fish plays Cruise (2 seconds), the orange fish plays Sprint (0.8 seconds).
-Space pauses both. This scene requires skinned.vert. Its DXIL variant is
-supplied but has not been run on D3D12. The other scenes work without it.
+Space pauses both. This scene requires skinned.vert. Its DXIL and WGSL variants are supplied. Backend-specific rendering still needs runtime verification; the original fish test did not verify D3D12. The other scenes work without it.
 
 See animbox/src/FishDemo.h for setup and drawing. Load once with
 `animation::loadSkinnedModel("assets/models/fish.gltf")`. This uses the global
@@ -131,7 +132,7 @@ body->draw(meshes, pipelines, world, palette);
 * SkinnedMesh3D joins the parts that share a colour and a texture into one draw.
   Each draw copies the 4096 byte palette into the renderer's uniform arena,
   which has 1024 bytes per unit of MeshRenderer3D's initialQueueCapacity (64
-  skinned draws at the default 256). Raise the capacity for crowds.
+  skinned draws at the default 256). Raise the CPU arena capacity when needed, but also respect the GPU backend budget. On the current SDL WebGPU backend, the 1 MiB per-slot arena can hold at most 256 of these palettes even before reserving headroom; use LOD or instancing for crowds. See [WebGPU performance](Web.md#mobile-rendering-and-performance).
 * `Options::include` picks parts by name. Character packs can carry every
   weapon in one model: upload the body and each item as separate meshes, share
   the textures with `Options::shareTextures`, and draw them with one palette.

@@ -6,14 +6,48 @@
 
 A modern, cross-platform **C++20** 2D/3D game engine built on top of **SDL3** (`SDL_GPU`), designed for high-frame-rate rendering, clean architecture, and minimal external dependencies.
 
-The only external dependencies are **SDL3** and **SDL3_image** — audio decoding (`stb_vorbis`), font rasterization (`stb_truetype`), and JSON (`nlohmann/json`) are self-contained.
+Core external dependencies are **SDL3** and **SDL3_image**. Audio decoding (`stb_vorbis`), font rasterization (`stb_truetype`), and JSON (`nlohmann/json`) are bundled. Zstd is used for optional compressed PAK assets and native packing tools.
+
+## Try it in your browser
+
+**From a one-line prompt to a playable game prototype.** An AI agent (Claude Sonnet)
+designed and built Linkotähti on thengine in roughly half an hour, independently,
+after the maintainer's only direction was essentially: “Make a test game if you want.”
+The original prototype was built without game-design guidance; subsequent testing and polish were separate.
+The engine is designed to make rapid prototyping approachable for human developers
+and AI coding agents alike.
+
+| Project | Try it | Input |
+| --- | --- | --- |
+| **Linkotähti** — rope-swing arcade and physics puzzles | [Play on itch.io](https://signalsanctum.itch.io/linkothti) · [Source guide](linkotahti/README.md) | Keyboard/mouse, gamepad, touch |
+| **Öttiäiset** — observe a living evolution sandbox in 2D and 3D | [Explore on itch.io](https://signalsanctum.itch.io/ttiiset) · [Source guide](ottiaiset/README.md) | Keyboard/mouse, touch |
+| **Space Drifter: The Outlaw Tide** — a separate, more demanding 3D space sim powered by thengine | [Play on itch.io](https://signalsanctum.itch.io/space-drifter-the-outlaw-tide) | Desktop controls; mobile touch controls not yet implemented |
+
+<p align="center">
+  <a href="https://signalsanctum.itch.io/ttiiset"><img src="assets/ötökät_mobile1.jpg" width="950" alt="An early mobile build of Öttiäiset running on a real Android phone"></a>
+</p>
+
+*Öttiäiset on an Android phone (early mobile build; the toolbar is now at the top).*
+
+Linkotähti and Öttiäiset have been tested with Chrome on Linux and a physical
+Android phone. WebGPU availability and performance depend on the browser and
+device; a web build does not automatically make a game's controls touch-friendly.
+
+## Documentation
+
+- [Public API reference](docs/API/README.md) — all engine headers, usage guides, namespaces and examples.
+- [Getting started with a new game](docs/API/Core.md) — lifecycle, window, content and VFS.
+- [WebGPU, mobile input and publishing](docs/Web.md) — builds, shader conversion, itch.io packaging, testing and rendering budgets.
+- [Architecture and performance rules](docs/Architecture.md) — required reading for contributors and agents.
+- [Asset packing](docs/AssetPacking.md) and [animation](docs/RigidAnimation.md) — detailed integration guides.
+- [Agent instructions](CLAUDE.md) — start here when using a coding agent.
 
 ---
 
 ## Features
 
 ### 2D Graphics & Effects
-- **SDL3 GPU Backend** — hardware-accelerated rendering with compiled SPIR-V (`.spv`) and DXIL (`.dxil`) shaders (Vulkan / D3D12).
+- **SDL3 GPU Backend** — hardware-accelerated rendering with compiled SPIR-V (`.spv`) and DXIL (`.dxil`) shaders for native Vulkan / D3D12, plus WGSL (`.wgsl`) for WebGPU.
 - **Batched Rendering** — `SpriteBatch` for textured quads and `VectorBatch` for crisp neon/vector primitives.
 - **Post-Processing** — offscreen `RenderTarget` support, custom-shader `FullscreenPass` and multi-pass `PostProcessBloom`.
 - **Fonts & Particles** — TrueType font rendering (`SpriteFont`), 2D `ParticleSystem` with emitters and effects.
@@ -40,9 +74,9 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 ### Audio, Input, UI & Networking
 - **Audio** — `AudioManager` / `AudioSystem` with Ogg Vorbis and WAV support.
 - **Procedural audio** — SDL-free synthesis primitives (`thengine/audio/Synth.h`: oscillators, noise, filters, envelopes), per-play gain and pitch, and four loop channels with their own ambient volume.
-- **Input** — unified keyboard, mouse (including relative mouse mode), multi-touch, gamepad, clipboard, and IME text input.
-- **Core & Navigation** — `Game` lifecycle, layered `GameStateManager` / `GameState`, `ContentManager`, `FpsCounter`, `DebugLogger`, and A* `Pathfinder`.
-- **UI Toolkit** — `UIManager`, windows, buttons, progress bars, `NavigableMenu`, vector frames (`UIVectorFrame`), word-wrap text layout, floating/anchored callouts, and HUD notifications (alerts, toasts, rolling feeds, status banners, dialogs).
+- **Input** — unified keyboard, mouse (including relative mouse mode), multi-touch (including cancellation and canvas edges), gamepad, raw joystick, clipboard, and IME text input. See [Input API](docs/API/Input.md).
+- **Core & Navigation** — `Game` lifecycle and configurable high pixel density, layered `GameStateManager` / `GameState`, `ContentManager`, `FpsCounter`, `DebugLogger`, and A* `Pathfinder`.
+- **UI Toolkit** — modern `ui::UIComponent`-based controls, progress bars, `NavigableMenu`, vector frames (`UIVectorFrame`), word-wrap text layout, floating/anchored callouts, and HUD notifications (alerts, toasts, rolling feeds, status banners, dialogs). Legacy `UIManager`, windows and buttons remain for compatibility.
 - **Networking** — lightweight cross-platform UDP layer (`UdpSocket`, `NetPacket`, `NetStream`, `SessionManager`) for POSIX and Windows (Winsock2).
 
 ---
@@ -51,7 +85,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 
 - **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers, plus a post-processing example (`TAB`): a 3D scene rendered offscreen and drawn through a vignette `FullscreenPass`.
 - **`animbox`** — 3D animation and model examples, switched with `TAB`: a landing gear state machine, inverse kinematics for legs and a tracking arm, skinned fish, a turret with blended layers, and textured glTF characters (`--robot`).
-- **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics. Also runs in the browser, see [Web build](#web-build-linkotähti) ([README](linkotahti/README.md)).
+- **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics. Also runs in the browser, see [Web build](#web-build-linkotähti-and-öttiäiset) ([README](linkotahti/README.md)).
 - **`ottiaiset`** — a sandbox of critters in water and on land that evolve by natural selection, with touch navigation and a WebGPU browser build ([README](ottiaiset/README.md)).
 - **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
 
@@ -68,9 +102,10 @@ thengine/
 ├── ottiaiset/      # Evolution sandbox
 ├── vectorbox/      # Vector graphics & physics playground
 ├── cmake/          # Cross-compilation toolchain files (MinGW-w64)
-├── docs/           # Architecture and performance guidelines
+├── docs/           # API guides, architecture, WebGPU, assets and animation
 ├── build_linux.sh  # Linux build helper script
-└── build_windows.sh# Windows (MinGW-w64) cross-compile helper script
+├── build_web.sh    # Emscripten / WebGPU demo build helper
+└── build_windows.sh # Windows (MinGW-w64) cross-compile helper script
 ```
 
 ---
@@ -89,7 +124,7 @@ thengine/
 
 ### Using the Build Scripts (Recommended)
 
-Both scripts default to **Release** and accept `--DEBUG`, `-DEBUG`, `--RELEASE`, or `-RELEASE`:
+The native build scripts default to **Release** and accept `--DEBUG`, `-DEBUG`, `--RELEASE`, or `-RELEASE`:
 
 ```bash
 # Linux
@@ -126,8 +161,48 @@ cmake --build build -j
 | `BUILD_LINKOTAHTI` | `ON` in this repository, `OFF` in a game | Build the Linkotähti demo game |
 | `BUILD_OTTIAISET` | `ON` in this repository, `OFF` in a game | Build the Öttiäiset evolution sandbox |
 | `THENGINE_BUILD_TESTS` | `ON` | Build CTest unit test suites |
+| `THENGINE_BUILD_TOOLS` | `ON` | Build host tools where applicable |
+| `THENGINE_USE_PAK_ASSETS` | `OFF` | OFF / ON / AUTO (PAK for release-like builds, loose otherwise) |
+| `THENGINE_ASSET_PROFILE` | `full` | Asset manifest profile when PAK mode is enabled |
+| `THENGINE_ENABLE_ZSTD` | `ON` | Enable compressed PAK assets when packing support is active |
+| `THENGINE_FETCH_ZSTD` | `ON` | Fetch Zstd when enabled and needed |
 | `THENGINE_FETCH_SDL` | `ON` | Fetch and build SDL3 + SDL3_image via `FetchContent` |
 | `THENGINE_PREFER_SDL_STATIC` | `OFF` | Link `SDL3::SDL3-static` and `SDL3_image::SDL3_image-static` when available |
+
+### Using thengine in your own game
+
+For a project with a local thengine checkout in a subdirectory called
+`thengine` and an application source at `src/main.cpp`:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_game LANGUAGES CXX C)
+set(BUILD_SANDBOX OFF CACHE BOOL "" FORCE)
+set(BUILD_VECTORBOX OFF CACHE BOOL "" FORCE)
+set(BUILD_ANIMBOX OFF CACHE BOOL "" FORCE)
+set(BUILD_LINKOTAHTI OFF CACHE BOOL "" FORCE)
+set(BUILD_OTTIAISET OFF CACHE BOOL "" FORCE)
+set(THENGINE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(THENGINE_USE_PAK_ASSETS OFF CACHE STRING "" FORCE)
+add_subdirectory(thengine)
+add_executable(my_game src/main.cpp)
+target_link_libraries(my_game PRIVATE thengine::thengine)
+target_compile_features(my_game PRIVATE cxx_std_20)
+add_custom_target(my_game_assets
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/thengine/engine/assets"
+        "$<TARGET_FILE_DIR:my_game>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:my_game>/assets"
+    VERBATIM)
+add_dependencies(my_game my_game_assets)
+```
+
+Your project needs an `assets/` directory (even if initially empty).
+For a Git-based FetchContent integration and optional PAK distribution, see
+[Asset packing](docs/AssetPacking.md). A minimal C++ example is in the
+[Core API guide](docs/API/Core.md).
 
 ### Web Build (Linkotähti and Öttiäiset)
 
@@ -150,7 +225,7 @@ python3 -m http.server -d build-web/linkotahti 8000
 
 For Öttiäiset, use `./build_web.sh ottiaiset`, serve `build-web/ottiaiset/`, and open `ottiaiset.html`.
 
-Then open <http://localhost:8000/linkotahti.html>. The page has to come from a web server; opening the file directly does not work. WebGPU availability depends on the browser, OS, GPU and driver (see the [WebGPU implementation status](https://github.com/gpuweb/gpuweb/wiki/Implementation-Status)). On Linux it may not be enabled by default. The page checks for WebGPU and a usable adapter before loading the game. Keep browser security settings at their defaults for release testing; use the native build if WebGPU is unavailable. To publish the game, copy the files in `build-web/linkotahti/` to any static web server with HTTPS.
+Then open <http://localhost:8000/linkotahti.html>. The page has to come from a web server; opening the file directly does not work. WebGPU availability depends on the browser, OS, GPU and driver (see the [WebGPU implementation status](https://github.com/gpuweb/gpuweb/wiki/Implementation-Status)). On Linux it may not be enabled by default. The page checks for WebGPU and a usable adapter before loading the game. Keep browser security settings at their defaults for release testing; use the native build if WebGPU is unavailable. To publish, serve the generated HTML, JS, WASM and data files over HTTPS; for itch.io package them with the HTML named `index.html`. See [the web deployment guide](docs/Web.md) for a reproducible ZIP command, testing and mobile performance.
 
 The WGSL shaders are checked in. After changing a GLSL shader, regenerate them with `python3 tools/build_wgsl.py` (needs `glslangValidator` and [naga-cli](https://crates.io/crates/naga-cli): `cargo install naga-cli`).
 
@@ -158,16 +233,22 @@ The WGSL shaders are checked in. After changing a GLSL shader, regenerate them w
 
 ## Running & Testing
 
-Assets (shaders, fonts, textures) are automatically copied next to each executable by CMake.
+Assets (shaders, fonts, textures) are copied next to the executable by the demo CMake targets in loose mode, or packed when native PAK mode is enabled. Web builds preload loose assets.
 
 ```bash
 # Run applications (e.g. from build-linux-release/)
 ./build-linux-release/sandbox/sandbox
 ./build-linux-release/vectorbox/vectorbox
 ./build-linux-release/animbox/animbox
+./build-linux-release/linkotahti/linkotahti
+./build-linux-release/ottiaiset/ottiaiset
 
 # Run unit tests
 ctest --test-dir build-linux-release --output-on-failure
+
+# Web shell tests (Node.js)
+node --test linkotahti/tests/WebShellTests.cjs
+node --test ottiaiset/tests/WebShellTests.cjs
 ```
 
 ---
