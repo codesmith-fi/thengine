@@ -6,6 +6,7 @@
 #include "Body.h"
 #include "Genome.h"
 
+#include <optional>
 #include <vector>
 
 namespace ottiaiset {
@@ -27,6 +28,8 @@ public:
     void generate(Rng& rng);
     [[nodiscard]] float corner(int x, int y) const { return m_height[static_cast<std::size_t>(y * (kColumns + 1) + x)]; }
     [[nodiscard]] float height(Vec p) const;
+    // First intersection with the visible terrain or water surface.
+    [[nodiscard]] std::optional<Vec> surfaceHit(Vec origin, float height, Vec direction, float dy, float near, float far) const;
     [[nodiscard]] bool water(Vec p) const { return height(p) < 0.0f; }
     // Unit direction of the shortest way to water (or to land); zero when there.
     [[nodiscard]] Vec toward(Vec p, bool toWater) const;
@@ -69,6 +72,7 @@ struct Plant {
     Vec pos;
     float wilts = 0.0f; // world time when it dies uneaten
     bool alive = false;
+    bool supplemental = false;
 };
 
 struct Deaths {
@@ -85,13 +89,17 @@ struct Sample {
 class Ecosystem {
 public:
     static constexpr int kMaxCritters = 1500; // room, not a target; food sets the size
-    static constexpr int kMaxPlants = 3200;
+    static constexpr int kMaxPlants = 3200; // natural plants
+    static constexpr int kMaxFood = 96; // separate, bounded supplemental food slots
+    static constexpr int kFoodPortion = 12;
     static constexpr std::size_t kHistory = 600;
     static constexpr float kSampleEvery = 5.0f;
 
     Ecosystem();
     void reset(std::uint64_t seed, int founders = 260);
     void step(); // advances the world by kTick
+    // Adds edible plants near a tap, without displacing natural plants.
+    int sprinkleFood(Vec centre);
 
     [[nodiscard]] const Terrain& terrain() const { return m_terrain; }
     [[nodiscard]] const std::vector<Critter>& critters() const { return m_critters; }

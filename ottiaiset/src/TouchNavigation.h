@@ -13,15 +13,18 @@
 
 namespace ottiaiset {
 using thengine::Vector2;
-enum class Tool { Pause, Speed, View, Orbit, Follow, Pick, Panel, LineUp, Home, Clear, NewWorld, Fullscreen, Count };
+enum class Tool { Pause, Speed, View, Orbit, Follow, Pick, Panel, LineUp, Home, Clear, NewWorld, Fullscreen, Feed, Count };
 struct ToolRect { float x, y, w, h; };
 inline constexpr int kToolCount = static_cast<int>(Tool::Count);
 inline float toolScale(float w, float h) { return std::min(w / 1200.0f, h / 900.0f); }
 inline float toolbarHeight(float w, float h) { return 144 * toolScale(w, h); }
 inline ToolRect toolRect(Tool tool, float w, float h) {
-    const float u = toolScale(w, h), gap = 8 * u, bh = 64 * u, bw = (w - 7 * gap) / 6;
+    const float u = toolScale(w, h), gap = 8 * u, bh = 64 * u, bw = (w - 8 * gap) / 7;
     const int i = static_cast<int>(tool);
-    return {gap + (i % 6) * (bw + gap), gap + (i / 6) * (bh + gap), bw, bh};
+    return {gap + (i % 7) * (bw + gap), gap + (i / 7) * (bh + gap), bw, bh};
+}
+inline bool contains(ToolRect r, Vector2 p) {
+    return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 }
 inline std::optional<Tool> toolAt(Vector2 p, float w, float h) {
     for (int i = 0; i < kToolCount; ++i) {
@@ -55,10 +58,13 @@ class TouchNavigation {
     int m_previousWorldCount = 0;
 public:
     void reset() { m_contacts.clear(); m_previousWorldCount = 0; }
-    Navigation update(std::span<const thengine::TouchPoint> touches, float w, float h, bool focused) {
+    Navigation update(std::span<const thengine::TouchPoint> touches, float w, float h, bool focused, std::span<const ToolRect> panels = {}) {
         Navigation out;
         if (!focused || w <= 0 || h <= 0) { reset(); return out; }
         if (w != m_width || h != m_height) { reset(); m_width = w; m_height = h; }
+        const auto blocked = [&](Vector2 p) {
+            return inToolbar(p, w, h) || std::any_of(panels.begin(), panels.end(), [&](ToolRect r) { return contains(r, p); });
+        };
         for (auto& c : m_contacts) { c.prev = c.pos; c.wasDown = c.down; c.seen = false; }
         const float slop = std::max(3.0f, 9.0f * toolScale(w, h));
         for (const auto& t : touches) {
@@ -67,7 +73,7 @@ public:
             });
             if (t.justPressed && it == m_contacts.end()) {
                 const Vector2 p{t.startX * w, t.startY * h};
-                m_contacts.push_back({t.deviceId, t.fingerId, p, p, p, toolAt(p, w, h), inToolbar(p, w, h)});
+                m_contacts.push_back({t.deviceId, t.fingerId, p, p, p, toolAt(p, w, h), blocked(p)});
                 it = std::prev(m_contacts.end());
             }
             if (it == m_contacts.end()) continue;
@@ -107,7 +113,7 @@ public:
         for (const auto& c : m_contacts) {
             if (!c.seen || c.canceled || c.down || c.moved) continue;
             if (c.tool && toolAt(c.pos, w, h) == c.tool) out.tool = c.tool;
-            else if (!c.blocked && !c.multi) { out.pick = true; out.pickAt = c.pos; }
+            else if (!c.blocked && !c.multi && !blocked(c.pos)) { out.pick = true; out.pickAt = c.pos; }
         }
         std::erase_if(m_contacts, [](const Contact& c) { return !c.seen || !c.down || c.canceled; });
         m_previousWorldCount = n;

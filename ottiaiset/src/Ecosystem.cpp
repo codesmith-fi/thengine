@@ -107,6 +107,40 @@ float Terrain::height(Vec p) const {
     return top + (bottom - top) * ty;
 }
 
+std::optional<Vec> Terrain::surfaceHit(Vec origin, float altitude, Vec direction, float dy, float near, float far) const {
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(altitude) ||
+        !std::isfinite(direction.x) || !std::isfinite(direction.y) || !std::isfinite(dy) ||
+        !std::isfinite(near) || !std::isfinite(far) || far <= near || near < 0 || dy >= 0) return {};
+    // Clip the ray to the aquarium bounds before sampling the heightfield.
+    const auto clip = [&](float p, float d, float size) {
+        if (std::abs(d) < 1e-6f) return p >= 0 && p <= size;
+        float a = -p / d, b = (size - p) / d;
+        if (a > b) std::swap(a, b);
+        near = std::max(near, a); far = std::min(far, b);
+        return near <= far;
+    };
+    if (!clip(origin.x, direction.x, kWorldWidth) || !clip(origin.y, direction.y, kWorldHeight)) return {};
+    const auto at = [&](float t) { return Vec{origin.x + t * direction.x, origin.y + t * direction.y}; };
+    const auto above = [&](float t) { return altitude + t * dy - std::max(0.0f, height(at(t)) * 70.0f); };
+    if (above(near) < 0) return {};
+    // Quarter-cell steps, then refine the first crossing; one bounded query per tap.
+    constexpr int maxSteps = 4096;
+    const float stride = kCell * 0.25f / std::max({1.0f, std::abs(direction.x), std::abs(direction.y), std::abs(dy)});
+    float a = near;
+    for (int i = 0; i < maxSteps && a < far; ++i) {
+        float b = std::min(far, a + stride);
+        if (above(b) <= 0) {
+            for (int j = 0; j < 12; ++j) {
+                const float mid = (a + b) * 0.5f;
+                if (above(mid) > 0) a = mid; else b = mid;
+            }
+            return at(b);
+        }
+        a = b;
+    }
+    return {};
+}
+
 Vec Terrain::toward(Vec p, bool toWater) const {
     const int x = std::clamp(static_cast<int>(p.x / kCell), 0, kColumns - 1);
     const int y = std::clamp(static_cast<int>(p.y / kCell), 0, kRows - 1);
@@ -138,13 +172,13 @@ template <class F> void Ecosystem::visit(const Buckets& b, Vec p, float reach, F
 Ecosystem::Ecosystem() {
     m_critters.reserve(kMaxCritters);
     m_young.reserve(kMaxCritters);
-    m_plants.resize(kMaxPlants);
+    m_plants.resize(kMaxPlants + kMaxFood);
     m_freePlants.reserve(kMaxPlants);
     m_history.resize(kHistory);
     m_critterGrid.head.assign(kBucketColumns * kBucketRows, -1);
     m_critterGrid.next.assign(kMaxCritters, -1);
     m_plantGrid.head.assign(kBucketColumns * kBucketRows, -1);
-    m_plantGrid.next.assign(kMaxPlants, -1);
+    m_plantGrid.next.assign(kMaxPlants + kMaxFood, -1);
 }
 
 void Ecosystem::reset(std::uint64_t seed, int founders) {
@@ -153,8 +187,8 @@ void Ecosystem::reset(std::uint64_t seed, int founders) {
     m_critters.clear();
     m_young.clear();
     m_freePlants.clear();
+    for (auto& plant : m_plants) plant = {};
     for (int i = kMaxPlants - 1; i >= 0; --i) {
-        m_plants[static_cast<std::size_t>(i)].alive = false;
         m_freePlants.push_back(i);
     }
     m_deaths = {};
@@ -209,6 +243,24 @@ void Ecosystem::grow(int count) {
         // Uneaten plants wilt, so that meadows move and grazed ground recovers.
         m_plants[slot] = {p, static_cast<float>(m_time) + m_rng.range(35.0f, 75.0f), true};
     }
+}
+
+int Ecosystem::sprinkleFood(Vec centre) {
+    if (!std::isfinite(centre.x) || !std::isfinite(centre.y) || centre.x < 0 ||
+        centre.y < 0 || centre.x > kWorldWidth || centre.y > kWorldHeight) return 0;
+    int added = 0;
+    for (int i = kMaxPlants; i < kMaxPlants + kMaxFood && added < kFoodPortion; ++i) {
+        auto& plant = m_plants[static_cast<std::size_t>(i)];
+        if (plant.alive) continue;
+        // A small deterministic spiral: feeding never consumes the evolution RNG.
+        const float angle = added * 2.39996323f;
+        const float radius = 12.0f * std::sqrt(static_cast<float>(added));
+        const Vec p{std::clamp(centre.x + std::cos(angle) * radius, 4.0f, kWorldWidth - 4.0f),
+                    std::clamp(centre.y + std::sin(angle) * radius, 4.0f, kWorldHeight - 4.0f)};
+        plant = {p, static_cast<float>(m_time) + 35.0f, true, true};
+        ++added;
+    }
+    return added;
 }
 
 // Choose what to do until the next look.
@@ -342,7 +394,7 @@ void Ecosystem::eat(Critter& c, int self) {
         }
         if (length(plant.pos - c.pos) < c.radius() + 4.0f) {
             plant.alive = false;
-            m_freePlants.push_back(c.targetPlant);
+            if (!plant.supplemental) m_freePlants.push_back(c.targetPlant);
             c.targetPlant = -1;
             c.energy = std::min(c.maxEnergy(), c.energy + kPlantEnergy * plantYield(c.genes));
             c.digest = 0.25f;
@@ -411,7 +463,7 @@ void Ecosystem::step() {
         if (!plant.alive) continue;
         if (plant.wilts < m_time) {
             plant.alive = false;
-            m_freePlants.push_back(static_cast<int>(i));
+            if (!plant.supplemental) m_freePlants.push_back(static_cast<int>(i));
         } else {
             m_plantGrid.add(static_cast<int>(i), plant.pos);
         }

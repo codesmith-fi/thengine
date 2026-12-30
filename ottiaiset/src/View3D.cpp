@@ -208,7 +208,7 @@ bool View3D::load(thengine::Renderer& renderer) {
     m_floor = upload(renderer, sheet(1.0f, 1.0f));
     m_plant = upload(renderer, Primitives3D::createIcosphere(0, 1.0f));
     m_marker = upload(renderer, Primitives3D::createIcosphere(2, 1.0f));
-    for (auto& list : m_plants) list.reserve(Ecosystem::kMaxPlants);
+    for (auto& list : m_plants) list.reserve(Ecosystem::kMaxPlants + Ecosystem::kMaxFood);
 #ifdef __EMSCRIPTEN__
     m_visible.reserve(Ecosystem::kMaxCritters);
     m_proxies.reserve(Ecosystem::kMaxCritters);
@@ -277,8 +277,8 @@ void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t
         if (!seen(at)) continue;
         MeshInstance3D item;
         item.model = Matrix4x4::createTranslation(at.x, at.y, at.z) *
-                     Matrix4x4::createScale(3.0f, wet ? 4.0f : 7.0f, 3.0f);
-        item.color = wet ? Color{60, 210, 160} : Color{150, 215, 70};
+                     Matrix4x4::createScale(plant.supplemental ? 6.0f : 3.0f, wet ? 4.0f : 7.0f, plant.supplemental ? 6.0f : 3.0f);
+        item.color = plant.supplemental ? Color{255, 195, 65} : (wet ? Color{60, 210, 160} : Color{150, 215, 70});
         m_plants[wet].push_back(item);
     }
     for (const auto& list : m_plants)

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 using namespace ottiaiset;
 
@@ -82,6 +83,50 @@ int main(int argc, char** argv) {
     if (argc == 4 && std::strcmp(argv[1], "--report") == 0) {
         report(std::strtoull(argv[2], nullptr, 10), std::strtof(argv[3], nullptr));
         return 0;
+    }
+
+    // Supplemental food is bounded, independent of natural plant slots, and expires.
+    {
+        Ecosystem eco;
+        eco.reset(123, 0);
+        const auto countFood = [&]() {
+            return std::count_if(eco.plants().begin(), eco.plants().end(), [](const Plant& p) { return p.alive && p.supplemental; });
+        };
+        CHECK(countFood() == 0);
+        CHECK(eco.sprinkleFood({-1, 0}) == 0);
+        CHECK(eco.sprinkleFood({std::numeric_limits<float>::quiet_NaN(), 0}) == 0);
+        CHECK(eco.sprinkleFood({0, 0}) == Ecosystem::kFoodPortion);
+        CHECK(countFood() == Ecosystem::kFoodPortion);
+        for (int i = 0; i < 20; ++i) eco.sprinkleFood({500, 300});
+        CHECK(countFood() == Ecosystem::kMaxFood);
+        CHECK(eco.sprinkleFood({500, 300}) == 0);
+        for (const Plant& p : eco.plants()) if (p.alive && p.supplemental) {
+            CHECK(p.pos.x >= 0 && p.pos.x <= kWorldWidth && p.pos.y >= 0 && p.pos.y <= kWorldHeight);
+        }
+        for (int i = 0; i < 1100; ++i) eco.step();
+        CHECK(countFood() == 0);
+        CHECK(eco.sprinkleFood({500, 300}) == Ecosystem::kFoodPortion);
+        eco.reset(123, 0);
+        CHECK(countFood() == 0);
+
+        // Vertical rays hit both land and water; sky and out-of-world rays do not.
+        const auto& terrain = eco.terrain();
+        for (bool wet : {false, true}) {
+            Vec pos{};
+            bool found = false;
+            for (float x = 20; x < kWorldWidth && !found; x += 20) {
+                for (float y = 20; y < kWorldHeight && !found; y += 20) {
+                    if (terrain.water({x,y}) == wet) { pos = {x,y}; found = true; }
+                }
+            }
+            CHECK(found);
+            auto hit = terrain.surfaceHit(pos, 300, {0,0}, -1, 0, 1000);
+            CHECK(hit && std::abs(hit->x - pos.x) < 0.01f && std::abs(hit->y - pos.y) < 0.01f);
+        }
+        CHECK(!terrain.surfaceHit({-20,100}, 300, {0,0}, -1, 0, 1000));
+        CHECK(!terrain.surfaceHit({500,500}, 300, {0,0}, 1, 0, 1000));
+        auto slanted = terrain.surfaceHit({500,500}, 300, {0.5f,0}, -1, 0, 1000);
+        CHECK(slanted && slanted->x > 500 && slanted->x <= 650);
     }
 
     Rng rng(3);

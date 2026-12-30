@@ -121,12 +121,13 @@ protected:
         if (Input::isKeyJustPressed(Key::G)) m_panel = (m_panel + 1) % 3;
         if (Input::isKeyJustPressed(Key::Tab)) pickCritter(Input::isKeyPressed(Key::LeftShift));
         if (Input::isKeyJustPressed(Key::F)) m_follow = !m_follow;
-        if (Input::isKeyJustPressed(Key::Escape)) m_selected = 0;
+        if (Input::isKeyJustPressed(Key::Escape)) { m_selected = 0; m_feeding = false; }
         if (Input::isKeyJustPressed(Key::C)) resetCamera();
         m_width = static_cast<float>(std::max(1, getWindowWidth()));
         m_height = static_cast<float>(std::max(1, getWindowHeight()));
         readNavigation();
         if (m_navigation.tool) applyTool(*m_navigation.tool);
+        if (Input::isKeyJustPressed(Key::B)) applyTool(ot::Tool::Feed);
 
         m_time += dt;
         if (!m_paused) {
@@ -214,10 +215,20 @@ private:
         m_orbit.distance = 2100.0f;
     }
 
+    std::array<ot::ToolRect, 4> feedBlockedPanels() const {
+        const float u = m_height / 900.0f, top = ot::toolbarHeight(m_width, m_height);
+        return {{{12 * u, top + 12 * u, 330 * u, 132 * u},
+                 {m_width - 352 * u, top + 12 * u, m_panel == 2 ? 0.0f : 340 * u, 526 * u},
+                 {12 * u, top + 156 * u, m_world.find(m_selected) < 0 ? 0.0f : 330 * u, 506 * u},
+                 {0, m_height - 36 * u, m_width, 36 * u}}};
+    }
+
     void readNavigation() {
         using te::Input;
         using te::MouseButton;
-        m_navigation = m_touch.update(Input::getTouches(), m_width, m_height, hasWindowFocus());
+        const auto panels = feedBlockedPanels();
+        const std::span<const ot::ToolRect> blocked = m_feeding ? std::span<const ot::ToolRect>(panels) : std::span<const ot::ToolRect>{};
+        m_navigation = m_touch.update(Input::getTouches(), m_width, m_height, hasWindowFocus(), blocked);
         m_suppressMouse = m_navigation.active;
         Vector2 mouse;
         Input::getMousePosition(&mouse.x, &mouse.y);
@@ -228,11 +239,14 @@ private:
             m_suppressMouse = true;
             return;
         }
+        const bool panel = std::any_of(blocked.begin(), blocked.end(), [&](ot::ToolRect r) { return ot::contains(r, mouse); });
         if (Input::isMouseButtonJustPressed(MouseButton::Left)) {
             m_mouseToolbar = ot::inToolbar(mouse, m_width, m_height);
             m_mouseTool = ot::toolAt(mouse, m_width, m_height);
-            m_mouseClickValid = !m_mouseToolbar;
+            m_mouseClickValid = !m_mouseToolbar && !panel;
+            m_pressed = mouse;
         }
+        if ((mouse - m_pressed).length() > 6.0f || (Input::isMouseButtonJustReleased(MouseButton::Left) && (panel || ot::inToolbar(mouse, m_width, m_height)))) m_mouseClickValid = false;
         if (m_mouseToolbar) {
             m_suppressMouse = true;
             if (Input::isMouseButtonJustReleased(MouseButton::Left)) {
@@ -262,6 +276,7 @@ private:
         case Tool::Clear: m_selected = 0; m_follow = false; break;
         case Tool::NewWorld: newWorld(0); break;
         case Tool::Fullscreen: setFullscreen(!isFullscreen()); break;
+        case Tool::Feed: if (m_lineUp.empty()) { m_feeding = !m_feeding; m_feedMessageUntil = 0; } break;
         default: break;
         }
         // A toolbar action and view motion in the same frame must not leak
@@ -270,6 +285,7 @@ private:
         m_navigation.zoom = 1.0f;
         m_navigation.twist = 0;
         m_navigation.pick = false;
+        m_mouseClickValid = false;
         m_touch.reset();
     }
 
@@ -281,13 +297,14 @@ private:
         const char* labels[ot::kToolCount] = {m_paused ? "Resume" : "Pause", speed,
             m_has3d ? (m_3d ? "2D view" : "3D view") : "2D only", m_touchOrbit && m_3d ? "Orbit: on" : "Orbit: off",
             m_follow ? "Following" : "Follow", "Find critter", "Panel", m_lineUp.empty() ? "Line-up" : "World",
-            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen"};
+            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off"};
         for (int i = 0; i < ot::kToolCount; ++i) {
             const auto tool = static_cast<Tool>(i);
             const auto r = ot::toolRect(tool, m_width, m_height);
             const bool enabled = ((tool != Tool::View && tool != Tool::LineUp) || m_has3d) &&
-                                 (tool != Tool::Orbit || m_3d);
+                                 (tool != Tool::Orbit || m_3d) && (tool != Tool::Feed || m_lineUp.empty());
             box(r.x, r.y, r.w, r.h);
+            if (tool == Tool::Feed && m_feeding) m_vectors->drawRect({r.x, r.y}, {r.x + r.w, r.y + r.h}, 2.0f, {255,195,65});
             const float size = std::min(24.0f * u, r.w / (0.63f * static_cast<float>(std::strlen(labels[i]) + 1)));
             text({r.x + (r.w - size * 0.60f * std::strlen(labels[i])) * 0.5f,
                   r.y + r.h * 0.5f + size * 0.35f}, size / m_u, enabled ? kWhite : kDim, labels[i]);
@@ -312,6 +329,8 @@ private:
         m_selected = 0;
         m_follow = false;
         m_clock = 0.0f;
+        m_feeding = false;
+        m_feedMessageUntil = 0;
     }
 
     void pickCritter(bool hunter) {
@@ -336,6 +355,7 @@ private:
     // Twelve critters as unlike each other as the world holds: each next one is
     // the furthest from those already picked.
     void showLineUp() {
+        m_feeding = false;
         const auto& all = m_world.critters();
         m_lineUp.clear();
         if (all.empty()) return;
@@ -387,6 +407,20 @@ private:
         }
     }
 
+    void feedAt(std::optional<ot::Vec> at) {
+        m_feedMessage = !at ? "Tap inside the aquarium" :
+            (m_world.sprinkleFood(*at) > 0 ? "Food added" : "Food limit reached or outside world");
+        m_feedMessageUntil = m_time + 2.0f;
+    }
+
+    void feed3D(Vector2 point, const te::g3d::Camera3D& camera) {
+        const float tangent = std::tan(camera.fovY() * 0.5f);
+        const auto ray = camera.forward() + camera.right() * ((2 * point.x / m_width - 1) * tangent * camera.aspect()) +
+            camera.up() * ((1 - 2 * point.y / m_height) * tangent);
+        feedAt(m_world.terrain().surfaceHit({camera.position.x, camera.position.z}, camera.position.y,
+                    {ray.x, ray.z}, ray.y, camera.nearZ(), camera.farZ()));
+    }
+
     // Drag to move, right drag to turn, wheel to come closer, click to pick.
     void look3d() {
         using te::Input;
@@ -427,15 +461,18 @@ private:
         if (picked && m_lineUp.empty()) {
             const Vector2 point = m_navigation.pick ? m_navigation.pickAt : mouse;
             const auto& camera = m_view.aim(m_orbit, m_width / m_height);
-            m_selected = 0;
-            float nearest = m_navigation.pick ? std::max(25.0f, 40.0f * m_height / 900.0f) : 40.0f;
-            for (const ot::Critter& c : m_world.critters()) {
-                float x = 0, y = 0, depth = 0;
-                if (!camera.projectWorldToNdc(ot::View3D::position(m_world.terrain(), c), x, y, depth)) continue;
-                const float d = (Vector2{(x + 1) / 2 * m_width, (1 - y) / 2 * m_height} - point).length();
-                if (d < nearest) {
-                    nearest = d;
-                    m_selected = c.id;
+            if (m_feeding) feed3D(point, camera);
+            else {
+                m_selected = 0;
+                float nearest = m_navigation.pick ? std::max(25.0f, 40.0f * m_height / 900.0f) : 40.0f;
+                for (const ot::Critter& c : m_world.critters()) {
+                    float x = 0, y = 0, depth = 0;
+                    if (!camera.projectWorldToNdc(ot::View3D::position(m_world.terrain(), c), x, y, depth)) continue;
+                    const float d = (Vector2{(x + 1) / 2 * m_width, (1 - y) / 2 * m_height} - point).length();
+                    if (d < nearest) {
+                        nearest = d;
+                        m_selected = c.id;
+                    }
                 }
             }
         }
@@ -492,13 +529,16 @@ private:
         if (m_navigation.pick || (!m_suppressMouse && m_mouseClickValid && Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f)) {
             const Vector2 point = m_navigation.pick ? m_navigation.pickAt : mouse;
             const Vector2 at = m_centre + (point - Vector2{m_width / 2, m_height / 2}) / viewScale();
-            m_selected = 0;
-            float nearest = m_navigation.pick ? std::max(30.0f, 20.0f / viewScale()) : 30.0f;
-            for (const ot::Critter& c : m_world.critters()) {
-                const float d = (Vector2{c.pos.x, c.pos.y} - at).length() - c.radius() * kDrawScale;
-                if (d < nearest) {
-                    nearest = d;
-                    m_selected = c.id;
+            if (m_feeding) feedAt(ot::Vec{at.x, at.y});
+            else {
+                m_selected = 0;
+                float nearest = m_navigation.pick ? std::max(30.0f, 20.0f / viewScale()) : 30.0f;
+                for (const ot::Critter& c : m_world.critters()) {
+                    const float d = (Vector2{c.pos.x, c.pos.y} - at).length() - c.radius() * kDrawScale;
+                    if (d < nearest) {
+                        nearest = d;
+                        m_selected = c.id;
+                    }
                 }
             }
         }
@@ -525,7 +565,9 @@ private:
         for (const ot::Plant& plant : m_world.plants()) {
             if (!plant.alive || !seen(plant.pos)) continue;
             const Vector2 p{plant.pos.x, plant.pos.y};
-            if (m_world.terrain().water(plant.pos)) {
+            if (plant.supplemental) {
+                b.drawParticle(p, 8.0f, {255, 195, 65, 255});
+            } else if (m_world.terrain().water(plant.pos)) {
                 b.drawParticle(p, 5.0f, {60, 200, 160, 210});
             } else {
                 b.drawTriangle({p.x - 4, p.y + 3}, {p.x, p.y - 6}, {p.x + 4, p.y + 3}, {130, 200, 60, 220});
@@ -579,14 +621,14 @@ private:
         text({150 * u, top + 132 * u}, 15, kDim, "Seed %u", static_cast<unsigned>(m_seed));
 
         const float hintY = m_height - 18 * u;
-        const char* hint = te::Input::hasTouchInput()
+        const char* hint = m_feeding ? (m_time < m_feedMessageUntil ? m_feedMessage : "Tap / click to feed | Drag to move | Feed or B to exit") : te::Input::hasTouchInput()
             ? (m_3d ? "Tap to inspect | Drag to move | Pinch or twist | Orbit to turn"
                     : "Tap to inspect | Drag to move | Pinch to zoom")
             : (m_3d ? "Drag: move | Right drag: orbit | Wheel: zoom | Click: inspect | Space: pause"
                     : "Drag: move | Wheel: zoom | Click: inspect | Space: pause");
         const float hintSize = std::min(16.0f, (m_width - 40 * u) / (0.62f * std::strlen(hint) * u));
         box(12 * u, hintY - 18 * u, std::min(m_width - 24 * u, (std::strlen(hint) * hintSize * .62f + 22) * u), 24 * u);
-        text({22 * u, hintY}, hintSize, kDim, hint);
+        text({22 * u, hintY}, hintSize, m_feeding ? te::Color{255,195,65} : kDim, hint);
         if (s.population == 0)
             text({m_width / 2 - 230 * u, m_height / 2}, 22, kWhite, "All critters died. Start a new world.");
     }
@@ -723,7 +765,9 @@ private:
     Vector2 m_centre{ot::kWorldWidth / 2, ot::kWorldHeight / 2}, m_lastMouse, m_pressed;
     float m_zoom = 1.0f, m_clock = 0.0f, m_time = 0.0f, m_width = 1600.0f, m_height = 900.0f, m_u = 1.0f;
     int m_speed = 0, m_panel = 0;
-    bool m_paused = false, m_follow = false, m_dragging = false;
+    bool m_paused = false, m_follow = false, m_dragging = false, m_feeding = false;
+    float m_feedMessageUntil = 0;
+    const char* m_feedMessage = "";
     ot::TouchNavigation m_touch;
     ot::Navigation m_navigation;
     std::optional<ot::Tool> m_mouseTool;

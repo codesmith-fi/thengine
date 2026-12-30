@@ -88,6 +88,19 @@ int main() {
         CHECK(r.y + r.h <= toolbarHeight(W, H));
     }
 
+    // Feed is a normal tap-only tool; feeding taps cannot fall through panels.
+    r = toolRect(Tool::Feed, W, H);
+    a = point(9, r.x + r.w / 2, r.y + r.h / 2);
+    update({&a, 1}); release(a);
+    CHECK(update({&a, 1}).tool == Tool::Feed);
+    std::array panels{ToolRect{500, 300, 200, 200}};
+    a = point(10, 600, 400);
+    nav.update({&a, 1}, W, H, true, panels); release(a);
+    CHECK(!nav.update({&a, 1}, W, H, true, panels).pick);
+    a = point(11, 800, 400);
+    nav.update({&a, 1}, W, H, true, panels); release(a);
+    CHECK(nav.update({&a, 1}, W, H, true, panels).pick);
+
     // Portrait layout remains inside window; all buttons are independently hit-testable.
     for (int i = 0; i < kToolCount; ++i) {
         const auto tool = static_cast<Tool>(i);

@@ -22,6 +22,7 @@ cmake --build build-linux-release --target ottiaiset
 | Zoom / move | mouse wheel / drag |
 | Select a critter / a random one / a hunter | click / Tab / Shift+Tab |
 | Follow it / let go | F / Esc |
+| Toggle feeding mode | B / Feed button |
 | Whole world | C |
 | Panel: genes, history, hidden | G |
 | New world / full screen / quit | R / F11 / Q |
@@ -32,6 +33,7 @@ The top-edge on-screen toolbar works with both taps and mouse clicks, away from 
 
 - Tap a critter to inspect its genes, health, age and behaviour. **Find critter** chooses one to follow.
 - Drag with one finger to move the camera; pinch with two to zoom. In 3D, twist two fingers to turn the view, or toggle **Orbit** and drag with one finger to rotate and tilt the camera.
+- **Feed** enables optional feeding in either view. Tap or click the aquarium to scatter golden edible plant food; drag/pinch still navigates. Tap **Feed** again (or press B/Esc) to return to inspection. Food is eaten by plant-eating critters, expires after 35 simulated seconds, and has a separate cap of 96 pieces. The line-up is inspection only.
 - **Pause** stops evolution; **Speed** cycles 1×, 2×, 4×, 8×, 16×, 64×. The simulation may run below the requested speed on slower devices.
 - **Follow**, **Deselect**, **Reset view**, **Panel**, **Line-up**, **2D/3D view**, **New world** and **Fullscreen** are available without a keyboard. Fullscreen depends on the host browser.
 
