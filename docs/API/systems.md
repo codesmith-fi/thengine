@@ -11,6 +11,7 @@ Back to: [API Index](README.md)
 | `thengine::AudioSystem` | `thengine/AudioSystem.h` | `Current` | File/WAV-based audio mixer (SFX + music + time dilation, PIMPL). |
 | `thengine::Sound` | `thengine/Sound.h` | `Current` | Loaded audio sample asset for `AudioSystem` (`load(path)`, `isValid()`). |
 | `thengine::audio::AudioManager` | `thengine/audio/AudioManager.h` | `Current` (PCM core) / `Frozen` (sci-fi synthesizers) | Procedural SFX synthesizer and raw 16-bit mono PCM playback (48 kHz stereo, PIMPL). |
+| `audio::synth` (oscillators, noise, filters, envelopes, PCM helpers) | `thengine/audio/Synth.h` | `Current` | Header-only, SDL-free DSP primitives for game-side sound recipes. |
 | `LaserType`, `EngineSoundClass` | `thengine/audio/AudioManager.h` | `Frozen` | Game-specific weapon and engine audio enums for `AudioManager`. |
 
 ### Essential Methods & Constraints
@@ -18,9 +19,11 @@ Back to: [API Index](README.md)
 - **`AudioSystem`**: `initialize`, `update(dt)`, `shutdown`, `playSound(shared_ptr<Sound>, vol=1.0f)`, `playMusic(shared_ptr<Sound>, loop=true, vol=0.5f)`, `stopMusic`, `isMusicPlaying`, `setMusicVolume/SfxVolume`, `setTimeDilation` (`[0.25, 1.0]`).
   - **Note:** volume is a `float` in **`[0.0f, 1.0f]`**; opens its own SDL audio device alongside `AudioManager`.
 - **`audio::AudioManager`**:
-  - Core (`Current`): `initialize`, `shutdown`, `isInitialized`, `stopAll`, `update(dt)`, `playBuffer(int16_t*, count, pan, clearStreams)`, `worldToPan(...)`, `setSfxVolume`/`setMasterVolume`, `setTimeDilation` (`[0.25, 1.0]`).
+  - Core (`Current`): `initialize`, `shutdown`, `isInitialized`, `stopAll`, `update(dt)`, `playBuffer(int16_t*, count, pan, clearStreams)`, `playBuffer(int16_t*, count, pan, gain, pitchRatio=1.0f, clearStreams=false)`, `worldToPan(...)`, `setSfxVolume`/`setMasterVolume`, `setTimeDilation` (`[0.25, 1.0]`).
+  - Loop slots (`Current`, `kCustomLoopCount = 4`): `queueLoopSegment(slot, data, count, gain, pan)` each frame (returns `false` while enough is queued), `getLoopQueuedBytes`, `setLoopGain`, `stopLoop`, `stopAllLoops`, `setAmbientVolume`/`getAmbientVolume` (`0–100`, separate from SFX volume). `stopAll()` also stops them.
   - `Frozen` legacy synthesizers (do not add new game-specific synthesizers to the engine): `playLaser`, `playExplosion`, `playCollision`, `playShieldHit`/`Break`, `playTransfer*`, `playHudAlert*`, `playMiningDrillLoopSegment`, `playWarpDriveLoopSegment`, `playEngineHumLoopSegment`, `playNpcEngineLoopSegment` (`kNpcEngineSlotCount = 2`), `playStationHumLoopSegment`, `playWormholeHumLoopSegment`.
   - **Note:** volume is an integer **`0–100`** (different scale from `AudioSystem`); pan is `[-1, 1]`.
+- **`audio::synth`**: `sine`, `triangle`, `saw`, `pulse` (phase in radians), `LfsrNoise`, `OnePoleLPF`/`HPF`/`Bandpass`, `expDecay`, `attackDecay`, `Adsr::level(t, gate)`, `fastTanh`, `constantPowerGains`, `floatToS16`, `mixInto`, `crossfadeLoop` (returns the shortened loop length).
 
 ---
 

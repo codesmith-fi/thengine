@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 
@@ -182,6 +183,38 @@ public:
    */
   void playBuffer(const int16_t *monoData, size_t sampleCount,
                   float pan = 0.0f, bool clearStreams = false) noexcept;
+
+  /**
+   * As above, with a gain [0, 4] and playback speed [0.25, 4] for this play
+   * only. They combine with the SFX volume and time dilation.
+   */
+  void playBuffer(const int16_t *monoData, size_t sampleCount, float pan,
+                  float gain, float pitchRatio = 1.0f,
+                  bool clearStreams = false) noexcept;
+
+  /** Loop slots for game-rendered ambient beds and sustained sounds. */
+  static constexpr size_t kCustomLoopCount = 4;
+
+  /**
+   * Append the next mono 16-bit 48 kHz segment of a loop. Call every frame
+   * while the loop should sound. Returns false, and queues nothing, while
+   * enough is still waiting (over half a segment, or about 85 ms if that is
+   * longer), or if the slot or data is invalid or there is no device. Render the
+   * next segment only after a true return, or check getLoopQueuedBytes()
+   * first. `gain` [0, 4] applies to the whole slot, as setLoopGain() does.
+   */
+  bool queueLoopSegment(size_t slot, const int16_t *monoData,
+                        size_t sampleCount, float gain = 1.0f,
+                        float pan = 0.0f) noexcept;
+  /** Bytes still waiting in a slot (stereo 16-bit: 4 per mono sample). */
+  [[nodiscard]] size_t getLoopQueuedBytes(size_t slot) const noexcept;
+  void setLoopGain(size_t slot, float gain) noexcept;
+  void stopLoop(size_t slot) noexcept;
+  void stopAllLoops() noexcept;
+
+  /** Volume 0–100 of the loop slots, independent of the SFX volume. */
+  void setAmbientVolume(int volume) noexcept;
+  [[nodiscard]] int getAmbientVolume() const noexcept;
 
   void stopAll() noexcept;
 

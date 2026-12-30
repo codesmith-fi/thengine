@@ -39,6 +39,7 @@ The only external dependencies are **SDL3** and **SDL3_image** — audio decodin
 
 ### Audio, Input, UI & Networking
 - **Audio** — `AudioManager` / `AudioSystem` with Ogg Vorbis and WAV support.
+- **Procedural audio** — SDL-free synthesis primitives (`thengine/audio/Synth.h`: oscillators, noise, filters, envelopes), per-play gain and pitch, and four loop channels with their own ambient volume.
 - **Input** — unified keyboard, mouse (including relative mouse mode), gamepad, clipboard, and IME text input.
 - **Core & Navigation** — `Game` lifecycle, layered `GameStateManager` / `GameState`, `ContentManager`, `FpsCounter`, `DebugLogger`, and A* `Pathfinder`.
 - **UI Toolkit** — `UIManager`, windows, buttons, progress bars, `NavigableMenu`, vector frames (`UIVectorFrame`), word-wrap text layout, floating/anchored callouts, and HUD notifications (alerts, toasts, rolling feeds, status banners, dialogs).

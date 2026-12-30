@@ -205,6 +205,17 @@ endif()
 
 # Headless 3D math / camera / procedural geometry test suite
 if(BUILD_TESTING)
+    add_executable(thengine_synth_tests tests/SynthTests.cpp)
+    target_link_libraries(thengine_synth_tests PRIVATE thengine)
+    add_test(NAME thengine_synth_tests COMMAND thengine_synth_tests)
+
+    add_executable(thengine_audio_manager_tests tests/AudioManagerTests.cpp)
+    target_link_libraries(thengine_audio_manager_tests PRIVATE thengine)
+    add_test(NAME thengine_audio_manager_tests COMMAND thengine_audio_manager_tests)
+    set_tests_properties(thengine_audio_manager_tests PROPERTIES
+        SKIP_RETURN_CODE 77
+        ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
+
     add_executable(thengine_font_atlas_tests tests/FontAtlasTests.cpp)
     target_link_libraries(thengine_font_atlas_tests PRIVATE thengine)
     add_test(NAME thengine_font_atlas_tests COMMAND thengine_font_atlas_tests

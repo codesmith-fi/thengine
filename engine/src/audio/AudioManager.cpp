@@ -1,4 +1,5 @@
 #include "thengine/audio/AudioManager.h"
+#include "thengine/audio/Synth.h"
 #include "thengine/DebugLogger.h"
 
 #include <SDL3/SDL.h>
@@ -14,87 +15,12 @@ namespace thengine::audio {
 
 namespace {
 
-constexpr int kSampleRate = 48000;
-constexpr double kTwoPi = 6.28318530717958647692;
-constexpr float kPi = 3.14159265358979323846f;
-
-inline float generatePulse(double phase, float duty = 0.5f) noexcept {
-  double u = phase / kTwoPi;
-  u = u - std::floor(u);
-  return (u < static_cast<double>(duty)) ? 1.0f : -1.0f;
-}
-
-inline float generateSaw(double phase) noexcept {
-  double u = phase / kTwoPi;
-  u = u - std::floor(u);
-  return static_cast<float>(2.0 * u - 1.0);
-}
-
-inline float generateTriangle(double phase) noexcept {
-  double u = phase / kTwoPi;
-  u = u - std::floor(u);
-  return static_cast<float>(2.0 * std::abs(2.0 * u - 1.0) - 1.0);
-}
-
-inline float generateSine(double phase) noexcept {
-  return static_cast<float>(std::sin(phase));
-}
-
-class LFSRNoise {
-public:
-  explicit LFSRNoise(uint16_t seed = 0xACE1u)
-      : state_(seed ? seed : 0xACE1u) {}
-
-  float next() noexcept {
-    unsigned lsb = state_ & 1u;
-    state_ >>= 1;
-    if (lsb) {
-      state_ ^= 0xB400u;
-    }
-    return (static_cast<float>(state_ & 0xFFFF) / 32767.5f) - 1.0f;
-  }
-
-private:
-  uint16_t state_{0xACE1u};
-};
-
-class OnePoleLPF {
-public:
-  float process(float sample, float cutoffHz) noexcept {
-    if (std::abs(cutoffHz - lastCutoffHz_) > 0.5f) {
-      constexpr float kDt = 1.0f / static_cast<float>(kSampleRate);
-      const float rc = 1.0f / (static_cast<float>(kTwoPi) * std::max(10.0f, cutoffHz));
-      alpha_ = std::clamp(kDt / (rc + kDt), 0.001f, 0.999f);
-      lastCutoffHz_ = cutoffHz;
-    }
-    state_ += alpha_ * (sample - state_);
-    return state_;
-  }
-  void reset() noexcept {
-    state_ = 0.0f;
-    lastCutoffHz_ = -1.0f;
-    alpha_ = 0.0f;
-  }
-
-private:
-  float state_{0.0f};
-  float lastCutoffHz_{-1.0f};
-  float alpha_{0.0f};
-};
-
-inline float fastTanh(float x) noexcept {
-  if (x <= -3.0f) return -1.0f;
-  if (x >= 3.0f) return 1.0f;
-  const float x2 = x * x;
-  return x * (27.0f + x2) / (27.0f + 9.0f * x2);
-}
-
-void constantPowerGains(float pan, float &gainL, float &gainR) noexcept {
-  const float p = std::clamp(pan, -1.0f, 1.0f);
-  const float angle = (p + 1.0f) * 0.25f * kPi;
-  gainL = std::cos(angle);
-  gainR = std::sin(angle);
-}
+using synth::constantPowerGains;
+using synth::fastTanh;
+using synth::kPi;
+using synth::kSampleRate;
+using synth::kTwoPi;
+using synth::OnePoleLPF;
 
 SDL_AudioSpec makeDeviceSpec() noexcept {
   SDL_AudioSpec spec{};
@@ -102,6 +28,25 @@ SDL_AudioSpec makeDeviceSpec() noexcept {
   spec.channels = 2;
   spec.freq = kSampleRate;
   return spec;
+}
+
+float sanitizeGain(float gain) noexcept {
+  return std::isfinite(gain) ? std::clamp(gain, 0.0f, 4.0f) : 0.0f;
+}
+
+void panToStereo(const int16_t *monoData, size_t sampleCount, float pan,
+                 std::vector<int16_t> &stereo) {
+  float gainL = 0.0f;
+  float gainR = 0.0f;
+  constantPowerGains(pan, gainL, gainR);
+  stereo.resize(sampleCount * 2);
+  for (size_t i = 0; i < sampleCount; ++i) {
+    const float s = static_cast<float>(monoData[i]);
+    stereo[i * 2] =
+        static_cast<int16_t>(std::clamp(s * gainL, -32768.0f, 32767.0f));
+    stereo[i * 2 + 1] =
+        static_cast<int16_t>(std::clamp(s * gainR, -32768.0f, 32767.0f));
+  }
 }
 
 struct EngineVoiceState {
@@ -161,7 +106,7 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
   double phaseA = voice.phaseA;
   double phaseB = voice.phaseB;
   const double t0 = static_cast<double>(voice.sampleIdx) / kSampleRate;
-  LFSRNoise airNoise(static_cast<uint16_t>(0x6A3Du ^ voice.sampleIdx));
+  synth::LfsrNoise airNoise(static_cast<uint16_t>(0x6A3Du ^ voice.sampleIdx));
 
   std::array<int16_t, static_cast<size_t>(kSegmentSamples) * 2> stereo{};
   constexpr float kInvSeg = 1.0f / static_cast<float>(kSegmentSamples);
@@ -191,7 +136,7 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
       const float mod =
           0.95f + 0.05f * static_cast<float>(std::sin(kTwoPi * 2.1 * t));
       const float tone =
-          0.62f * generateSine(phaseA) + 0.30f * generateTriangle(phaseB);
+          0.62f * synth::sine(phaseA) + 0.30f * synth::triangle(phaseB);
       const float air =
           voice.noiseLpf.process(airNoise.next(),
                                  280.0f + 260.0f * curThrottle) *
@@ -206,8 +151,8 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
       lpfCut = 175.0f + 155.0f * curThrottle;
       const float mod =
           0.93f + 0.07f * static_cast<float>(std::sin(kTwoPi * 1.15 * t));
-      raw = (0.52f * generateSine(phaseA) + 0.34f * generateTriangle(phaseB) +
-             0.22f * generateSine(phaseA * 2.0)) *
+      raw = (0.52f * synth::sine(phaseA) + 0.34f * synth::triangle(phaseB) +
+             0.22f * synth::sine(phaseA * 2.0)) *
             mod;
       break;
     }
@@ -219,9 +164,9 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
       lpfCut = 125.0f + 115.0f * curThrottle;
       const float mod =
           0.90f + 0.10f * static_cast<float>(std::sin(kTwoPi * 0.65 * t));
-      raw = (0.58f * generateSine(phaseA) + 0.34f * generateSine(phaseB) +
-             0.28f * generateTriangle(phaseA * 2.0) +
-             0.16f * generateSine(phaseA * 3.0)) *
+      raw = (0.58f * synth::sine(phaseA) + 0.34f * synth::sine(phaseB) +
+             0.28f * synth::triangle(phaseA * 2.0) +
+             0.16f * synth::sine(phaseA * 3.0)) *
             mod;
       break;
     }
@@ -303,6 +248,14 @@ struct AudioManager::Impl {
   /** Dedicated one-shot bus for HUDAlert tones (clearable without stopAll). */
   SDL_AudioStream *hudAlertStream = nullptr;
   size_t roundRobinIdx = 0;
+  /** Per-play gain and pitch of each one-shot channel. */
+  std::array<float, kChannelCount> voiceGain = filled(1.0f);
+  std::array<float, kChannelCount> voicePitch = filled(1.0f);
+  /** Game-driven loop slots, on the ambient volume bus. */
+  std::array<SDL_AudioStream *, AudioManager::kCustomLoopCount> loopStreams{};
+  std::array<float, AudioManager::kCustomLoopCount> loopGain{};
+  int ambientVolume = 100;
+  float ambientGain = 1.0f;
   int sfxVolume = 100;
   float sfxGain = 1.0f;
   float timeDilation = 1.0f;
@@ -313,9 +266,30 @@ struct AudioManager::Impl {
   bool subsystemOwned = false;
   std::vector<int16_t> stereoScratch;
 
+  static std::array<float, kChannelCount> filled(float value) noexcept {
+    std::array<float, kChannelCount> values{};
+    values.fill(value);
+    return values;
+  }
+
+  [[nodiscard]] float dilationPitch() const noexcept {
+    return std::lerp(0.6f, 1.0f, timeDilation);
+  }
+
+  void applyLoopGain(size_t slot) noexcept {
+    if (loopStreams[slot]) {
+      SDL_SetAudioStreamGain(loopStreams[slot], ambientGain * loopGain[slot]);
+    }
+  }
+
   void applyFrequencyRatio() noexcept {
-    const float pitch = std::lerp(0.6f, 1.0f, timeDilation);
-    for (auto *s : streams) {
+    const float pitch = dilationPitch();
+    for (size_t i = 0; i < kChannelCount; ++i) {
+      if (streams[i]) {
+        SDL_SetAudioStreamFrequencyRatio(streams[i], pitch * voicePitch[i]);
+      }
+    }
+    for (auto *s : loopStreams) {
       if (s) {
         SDL_SetAudioStreamFrequencyRatio(s, pitch);
       }
@@ -345,28 +319,28 @@ struct AudioManager::Impl {
     }
   }
 
-  SDL_AudioStream *getAvailableStream() noexcept {
-    for (auto *s : streams) {
-      if (s && SDL_GetAudioStreamQueued(s) == 0) {
-        return s;
+  size_t getAvailableChannel() noexcept {
+    for (size_t i = 0; i < kChannelCount; ++i) {
+      if (streams[i] && SDL_GetAudioStreamQueued(streams[i]) == 0) {
+        return i;
       }
     }
     for (size_t attempt = 0; attempt < kChannelCount; ++attempt) {
-      SDL_AudioStream *s = streams[(roundRobinIdx++) % kChannelCount];
-      if (s) {
-        SDL_LockAudioStream(s);
-        SDL_ClearAudioStream(s);
-        SDL_UnlockAudioStream(s);
-        return s;
+      const size_t i = (roundRobinIdx++) % kChannelCount;
+      if (streams[i]) {
+        SDL_LockAudioStream(streams[i]);
+        SDL_ClearAudioStream(streams[i]);
+        SDL_UnlockAudioStream(streams[i]);
+        return i;
       }
     }
-    return streams[0];
+    return 0;
   }
 
   void applySfxGain() noexcept {
-    for (auto *s : streams) {
-      if (s) {
-        SDL_SetAudioStreamGain(s, sfxGain);
+    for (size_t i = 0; i < kChannelCount; ++i) {
+      if (streams[i]) {
+        SDL_SetAudioStreamGain(streams[i], sfxGain * voiceGain[i]);
       }
     }
     if (miningDrillStream) {
@@ -396,6 +370,14 @@ struct AudioManager::Impl {
 
   void destroyStreams() noexcept {
     for (auto *&s : streams) {
+      if (s) {
+        SDL_DestroyAudioStream(s);
+        s = nullptr;
+      }
+    }
+    voiceGain.fill(1.0f);
+    voicePitch.fill(1.0f);
+    for (auto *&s : loopStreams) {
       if (s) {
         SDL_DestroyAudioStream(s);
         s = nullptr;
@@ -573,6 +555,22 @@ struct AudioManager::Impl {
                   << SDL_GetError();
       destroyStreams();
       return false;
+    }
+    for (size_t i = 0; i < AudioManager::kCustomLoopCount; ++i) {
+      loopStreams[i] = SDL_CreateAudioStream(&spec, &spec);
+      if (!loopStreams[i]) {
+        LOG_ERROR() << "AudioManager: Failed to create loop stream: "
+                    << SDL_GetError();
+        destroyStreams();
+        return false;
+      }
+      applyLoopGain(i);
+      if (!SDL_BindAudioStream(deviceId, loopStreams[i])) {
+        LOG_ERROR() << "AudioManager: Failed to bind loop stream: "
+                    << SDL_GetError();
+        destroyStreams();
+        return false;
+      }
     }
     applyFrequencyRatio();
     return true;
@@ -848,6 +846,7 @@ void AudioManager::stopAll() noexcept {
   m_impl->wormholeLastPan = 0.0f;
   m_impl->wormholeLastProximity = 0.0f;
   m_impl->wormholeLpf.reset();
+  stopAllLoops();
   for (auto *s : m_impl->streams) {
     if (s) {
       SDL_LockAudioStream(s);
@@ -859,6 +858,12 @@ void AudioManager::stopAll() noexcept {
 
 void AudioManager::playBuffer(const int16_t *monoData, size_t sampleCount,
                               float pan, bool clearStreams) noexcept {
+  playBuffer(monoData, sampleCount, pan, 1.0f, 1.0f, clearStreams);
+}
+
+void AudioManager::playBuffer(const int16_t *monoData, size_t sampleCount,
+                              float pan, float gain, float pitchRatio,
+                              bool clearStreams) noexcept {
   if (!m_impl->initialized || !monoData || sampleCount == 0) {
     return;
   }
@@ -867,29 +872,101 @@ void AudioManager::playBuffer(const int16_t *monoData, size_t sampleCount,
     stopAll();
   }
 
-  SDL_AudioStream *stream = m_impl->getAvailableStream();
+  const size_t channel = m_impl->getAvailableChannel();
+  SDL_AudioStream *stream = m_impl->streams[channel];
   if (!stream) {
     return;
   }
 
-  float gainL = 0.0f;
-  float gainR = 0.0f;
-  constantPowerGains(pan, gainL, gainR);
+  // Channels are reused, so both are set on every play.
+  m_impl->voiceGain[channel] = sanitizeGain(gain);
+  m_impl->voicePitch[channel] =
+      std::isfinite(pitchRatio) ? std::clamp(pitchRatio, 0.25f, 4.0f) : 1.0f;
+  SDL_SetAudioStreamGain(stream, m_impl->sfxGain * m_impl->voiceGain[channel]);
+  SDL_SetAudioStreamFrequencyRatio(
+      stream, m_impl->dilationPitch() * m_impl->voicePitch[channel]);
 
   auto &stereo = m_impl->stereoScratch;
-  stereo.resize(sampleCount * 2);
-  for (size_t i = 0; i < sampleCount; ++i) {
-    const float s = static_cast<float>(monoData[i]);
-    stereo[i * 2] =
-        static_cast<int16_t>(std::clamp(s * gainL, -32768.0f, 32767.0f));
-    stereo[i * 2 + 1] =
-        static_cast<int16_t>(std::clamp(s * gainR, -32768.0f, 32767.0f));
-  }
+  panToStereo(monoData, sampleCount, pan, stereo);
 
   SDL_LockAudioStream(stream);
   SDL_PutAudioStreamData(stream, stereo.data(),
                          static_cast<int>(stereo.size() * sizeof(int16_t)));
   SDL_UnlockAudioStream(stream);
+}
+
+bool AudioManager::queueLoopSegment(size_t slot, const int16_t *monoData,
+                                    size_t sampleCount, float gain,
+                                    float pan) noexcept {
+  if (!m_impl->initialized || slot >= kCustomLoopCount || !monoData ||
+      sampleCount == 0 || !m_impl->loopStreams[slot]) {
+    return false;
+  }
+
+  setLoopGain(slot, gain);
+
+  // Accept while at most half a segment is waiting, but never less than two
+  // device buffers, so that short segments do not leave gaps.
+  constexpr size_t kMinQueuedFrames = 4096;
+  const size_t targetBytes =
+      std::max(sampleCount / 2, kMinQueuedFrames) * sizeof(int16_t) * 2;
+  if (getLoopQueuedBytes(slot) > targetBytes) {
+    return false;
+  }
+
+  SDL_AudioStream *stream = m_impl->loopStreams[slot];
+  auto &stereo = m_impl->stereoScratch;
+  panToStereo(monoData, sampleCount, pan, stereo);
+
+  SDL_LockAudioStream(stream);
+  const bool queued = SDL_PutAudioStreamData(
+      stream, stereo.data(),
+      static_cast<int>(stereo.size() * sizeof(int16_t)));
+  SDL_UnlockAudioStream(stream);
+  return queued;
+}
+
+size_t AudioManager::getLoopQueuedBytes(size_t slot) const noexcept {
+  if (slot >= kCustomLoopCount || !m_impl->loopStreams[slot]) {
+    return 0;
+  }
+  return static_cast<size_t>(
+      std::max(0, SDL_GetAudioStreamQueued(m_impl->loopStreams[slot])));
+}
+
+void AudioManager::setLoopGain(size_t slot, float gain) noexcept {
+  if (slot >= kCustomLoopCount) {
+    return;
+  }
+  m_impl->loopGain[slot] = sanitizeGain(gain);
+  m_impl->applyLoopGain(slot);
+}
+
+void AudioManager::stopLoop(size_t slot) noexcept {
+  if (slot >= kCustomLoopCount || !m_impl->loopStreams[slot]) {
+    return;
+  }
+  SDL_LockAudioStream(m_impl->loopStreams[slot]);
+  SDL_ClearAudioStream(m_impl->loopStreams[slot]);
+  SDL_UnlockAudioStream(m_impl->loopStreams[slot]);
+}
+
+void AudioManager::stopAllLoops() noexcept {
+  for (size_t i = 0; i < kCustomLoopCount; ++i) {
+    stopLoop(i);
+  }
+}
+
+void AudioManager::setAmbientVolume(int volume) noexcept {
+  m_impl->ambientVolume = std::clamp(volume, 0, 100);
+  m_impl->ambientGain = static_cast<float>(m_impl->ambientVolume) / 100.0f;
+  for (size_t i = 0; i < kCustomLoopCount; ++i) {
+    m_impl->applyLoopGain(i);
+  }
+}
+
+int AudioManager::getAmbientVolume() const noexcept {
+  return m_impl->ambientVolume;
 }
 
 void AudioManager::playLaser(LaserType type, float pan) noexcept {
@@ -904,7 +981,7 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
   int actualSamples = 0;
   double phase1 = 0.0;
   double phase2 = 0.0;
-  LFSRNoise noise(0x5678);
+  synth::LfsrNoise noise(0x5678);
   OnePoleLPF lpf;
 
   switch (type) {
@@ -920,7 +997,7 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
         phase1 -= kTwoPi;
 
       float wave =
-          0.85f * generatePulse(phase1, 0.25f) + 0.15f * generateSaw(phase1 * 2.0);
+          0.85f * synth::pulse(phase1, 0.25f) + 0.15f * synth::saw(phase1 * 2.0);
       float env = (t < 0.003f) ? (t / 0.003f) : std::exp(-(t - 0.003f) / 0.025f);
       buffer[i] =
           static_cast<int16_t>(std::clamp(wave * env, -1.0f, 1.0f) * 26000.0f);
@@ -942,8 +1019,8 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase2 > kTwoPi)
         phase2 -= kTwoPi;
 
-      float wave = 0.50f * generatePulse(phase1, 0.35f) +
-                   0.50f * generatePulse(phase2, 0.35f);
+      float wave = 0.50f * synth::pulse(phase1, 0.35f) +
+                   0.50f * synth::pulse(phase2, 0.35f);
       float env = (t < 0.002f) ? (t / 0.002f) : std::exp(-(t - 0.002f) / 0.030f);
       buffer[i] =
           static_cast<int16_t>(std::clamp(wave * env, -1.0f, 1.0f) * 27000.0f);
@@ -961,7 +1038,7 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase1 > kTwoPi)
         phase1 -= kTwoPi;
 
-      float saw = generateSaw(phase1);
+      float saw = synth::saw(phase1);
       float n = lpf.process(noise.next(), 2400.0f * (1.0f - p * 0.7f));
       float wave = 0.60f * saw + 0.40f * n;
       float env = (t < 0.002f) ? (t / 0.002f) : std::exp(-(t - 0.002f) / 0.028f);
@@ -985,7 +1062,7 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase2 > kTwoPi)
         phase2 -= kTwoPi;
 
-      float wave = 0.55f * generateSaw(phase1) + 0.35f * generateTriangle(phase2) +
+      float wave = 0.55f * synth::saw(phase1) + 0.35f * synth::triangle(phase2) +
                    0.10f * noise.next();
       float env = (t < 0.004f) ? (t / 0.004f) : std::exp(-(t - 0.004f) / 0.045f);
       buffer[i] =
@@ -1008,8 +1085,8 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase2 > kTwoPi)
         phase2 -= kTwoPi;
 
-      float wave = 0.60f * generatePulse(phase1, 0.20f) +
-                   0.25f * generateSaw(phase2) + 0.15f * noise.next();
+      float wave = 0.60f * synth::pulse(phase1, 0.20f) +
+                   0.25f * synth::saw(phase2) + 0.15f * noise.next();
       float filtered = lpf.process(wave * am, 3500.0f * (1.0f - p * 0.6f));
       float env = (t < 0.005f) ? (t / 0.005f) : (1.0f - p * 0.85f);
       buffer[i] = static_cast<int16_t>(
@@ -1028,7 +1105,7 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase1 > kTwoPi)
         phase1 -= kTwoPi;
 
-      float wave = 0.50f * generateSaw(phase1) + 0.50f * noise.next();
+      float wave = 0.50f * synth::saw(phase1) + 0.50f * noise.next();
       float filtered = lpf.process(wave, 1200.0f * (1.0f - p * 0.8f) + 80.0f);
       float env = (t < 0.003f) ? (t / 0.003f) : std::exp(-(t - 0.003f) / 0.055f);
       buffer[i] = static_cast<int16_t>(
@@ -1052,8 +1129,8 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase2 > kTwoPi)
         phase2 -= kTwoPi;
 
-      float wave = 0.40f * generateSaw(phase1) +
-                   0.40f * generatePulse(phase2, 0.40f) + 0.20f * noise.next();
+      float wave = 0.40f * synth::saw(phase1) +
+                   0.40f * synth::pulse(phase2, 0.40f) + 0.20f * noise.next();
       float filtered = lpf.process(wave, 2400.0f);
       float env = (t < 0.006f) ? (t / 0.006f) : (1.0f - p * 0.7f);
       buffer[i] = static_cast<int16_t>(
@@ -1073,7 +1150,7 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
         phase1 -= kTwoPi;
 
       float wave =
-          0.70f * generatePulse(phase1, 0.25f) + 0.30f * generateTriangle(phase1);
+          0.70f * synth::pulse(phase1, 0.25f) + 0.30f * synth::triangle(phase1);
       float env = (t < 0.002f) ? (t / 0.002f) : (1.0f - p);
       buffer[i] =
           static_cast<int16_t>(std::clamp(wave * env, -1.0f, 1.0f) * 28000.0f);
@@ -1091,7 +1168,7 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase1 > kTwoPi)
         phase1 -= kTwoPi;
 
-      float wave = 0.45f * generateSaw(phase1) + 0.55f * noise.next();
+      float wave = 0.45f * synth::saw(phase1) + 0.55f * noise.next();
       float filtered = lpf.process(wave, 1800.0f * (1.0f - p * 0.4f));
       float env = (t < 0.015f) ? (t / 0.015f) : (1.0f - p * 0.8f);
       buffer[i] = static_cast<int16_t>(
@@ -1110,8 +1187,8 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase1 > kTwoPi)
         phase1 -= kTwoPi;
 
-      float wave = 0.60f * generateSaw(phase1) +
-                   0.20f * generatePulse(phase1, 0.15f) + 0.20f * noise.next();
+      float wave = 0.60f * synth::saw(phase1) +
+                   0.20f * synth::pulse(phase1, 0.15f) + 0.20f * noise.next();
       float filtered = lpf.process(wave, 1600.0f);
       float env = (t < 0.005f) ? (t / 0.005f) : (1.0f - p * 0.4f);
       buffer[i] = static_cast<int16_t>(
@@ -1134,8 +1211,8 @@ void AudioManager::playLaser(LaserType type, float pan) noexcept {
       if (phase2 > kTwoPi)
         phase2 -= kTwoPi;
 
-      float wave = 0.50f * generateTriangle(phase1) +
-                   0.30f * generatePulse(phase2, 0.30f) + 0.20f * noise.next();
+      float wave = 0.50f * synth::triangle(phase1) +
+                   0.30f * synth::pulse(phase2, 0.30f) + 0.20f * noise.next();
       float filtered = lpf.process(wave, 3600.0f);
       float env = (t < 0.004f) ? (t / 0.004f) : (1.0f - p * 0.5f);
       buffer[i] = static_cast<int16_t>(
@@ -1158,7 +1235,7 @@ void AudioManager::playExplosion(float scale, float pan) noexcept {
   const int actualSamples = static_cast<int>(kSampleRate * dur);
   std::vector<int16_t> buffer(static_cast<size_t>(actualSamples));
 
-  LFSRNoise noise(0x9A4F);
+  synth::LfsrNoise noise(0x9A4F);
   OnePoleLPF lpf;
   double subPhase = 0.0;
 
@@ -1178,7 +1255,7 @@ void AudioManager::playExplosion(float scale, float pan) noexcept {
     subPhase += kTwoPi * subFreq / kSampleRate;
     if (subPhase > kTwoPi)
       subPhase -= kTwoPi;
-    float sub = generateSine(subPhase);
+    float sub = synth::sine(subPhase);
 
     float wave = 0.70f * n + 0.30f * sub;
     float pop = (t < 0.008f) ? (1.5f * noise.next()) : 0.0f;
@@ -1202,7 +1279,7 @@ void AudioManager::playCollision(float intensity, float pan) noexcept {
   constexpr int actualSamples = static_cast<int>(kSampleRate * dur);
   std::array<int16_t, actualSamples> buffer{};
 
-  LFSRNoise noise(0x3B1D);
+  synth::LfsrNoise noise(0x3B1D);
   OnePoleLPF lpf;
   double phase = 0.0;
 
@@ -1216,7 +1293,7 @@ void AudioManager::playCollision(float intensity, float pan) noexcept {
       phase -= kTwoPi;
 
     float metallic = (t < 0.010f) ? lpf.process(noise.next(), 900.0f) : 0.0f;
-    float thud = generateTriangle(phase);
+    float thud = synth::triangle(phase);
     float wave = 0.75f * thud + 0.25f * metallic;
     float env = (t < 0.002f) ? (t / 0.002f) : std::exp(-(t - 0.002f) / 0.022f);
 
@@ -1236,7 +1313,7 @@ void AudioManager::playMetalSnap(float pan) noexcept {
   constexpr int actualSamples = static_cast<int>(kSampleRate * dur);
   std::array<int16_t, actualSamples> buffer{};
 
-  LFSRNoise noise(0xC31A);
+  synth::LfsrNoise noise(0xC31A);
   OnePoleLPF lpf;
   double phase = 0.0;
   double ringPhase = 0.0;
@@ -1256,8 +1333,8 @@ void AudioManager::playMetalSnap(float pan) noexcept {
     if (ringPhase > kTwoPi)
       ringPhase -= kTwoPi;
 
-    float snap = generateSaw(phase);
-    float ring = generateTriangle(ringPhase);
+    float snap = synth::saw(phase);
+    float ring = synth::triangle(ringPhase);
     float grit = lpf.process(noise.next(), 5200.0f * (1.0f - p * 0.7f));
     float click = (t < 0.006f) ? (1.2f * noise.next()) : 0.0f;
     float wave = 0.42f * snap + 0.28f * ring + 0.22f * grit + 0.18f * click;
@@ -1281,7 +1358,7 @@ void AudioManager::playPop(float pitch, float pan) noexcept {
   constexpr int actualSamples = static_cast<int>(kSampleRate * dur);
   std::array<int16_t, actualSamples> buffer{};
   double phase = 0.0;
-  LFSRNoise noise(0x51A7);
+  synth::LfsrNoise noise(0x51A7);
 
   for (int i = 0; i < actualSamples; ++i) {
     float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
@@ -1293,7 +1370,7 @@ void AudioManager::playPop(float pitch, float pan) noexcept {
     if (phase > kTwoPi)
       phase -= kTwoPi;
 
-    float tone = generateSine(phase);
+    float tone = synth::sine(phase);
     float click = (t < 0.004f) ? (0.55f * noise.next()) : 0.0f;
     float wave = 0.78f * tone + 0.22f * click;
     float env = (t < 0.0015f) ? (t / 0.0015f) : std::exp(-(t - 0.0015f) / 0.012f);
@@ -1322,7 +1399,7 @@ void AudioManager::playShieldHit(float pan) noexcept {
     if (phase > kTwoPi)
       phase -= kTwoPi;
 
-    float wave = generatePulse(phase, 0.25f);
+    float wave = synth::pulse(phase, 0.25f);
     float env = (t < 0.002f) ? (t / 0.002f) : std::exp(-(t - 0.002f) / 0.015f);
     buffer[static_cast<size_t>(i)] =
         static_cast<int16_t>(std::clamp(wave * env, -1.0f, 1.0f) * 26000.0f);
@@ -1340,7 +1417,7 @@ void AudioManager::playShieldBreak(float pan) noexcept {
   constexpr int actualSamples = static_cast<int>(kSampleRate * dur);
   std::array<int16_t, actualSamples> buffer{};
   double phase = 0.0;
-  LFSRNoise noise(0x7D2A);
+  synth::LfsrNoise noise(0x7D2A);
   OnePoleLPF lpf;
 
   for (int i = 0; i < actualSamples; ++i) {
@@ -1351,7 +1428,7 @@ void AudioManager::playShieldBreak(float pan) noexcept {
     if (phase > kTwoPi)
       phase -= kTwoPi;
 
-    float chirp = generateSaw(phase);
+    float chirp = synth::saw(phase);
     float n = lpf.process(noise.next(), 2800.0f * (1.0f - p * 0.8f));
     float wave = 0.60f * chirp + 0.40f * n;
     float env = (t < 0.003f) ? (t / 0.003f) : std::exp(-(t - 0.003f) / 0.055f);
@@ -1381,7 +1458,7 @@ void AudioManager::playTransferPulse(float pan) noexcept {
     if (phase > kTwoPi)
       phase -= kTwoPi;
 
-    float wave = generatePulse(phase, 0.40f);
+    float wave = synth::pulse(phase, 0.40f);
     float tremolo = 0.75f + 0.25f * std::sin(kTwoPi * 55.0 * t);
     float env = (t < 0.003f) ? (t / 0.003f) : std::exp(-(t - 0.003f) / 0.040f);
 
@@ -1415,7 +1492,7 @@ void AudioManager::playTransferSuccess() noexcept {
     if (phase > kTwoPi)
       phase -= kTwoPi;
 
-    float wave = generatePulse(phase, 0.50f);
+    float wave = synth::pulse(phase, 0.50f);
     float noteTime = std::fmod(t, noteDur);
     float noteEnv = (noteTime < 0.003f) ? (noteTime / 0.003f)
                                         : std::exp(-(noteTime - 0.003f) / 0.025f);
@@ -1456,7 +1533,7 @@ void AudioManager::playTransferFail() noexcept {
       phase2 -= kTwoPi;
 
     float wave =
-        0.65f * generatePulse(phase1, 0.125f) + 0.35f * generateSaw(phase2);
+        0.65f * synth::pulse(phase1, 0.125f) + 0.35f * synth::saw(phase2);
     float flutter = 0.80f + 0.20f * std::sin(kTwoPi * 45.0 * t);
     float env = (t < 0.004f) ? (t / 0.004f) : std::exp(-(t - 0.004f) / 0.080f);
 
@@ -1491,7 +1568,7 @@ void AudioManager::playNemesisPulse(float pan) noexcept {
     if (phase2 > kTwoPi)
       phase2 -= kTwoPi;
 
-    float raw = 0.50f * generateSaw(phase1) + 0.50f * generateSaw(phase2);
+    float raw = 0.50f * synth::saw(phase1) + 0.50f * synth::saw(phase2);
     float cutoff = 240.0f + 200.0f * (0.5f + 0.5f * lfo);
     float filtered = lpf.process(raw, cutoff);
     float env = (t < 0.02f) ? (t / 0.02f) : (1.0f - (t / dur));
@@ -1515,7 +1592,7 @@ void AudioManager::playRadiationAlarm(float intensity, float pan) noexcept {
 
   double phase = 0.0;
   double humPhase = 0.0;
-  LFSRNoise noise(0xA71C);
+  synth::LfsrNoise noise(0xA71C);
   OnePoleLPF lpf;
 
   // Rising Geiger-ish beep over a low thermal hum.
@@ -1533,8 +1610,8 @@ void AudioManager::playRadiationAlarm(float intensity, float pan) noexcept {
     if (humPhase > kTwoPi)
       humPhase -= kTwoPi;
 
-    float beep = generatePulse(phase, 0.28f);
-    float hum = generateSine(humPhase);
+    float beep = synth::pulse(phase, 0.28f);
+    float hum = synth::sine(humPhase);
     float grit = lpf.process(noise.next(), 1800.0f + 2200.0f * mag);
     float wave = 0.48f * beep + 0.32f * hum + 0.18f * grit;
     float env = (t < 0.008f) ? (t / 0.008f)
@@ -1592,7 +1669,7 @@ void AudioManager::playHudAlertActionDenied() noexcept {
     if (phase2 > kTwoPi)
       phase2 -= kTwoPi;
     float wave =
-        0.65f * generatePulse(phase1, 0.125f) + 0.35f * generateSaw(phase2);
+        0.65f * synth::pulse(phase1, 0.125f) + 0.35f * synth::saw(phase2);
     buffer[static_cast<size_t>(i)] = static_cast<int16_t>(
         std::clamp(wave * gate, -1.0f, 1.0f) * 26000.0f);
   }
@@ -1621,8 +1698,8 @@ void AudioManager::playHudAlertWarning() noexcept {
       phase -= kTwoPi;
     if (humPhase > kTwoPi)
       humPhase -= kTwoPi;
-    float beep = generatePulse(phase, 0.30f);
-    float hum = generateSine(humPhase);
+    float beep = synth::pulse(phase, 0.30f);
+    float hum = synth::sine(humPhase);
     float wave = 0.72f * beep + 0.22f * hum;
     float env = (t < 0.004f) ? (t / 0.004f) : std::exp(-(t - 0.004f) / 0.035f);
     if (p > 0.48f && p < 0.78f) {
@@ -1658,7 +1735,7 @@ void AudioManager::playHudAlertCritical() noexcept {
     if (phaseB > kTwoPi)
       phaseB -= kTwoPi;
     float wave =
-        0.55f * generateSaw(phaseA) + 0.35f * generatePulse(phaseB, 0.35f);
+        0.55f * synth::saw(phaseA) + 0.35f * synth::pulse(phaseB, 0.35f);
     float gate = (cycle < 0.08f || cycle > 0.92f)
                      ? 0.0f
                      : ((cycle < 0.18f)
@@ -1699,9 +1776,9 @@ void AudioManager::playDomainLevelUpFanfare() noexcept {
     if (shimmerPhase > kTwoPi)
       shimmerPhase -= kTwoPi;
 
-    float wave = 0.62f * generatePulse(phase, 0.42f) +
-                 0.22f * generateSine(phase) +
-                 0.16f * generateTriangle(shimmerPhase);
+    float wave = 0.62f * synth::pulse(phase, 0.42f) +
+                 0.22f * synth::sine(phase) +
+                 0.16f * synth::triangle(shimmerPhase);
     float noteTime = std::fmod(t, noteDur);
     float noteEnv = (noteTime < 0.004f)
                         ? (noteTime / 0.004f)
@@ -1737,7 +1814,7 @@ void AudioManager::playMiningDrillLoopSegment(float pan) noexcept {
   }
 
   std::array<int16_t, kSegmentSamples> mono{};
-  LFSRNoise noise(0x72E1u | m_impl->miningDrillPhase);
+  synth::LfsrNoise noise(0x72E1u | m_impl->miningDrillPhase);
   OnePoleLPF lpf;
   double t0 = static_cast<double>(m_impl->miningDrillPhase) / kSampleRate;
 
@@ -1745,11 +1822,11 @@ void AudioManager::playMiningDrillLoopSegment(float pan) noexcept {
     const double t = t0 + static_cast<double>(i) / kSampleRate;
     const float grit = 0.55f * noise.next() + 0.45f * noise.next();
     const float carrier =
-        0.42f * generatePulse(kTwoPi * 118.0 * t, 0.31f) +
-        0.28f * generateSaw(kTwoPi * 203.0 * t + 0.4f * std::sin(kTwoPi * 7.1 * t));
+        0.42f * synth::pulse(kTwoPi * 118.0 * t, 0.31f) +
+        0.28f * synth::saw(kTwoPi * 203.0 * t + 0.4f * std::sin(kTwoPi * 7.1 * t));
     const float rumble = lpf.process(grit * 0.92f + carrier * 0.35f, 520.0f);
     const float grind =
-        0.22f * generateSaw(kTwoPi * 440.0 * t) +
+        0.22f * synth::saw(kTwoPi * 440.0 * t) +
         0.18f * std::sin(kTwoPi * (880.0 + 60.0 * std::sin(kTwoPi * 14.0 * t)) * t);
     float sample =
         std::clamp(0.62f * rumble + 0.38f * grind, -1.0f, 1.0f) * 0.42f;
@@ -1811,7 +1888,7 @@ void AudioManager::playWarpDriveLoopSegment(float intensity) noexcept {
   }
 
   std::array<int16_t, kSegmentSamples> mono{};
-  LFSRNoise noise(0x5E7Du ^ m_impl->warpDrivePhase);
+  synth::LfsrNoise noise(0x5E7Du ^ m_impl->warpDrivePhase);
   OnePoleLPF lpfRumble;
   OnePoleLPF lpfAir;
   double t0 = static_cast<double>(m_impl->warpDrivePhase) / kSampleRate;
@@ -1828,8 +1905,8 @@ void AudioManager::playWarpDriveLoopSegment(float intensity) noexcept {
     const double ph1 = kTwoPi * f1 * t;
     const double ph2 = kTwoPi * f2 * t;
     float detuned =
-        0.42f * generateSaw(ph1) + 0.42f * generateSaw(ph2 + 0.7) +
-        0.16f * generateTriangle(kTwoPi * (f1 * 2.1f) * t);
+        0.42f * synth::saw(ph1) + 0.42f * synth::saw(ph2 + 0.7) +
+        0.16f * synth::triangle(kTwoPi * (f1 * 2.1f) * t);
     float rumble = lpfRumble.process(detuned, 180.0f + 320.0f * mag);
 
     const float airCut = 900.0f + 1400.0f * mag;
@@ -1838,7 +1915,7 @@ void AudioManager::playWarpDriveLoopSegment(float intensity) noexcept {
 
     const float ring = std::sin(kTwoPi * (14.0 + 3.5 * lfo1) * t);
     float shimmer =
-        0.22f * generateSine(kTwoPi * (220.0f + 55.0f * mag + 30.0f * ring) * t);
+        0.22f * synth::sine(kTwoPi * (220.0f + 55.0f * mag + 30.0f * ring) * t);
 
     float sample =
         std::clamp(baseBlend * (0.62f * rumble + 0.28f * air + 0.10f * shimmer),
@@ -1978,7 +2055,7 @@ void AudioManager::playStationHumLoopSegment(float intensity, float pan,
   double interiorPhase = m_impl->stationHumInteriorPhaseAcc;
   const double t0 =
       static_cast<double>(m_impl->stationHumSampleIdx) / kSampleRate;
-  LFSRNoise airNoise(static_cast<uint16_t>(0x3C91u ^ m_impl->stationHumSampleIdx));
+  synth::LfsrNoise airNoise(static_cast<uint16_t>(0x3C91u ^ m_impl->stationHumSampleIdx));
 
   std::array<int16_t, static_cast<size_t>(kSegmentSamples) * 2> stereo{};
   constexpr float kInvSeg = 1.0f / static_cast<float>(kSegmentSamples);
@@ -1998,11 +2075,11 @@ void AudioManager::playStationHumLoopSegment(float intensity, float pan,
     const float breathe =
         0.88f + 0.08f * static_cast<float>(std::sin(kTwoPi * 0.38 * t)) +
         0.04f * static_cast<float>(std::sin(kTwoPi * 0.17 * t + 1.1));
-    const float fundamental = 0.55f * generateSine(phase) +
-                              0.32f * generateSaw(phase) +
-                              0.28f * generateSaw(detunePhase);
-    const float fifth = 0.28f * generateTriangle(fifthPhase);
-    const float octave = 0.24f * generateTriangle(phase * 2.0);
+    const float fundamental = 0.55f * synth::sine(phase) +
+                              0.32f * synth::saw(phase) +
+                              0.28f * synth::saw(detunePhase);
+    const float fifth = 0.28f * synth::triangle(fifthPhase);
+    const float octave = 0.24f * synth::triangle(phase * 2.0);
     const float rawDrone = (fundamental + fifth + octave) * breathe;
 
     const float lpfCut = 240.0f + 280.0f * curIntensity;
@@ -2018,9 +2095,9 @@ void AudioManager::playStationHumLoopSegment(float intensity, float pan,
     const float pulseLfo =
         0.5f + 0.5f * static_cast<float>(std::sin(kTwoPi * 1.85 * t));
     const float pulseEnv = 0.36f + 0.64f * (pulseLfo * pulseLfo);
-    const float intWave = 0.68f * generateSine(interiorPhase) +
-                          0.28f * generateSine(interiorPhase * 2.0) +
-                          0.16f * generateSine(interiorPhase * 1.5);
+    const float intWave = 0.68f * synth::sine(interiorPhase) +
+                          0.28f * synth::sine(interiorPhase * 2.0) +
+                          0.16f * synth::sine(interiorPhase * 1.5);
     const float intCut = 220.0f + 180.0f * pulseLfo;
     const float interiorMix =
         m_impl->stationHumInteriorLpf.process(intWave * pulseEnv, intCut) *
@@ -2214,10 +2291,10 @@ void AudioManager::playWormholeHumLoopSegment(float intensity, float pan,
     // reinforced by warm octave/fifth overtones so the gravitational swell
     // carries clearly on desktop speakers as well as headphones.
     const float subBeat =
-        0.55f * generateSine(phaseA) + 0.50f * generateSine(phaseB);
-    const float warmOct = 0.36f * generateSine(phaseA * 2.0) +
-                          0.26f * generateSine(phaseB * 2.0) +
-                          0.16f * generateTriangle(harmPhase);
+        0.55f * synth::sine(phaseA) + 0.50f * synth::sine(phaseB);
+    const float warmOct = 0.36f * synth::sine(phaseA * 2.0) +
+                          0.26f * synth::sine(phaseB * 2.0) +
+                          0.16f * synth::triangle(harmPhase);
     const float raw = subBeat + warmOct;
 
     // Slow LFO filter sweep (also slowed slightly by gravitational redshift).
@@ -2319,7 +2396,7 @@ void AudioManager::playWormholeAnomalyPulse(float intensity,
       {0.38f, 0.38f, 0.992f},
   }};
 
-  LFSRNoise crackleNoise(static_cast<uint16_t>(0x9B4Du ^ (seq * 7919u)));
+  synth::LfsrNoise crackleNoise(static_cast<uint16_t>(0x9B4Du ^ (seq * 7919u)));
   OnePoleLPF chordLpf;
   OnePoleLPF crackleLpf;
 
