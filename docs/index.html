@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>thengine — Web Demos &amp; Docs</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0e1116;
+      --card: #161b22;
+      --border: #2a323d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 2.5rem 1.25rem;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    h1 { margin: 0 0 0.25rem; font-size: 1.75rem; }
+    p.lead { margin: 0 0 2rem; color: var(--muted); }
+    h2 {
+      font-size: 0.9rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 2rem 0 0.75rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 0.75rem;
+    }
+    a.card {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    a.card:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+    .title { font-weight: 600; font-size: 1.05rem; }
+    .meta { color: var(--muted); font-size: 0.85rem; margin-top: 0.25rem; }
+    .docs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .docs a {
+      color: var(--accent);
+      text-decoration: none;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.45rem 0.75rem;
+      font-size: 0.9rem;
+    }
+    .docs a:hover { border-color: var(--accent); }
+    .note {
+      margin-top: 2.5rem;
+      padding: 0.85rem 1rem;
+      border-left: 3px solid var(--border);
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    code { color: var(--text); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>thengine</h1>
+    <p class="lead">Browser builds &amp; documentation</p>
+
+    <h2>Games &amp; Simulations</h2>
+    <div class="grid">
+      <a class="card" href="./space-drifter/">
+        <div class="title">Space Drifter</div>
+        <div class="meta">WebGPU game &middot; <code>./space-drifter/</code></div>
+      </a>
+      <a class="card" href="./%C3%B6tti%C3%A4iset/">
+        <div class="title">&Ouml;tti&auml;iset</div>
+        <div class="meta">Evolution sim &middot; <code>./öttiäiset/</code></div>
+      </a>
+      <a class="card" href="./linkot%C3%A4hti/">
+        <div class="title">Linkot&auml;hti</div>
+        <div class="meta">Puzzle game &middot; <code>./linkotähti/</code></div>
+      </a>
+    </div>
+
+    <h2>Documentation</h2>
+    <div class="docs">
+      <a href="./API/">API</a>
+      <a href="./Architecture.md">Architecture</a>
+      <a href="./AssetPacking.md">Asset Packing</a>
+      <a href="./RigidAnimation.md">Rigid Animation</a>
+      <a href="./Web.md">Web</a>
+    </div>
+
+    <div class="note">
+      Requires WebGPU hardware acceleration. On Linux Chrome/Chromium, if a build fails to start,
+      check <code>chrome://gpu</code> or test <code>enable-unsafe-webgpu</code> as a last resort.
+    </div>
+  </main>
+</body>
+</html>
