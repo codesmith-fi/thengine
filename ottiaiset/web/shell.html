@@ -79,6 +79,12 @@
     canvas.focus();
   };
   if (nameDialog && nameInput) {
+    // SDL's Emscripten keyboard listeners are on window and may cancel the
+    // browser's default editing actions. Keep modal keys out of the game,
+    // without preventing native input, shortcuts, composition or form submit.
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      nameDialog.addEventListener(type, event => event.stopPropagation());
+    }
     document.getElementById('specimen-name-form').addEventListener('submit', event => {
       event.preventDefault();
       const value = nameInput.value;

@@ -10,13 +10,14 @@ const code = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 async function startup({ secure = true, gpu, storage } = {}) {
   const classes = new Set();
   const status = { textContent: '', classList: { add: (name) => classes.add(name) } };
-  const canvas = { addEventListener() {}, focus() {} };
+  let focused = null;
+  const canvas = { addEventListener() {}, focus() { focused = 'canvas'; } };
   const source = { attributes: [{ name: 'src', value: 'ottiaiset.js' }], textContent: '' };
   const listeners = {};
   const nameEvents = {};
   const nameDialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; },
     addEventListener: (name, fn) => { nameEvents[name] = fn; } };
-  const nameInput = { value: '', focus() {}, select() {} };
+  const nameInput = { value: '', focus() { focused = 'name'; }, select() {} };
   const nameError = { textContent: '' };
   const nameForm = { addEventListener: (name, fn) => { nameEvents[name] = fn; } };
   const nameCancel = { addEventListener: (name, fn) => { nameEvents[name] = fn; } };
@@ -33,7 +34,7 @@ async function startup({ secure = true, gpu, storage } = {}) {
     console: { log() {}, warn() {}, error() {} },
   };
   await runInNewContext(code, context);
-  return { status, classes, loaded, listeners, nameEvents, nameDialog, nameInput, nameError, module: context.Module };
+  return { status, classes, loaded, listeners, nameEvents, nameDialog, nameInput, nameError, focused: () => focused, module: context.Module };
 }
 
 test('insecure context does not load the aquarium', async () => {
@@ -171,4 +172,30 @@ test('specimen name editor supports Finnish, validation, cancel and empty names'
   assert.equal(m.takeSpecimenName(), null);
   m.beginSpecimenName('A'); r.nameInput.value = ''; r.nameEvents.submit(event);
   assert.equal(m.takeSpecimenName(), '');
+});
+
+test('name dialog isolates keyboard events from SDL without canceling browser editing', async () => {
+  const r = await startup({ gpu: { requestAdapter: async () => ({}) } });
+  const m = r.module;
+  m.onRuntimeInitialized();
+  assert.equal(r.focused(), 'canvas');
+  m.beginSpecimenName('Pierumato');
+  assert.equal(r.focused(), 'name');
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    for (const key of ['ö', 'Backspace', 'Tab', 'ArrowLeft', 'Enter', 'Escape', 'v']) {
+      let stopped = false;
+      r.nameEvents[type]({ key, ctrlKey: key === 'v',
+        stopPropagation() { stopped = true; },
+        preventDefault() { assert.fail('native keyboard editing must remain available'); } });
+      assert.equal(stopped, true, `${type} ${key} must not reach SDL`);
+    }
+  }
+  r.nameInput.value = 'Plörösuikkeli';
+  r.nameEvents.submit({ preventDefault() {} });
+  assert.equal(m.takeSpecimenName(), 'Plörösuikkeli');
+  assert.equal(r.focused(), 'canvas');
+  m.beginSpecimenName('Plörösuikkeli');
+  r.nameEvents.cancel({ preventDefault() {} });
+  assert.equal(m.takeSpecimenName(), null);
+  assert.equal(r.focused(), 'canvas');
 });
