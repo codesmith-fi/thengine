@@ -38,6 +38,11 @@ int main() {
   CHECK(audio.getAmbientVolume() == 0);
   audio.setAmbientVolume(40);
   audio.setSfxVolume(70);
+  audio.setMusicVolume(250);
+  CHECK(audio.getMusicVolume() == 100);
+  audio.setMusicVolume(36);
+  CHECK(!audio.playMusicLoop(segment));
+  CHECK(audio.getMusicVolume() == 36);
   CHECK(audio.getAmbientVolume() == 40);
   CHECK(audio.getSfxVolume() == 70);
 
@@ -46,6 +51,12 @@ int main() {
     return 77;
   }
 
+  CHECK(!audio.playMusicLoop({1}));
+  CHECK(audio.playMusicLoop(segment));
+  audio.setMusicVolume(0);
+  CHECK(audio.getSfxVolume() == 70 && audio.getAmbientVolume() == 40);
+  audio.setMusicVolume(36);
+  audio.stopMusic();
   CHECK(!audio.queueLoopSegment(kSlots, segment.data(), segment.size()));
   CHECK(!audio.queueLoopSegment(0, nullptr, segment.size()));
   CHECK(!audio.queueLoopSegment(0, segment.data(), 0));

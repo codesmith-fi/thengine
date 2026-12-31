@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace thengine::audio {
 
@@ -215,6 +216,18 @@ public:
   /** Volume 0–100 of the loop slots, independent of the SFX volume. */
   void setAmbientVolume(int volume) noexcept;
   [[nodiscard]] int getAmbientVolume() const noexcept;
+
+  /**
+   * Play one cycle of interleaved stereo S16 at 48 kHz on a dedicated bus.
+   * Takes ownership of the buffer. Playback follows the audio device clock,
+   * continues without per-frame updates, and wraps at the sample boundary.
+   * Returns false for empty or misaligned data or without a playback device.
+   */
+  bool playMusicLoop(std::vector<int16_t> stereo) noexcept;
+  void stopMusic() noexcept;
+  /** Music bus volume in [0, 100], independent of SFX and ambient loops. */
+  void setMusicVolume(int volume) noexcept;
+  [[nodiscard]] int getMusicVolume() const noexcept;
 
   void stopAll() noexcept;
 

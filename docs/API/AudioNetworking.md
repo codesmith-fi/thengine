@@ -45,6 +45,27 @@ original procedural sounds. Keep real-time audio processing bounded and
 avoid locks, allocations and blocking work in audio callbacks.
 On the web, audio may require a genuine user gesture to start.
 
+## Synthesized music
+
+`thengine::audio::renderMusicLoop` ([MusicSequencer.h](../../engine/include/thengine/audio/MusicSequencer.h))
+renders a typed score to one cycle of interleaved stereo S16 PCM at 48 kHz.
+A score sets a tempo in beats per minute and a loop duration in beats.
+Tracks select an instrument, gain and pan. Each note specifies its onset and
+gate length in beats, MIDI pitch (69 is A4 at 440 Hz), and velocity from 0 to 1.
+Instruments combine frequency ratios and gains with the existing ADSR envelope.
+Notes mix at sample positions, and tails wrap across the cycle boundary.
+
+Render at content load. The caller owns the returned buffer until it moves
+the buffer into `AudioManager::playMusicLoop`. Invalid or oversized scores
+throw `std::invalid_argument`. The rendering limit is five minutes.
+`playMusicLoop` returns false for invalid PCM or an unavailable device.
+
+Music uses the same audio device as procedural sound effects. Its stream
+pulls successive samples on the audio thread, including across loop boundaries.
+There is no per-frame music refill. Continue calling `AudioManager::update`
+for device recovery. `setMusicVolume` and `getMusicVolume` use a 0–100
+range on a dedicated bus. Use `stopMusic` to release the loop.
+
 ## Native UDP (namespace thengine::net)
 
 Include `thengine/net/Net.h` or individual headers. This is a lightweight

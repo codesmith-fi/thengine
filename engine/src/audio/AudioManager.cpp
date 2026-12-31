@@ -1,6 +1,7 @@
 #include "thengine/audio/AudioManager.h"
 #include "thengine/audio/Synth.h"
 #include "thengine/DebugLogger.h"
+#include "audio/MusicLoopStream.h"
 
 #include <SDL3/SDL.h>
 
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace thengine::audio {
@@ -214,6 +216,7 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
 
 struct AudioManager::Impl {
   SDL_AudioDeviceID deviceId = 0;
+  MusicLoopStream music;
   static constexpr size_t kChannelCount = 8;
   std::array<SDL_AudioStream *, kChannelCount> streams{};
   /** Dedicated stream for continuous mining drill loop (not mixed with one-shot SFX). */
@@ -369,6 +372,7 @@ struct AudioManager::Impl {
   }
 
   void destroyStreams() noexcept {
+    music.unbind();
     for (auto *&s : streams) {
       if (s) {
         SDL_DestroyAudioStream(s);
@@ -573,6 +577,9 @@ struct AudioManager::Impl {
       }
     }
     applyFrequencyRatio();
+    if (!music.bind(deviceId)) {
+      LOG_WARN() << "AudioManager: Could not restore music playback: " << SDL_GetError();
+    }
     return true;
   }
 
@@ -744,6 +751,7 @@ void AudioManager::shutdown() noexcept {
   }
 
   stopAll();
+  stopMusic();
   m_impl->destroyStreams();
 
   if (m_impl->deviceId != 0) {
@@ -956,6 +964,16 @@ void AudioManager::stopAllLoops() noexcept {
     stopLoop(i);
   }
 }
+
+bool AudioManager::playMusicLoop(std::vector<int16_t> stereo) noexcept {
+  return m_impl->initialized && m_impl->music.play(m_impl->deviceId, std::move(stereo));
+}
+
+void AudioManager::stopMusic() noexcept { m_impl->music.stop(); }
+
+void AudioManager::setMusicVolume(int volume) noexcept { m_impl->music.setVolume(volume); }
+
+int AudioManager::getMusicVolume() const noexcept { return m_impl->music.volume(); }
 
 void AudioManager::setAmbientVolume(int volume) noexcept {
   m_impl->ambientVolume = std::clamp(volume, 0, 100);
