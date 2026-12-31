@@ -28,15 +28,58 @@ bool valid(const Specimen& s) {
 }
 }
 
+bool SpecimenName::assign(std::string_view name) {
+    if (name.size() > kMaxBytes) return false;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < name.size();) {
+        const auto a = static_cast<unsigned char>(name[i++]);
+        if (a >= 0x20 && a <= 0x7e) { /* ASCII */ }
+        else {
+            if (a < 0xc2 || a > 0xc5 || i >= name.size()) return false;
+            const auto b = static_cast<unsigned char>(name[i++]);
+            if (b < 0x80 || b > 0xbf) return false;
+            const unsigned cp = ((a & 0x1f) << 6) | (b & 0x3f);
+            if (cp < 0xa0 || cp > 0x17f || cp == 0xad) return false;
+        }
+        if (++count > kMaxCharacters) return false;
+    }
+    std::copy(name.begin(), name.end(), m_data.begin());
+    m_size = name.size(); m_data[m_size] = 0;
+    return true;
+}
+bool SpecimenName::append(std::string_view text) {
+    if (m_size + text.size() > kMaxBytes) return false;
+    std::array<char, kMaxBytes> next{};
+    std::copy_n(m_data.begin(), m_size, next.begin());
+    std::copy(text.begin(), text.end(), next.begin() + m_size);
+    return assign({next.data(), m_size + text.size()});
+}
+void SpecimenName::popBack() {
+    if (!m_size) return;
+    do { --m_size; } while (m_size && (static_cast<unsigned char>(m_data[m_size]) & 0xc0) == 0x80);
+    m_data[m_size] = 0;
+}
+
+std::optional<std::size_t> Terrarium::find(std::uint64_t seed, const Critter& critter) const {
+    for (std::size_t i = 0; i < m_count; ++i) {
+        const auto& s = m_specimens[i];
+        if (s.seed == seed && s.critter.id == critter.id && s.critter.genes == critter.genes) return i;
+    }
+    return {};
+}
+
+bool Terrarium::rename(std::size_t index, std::string_view name) {
+    if (index >= m_count) return false;
+    while (!name.empty() && name.front() == ' ') name.remove_prefix(1);
+    while (!name.empty() && name.back() == ' ') name.remove_suffix(1);
+    return m_specimens[index].name.assign(name);
+}
+
 Terrarium::AddResult Terrarium::collect(const Specimen& specimen) {
     if (!valid(specimen)) return {AddStatus::Invalid};
     // A replay of the same seed/id/genome is the same specimen. Divergent
     // genomes from an intervened replay can be collected independently.
-    for (std::size_t i = 0; i < m_count; ++i) {
-        const auto& s = m_specimens[i];
-        if (s.seed == specimen.seed && s.critter.id == specimen.critter.id &&
-            s.critter.genes == specimen.critter.genes) return {AddStatus::Duplicate, i};
-    }
+    if (const auto index = find(specimen.seed, specimen.critter)) return {AddStatus::Duplicate, *index};
     if (m_count == kCapacity) return {AddStatus::Full};
     if (m_nextId == std::numeric_limits<std::uint64_t>::max()) return {AddStatus::Invalid};
     auto& stored = m_specimens[m_count];
@@ -77,6 +120,12 @@ std::string Terrarium::serialize() const {
             << c.parentA << ' ' << c.parentB << ' ' << c.assisted << ' ' << c.age << ' '
             << s.collectedAt << ' ' << s.wet;
         for (float g : c.genes) out << ' ' << g;
+        out << ' ';
+        if (s.name.empty()) out << '-';
+        else {
+            constexpr char hex[] = "0123456789abcdef";
+            for (unsigned char ch : s.name.view()) out << hex[ch >> 4] << hex[ch & 15];
+        }
         out << '\n';
     }
     return out.str();
@@ -98,13 +147,13 @@ Terrarium::DecodeResult Terrarium::deserialize(std::string_view data) {
     // and a monotonically increasing next ID, for future specimen references.
     // Decode each supported schema here; never change old field meanings.
     std::uint64_t nextId = 1;
-    if (version == 2 && (!readUnsigned(in, nextId) || nextId == 0)) return {Status::Invalid, version};
+    if (version >= 2 && (!readUnsigned(in, nextId) || nextId == 0)) return {Status::Invalid, version};
     Terrarium loaded;
     for (std::size_t i = 0; i < count; ++i) {
         Specimen s;
         auto& c = s.critter;
         std::uint64_t collectionId = 0;
-        if (version == 2 && (!readUnsigned(in, collectionId) || collectionId == 0 || collectionId >= nextId))
+        if (version >= 2 && (!readUnsigned(in, collectionId) || collectionId == 0 || collectionId >= nextId))
             return {Status::Invalid, version};
         int assisted = 0, wet = 0;
         if (!readUnsigned(in, s.seed) || !readUnsigned(in, c.id) || !(in >> c.generation >> c.children) ||
@@ -114,17 +163,36 @@ Terrarium::DecodeResult Terrarium::deserialize(std::string_view data) {
         c.assisted = assisted != 0;
         s.wet = wet != 0;
         for (float& g : c.genes) if (!(in >> g)) return {Status::Invalid, version};
-        if (version == 2) {
+        if (version >= 3) {
+            std::string encoded;
+            if (!(in >> encoded)) return {Status::Invalid, version};
+            if (encoded != "-") {
+                if (encoded.empty() || encoded.size() > 2*SpecimenName::kMaxBytes || encoded.size()%2) return {Status::Invalid, version};
+                std::array<char, SpecimenName::kMaxBytes> decoded{};
+                const auto digit = [](char ch) -> int {
+                    if (ch >= '0' && ch <= '9') return ch-'0';
+                    if (ch >= 'a' && ch <= 'f') return ch-'a'+10;
+                    return -1;
+                };
+                for (std::size_t j = 0; j < encoded.size()/2; ++j) {
+                    const int a = digit(encoded[j*2]), b = digit(encoded[j*2+1]);
+                    if (a < 0 || b < 0) return {Status::Invalid, version};
+                    decoded[j] = static_cast<char>(a*16+b);
+                }
+                if (!s.name.assign({decoded.data(), encoded.size()/2})) return {Status::Invalid, version};
+            }
+        }
+        if (version >= 2) {
             for (std::size_t j = 0; j < loaded.size(); ++j)
                 if (loaded.at(j).collectionId == collectionId) return {Status::Invalid, version};
         }
         const auto result = loaded.collect(s);
         if (result.status != AddStatus::Added) return {Status::Invalid, version};
-        if (version == 2) loaded.m_specimens[result.index].collectionId = collectionId;
+        if (version >= 2) loaded.m_specimens[result.index].collectionId = collectionId;
     }
     in >> std::ws;
     if (!in.eof()) return {Status::Invalid, version};
-    if (version == 2) loaded.m_nextId = nextId;
+    if (version >= 2) loaded.m_nextId = nextId;
     *this = loaded;
     return {Status::Loaded, version};
 }

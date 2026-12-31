@@ -13,10 +13,17 @@ async function startup({ secure = true, gpu, storage } = {}) {
   const canvas = { addEventListener() {}, focus() {} };
   const source = { attributes: [{ name: 'src', value: 'ottiaiset.js' }], textContent: '' };
   const listeners = {};
+  const nameEvents = {};
+  const nameDialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; },
+    addEventListener: (name, fn) => { nameEvents[name] = fn; } };
+  const nameInput = { value: '', focus() {}, select() {} };
+  const nameError = { textContent: '' };
+  const nameForm = { addEventListener: (name, fn) => { nameEvents[name] = fn; } };
+  const nameCancel = { addEventListener: (name, fn) => { nameEvents[name] = fn; } };
   const loaded = [];
   const context = {
     document: {
-      getElementById: (id) => ({ status, canvas, 'game-script': { content: { querySelector: () => source } } })[id],
+      getElementById: (id) => ({ status, canvas, 'specimen-name-dialog': nameDialog, 'specimen-name': nameInput, 'specimen-name-error': nameError, 'specimen-name-form':nameForm, 'specimen-name-cancel':nameCancel, 'game-script': { content: { querySelector: () => source } } })[id],
       createElement: () => ({ setAttribute(name, value) { this[name] = value; } }),
       body: { appendChild: (script) => loaded.push(script) },
     },
@@ -26,7 +33,7 @@ async function startup({ secure = true, gpu, storage } = {}) {
     console: { log() {}, warn() {}, error() {} },
   };
   await runInNewContext(code, context);
-  return { status, classes, loaded, listeners, module: context.Module };
+  return { status, classes, loaded, listeners, nameEvents, nameDialog, nameInput, nameError, module: context.Module };
 }
 
 test('insecure context does not load the aquarium', async () => {
@@ -128,4 +135,26 @@ test('stable save key, legacy lookup and non-destructive migration backups', asy
   assert.equal(m.writeTerrarium('migrated'), true);
   assert.equal(m.readTerrarium(), 'migrated');
   assert.equal(m.readLegacyTerrarium(), 'legacy');
+});
+
+test('specimen name editor supports Finnish, validation, cancel and empty names', async () => {
+  const r = await startup({ gpu: { requestAdapter: async () => ({}) } });
+  const m = r.module, event = { preventDefault() {} };
+  assert.equal(m.beginSpecimenName('Pierumato'), true);
+  assert.equal(r.nameDialog.open, true);
+  assert.equal(r.nameInput.value, 'Pierumato');
+  assert.equal(m.takeSpecimenName(), undefined);
+  r.nameInput.value = 'Bad 🐛';
+  r.nameEvents.submit(event);
+  assert.equal(r.nameDialog.open, true);
+  assert.match(r.nameError.textContent, /Latin/);
+  r.nameInput.value = 'Öttiäinen';
+  r.nameEvents.submit(event);
+  assert.equal(r.nameDialog.open, false);
+  assert.equal(m.takeSpecimenName(), 'Öttiäinen');
+  assert.equal(m.takeSpecimenName(), undefined);
+  m.beginSpecimenName('A'); r.nameEvents.cancel(event);
+  assert.equal(m.takeSpecimenName(), null);
+  m.beginSpecimenName('A'); r.nameInput.value = ''; r.nameEvents.submit(event);
+  assert.equal(m.takeSpecimenName(), '');
 });

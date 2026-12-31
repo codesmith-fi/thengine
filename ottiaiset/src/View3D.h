@@ -5,6 +5,8 @@
 #include "Ecosystem.h"
 #include "FavoritePair.h"
 #include "Rig.h"
+#include "WorldCamera.h"
+#include "TerrariumHabitat.h"
 
 #include "thengine/graphics3d/Camera3D.h"
 #include "thengine/graphics3d/Mesh3D.h"
@@ -16,17 +18,6 @@
 #include <vector>
 
 namespace ottiaiset {
-
-// A camera circling a spot on the ground.
-struct Orbit {
-    float x = kWorldWidth / 2, z = kWorldHeight / 2;
-    float yaw = 0.0f, pitch = 0.85f, distance = 700.0f;
-};
-
-inline bool validOrbit(const Orbit& o) {
-    return std::isfinite(o.x) && std::isfinite(o.z) && std::isfinite(o.yaw) &&
-           std::isfinite(o.pitch) && std::isfinite(o.distance) && o.distance > 0;
-}
 
 // SDL's WebGPU backend currently has a fixed 1 MiB uniform arena per slot.
 // Keep 25% headroom; one skinned critter uses one aligned palette in slot 2.
@@ -46,18 +37,22 @@ public:
     [[nodiscard]] const thengine::g3d::Camera3D& aim(const Orbit& orbit, float aspect);
 
     // `ahead`: the part of a step not yet simulated, in seconds.
-    void draw(const Ecosystem& world, float ahead, float time, std::uint32_t selected, const FavoritePair& favorites);
+    void draw(const Ecosystem& world, float ahead, float time, std::uint32_t selected, const FavoritePair& favorites, bool showMarkers = true);
     // A line-up of different critters stepping on the spot.
     void drawLineUp(const std::vector<Critter>& critters, float time);
 
+    [[nodiscard]] bool hasHabitat() const { return static_cast<bool>(m_cube); }
+    [[nodiscard]] bool hasFlares() const { return static_cast<bool>(m_flare); }
+    void drawHabitat(const TerrariumHabitat& habitat, float aspect);
+    [[nodiscard]] static thengine::Vector3 habitatPosition(const TerrariumHabitat::Agent& a);
     [[nodiscard]] static thengine::Vector3 position(const Terrain& terrain, const Critter& critter);
 
 private:
     void critter(const Critter& c, Gait gait, float stride, const thengine::Matrix4x4& model);
 
     std::unique_ptr<thengine::g3d::MeshRenderer3D> m_meshes;
-    std::shared_ptr<thengine::g3d::Pipeline3D> m_skinned, m_water, m_instanced;
-    std::shared_ptr<thengine::g3d::Mesh3D> m_body, m_ground, m_sea, m_plant, m_floor, m_marker;
+    std::shared_ptr<thengine::g3d::Pipeline3D> m_skinned, m_water, m_instanced, m_flare, m_beam;
+    std::shared_ptr<thengine::g3d::Mesh3D> m_body, m_ground, m_sea, m_plant, m_floor, m_marker, m_cube, m_lamp, m_beamMesh;
     std::array<std::vector<thengine::g3d::MeshInstance3D>, 2> m_plants; // on land, in water
 #ifdef __EMSCRIPTEN__
     struct VisibleCritter {

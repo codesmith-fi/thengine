@@ -1,4 +1,6 @@
 #include "TerrariumStorage.h"
+#include "TerrariumHabitat.h"
+#include "WorldCamera.h"
 
 #include <chrono>
 #include <cstdio>
@@ -63,7 +65,7 @@ int main() {
     CHECK(c.critter.id == original.id && c.critter.genes == original.genes);
     CHECK(c.critter.parentA == 70 && c.critter.parentB == 71 && c.critter.assisted);
     CHECK(c.critter.generation == 4 && c.critter.children == 8);
-    CHECK(loaded.deserialize("OTTIAISET_TERRARIUM 3\n0\n").status == Terrarium::DecodeStatus::UnsupportedVersion);
+    CHECK(loaded.deserialize("OTTIAISET_TERRARIUM 4\n0\n").status == Terrarium::DecodeStatus::UnsupportedVersion);
     CHECK(!loaded.deserialize("OTTIAISET_TERRARIUM 1\n65\n"));
     CHECK(!loaded.deserialize(saved.substr(0, saved.size()/2)));
     CHECK(!loaded.deserialize(saved + "unexpected"));
@@ -89,6 +91,84 @@ int main() {
     CHECK(migratedReload.remove(1));
     CHECK(migratedReload.collect(s).status == Add::Added && migratedReload.at(1).collectionId == 4);
 
+    const std::string v2 = "OTTIAISET_TERRARIUM 2\n1 12\n"
+        "11 123 7 3 2 4 5 1 11.5 24.25 1 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1 0 0.1 0.2 0.3 0.4 0.5 0.6\n";
+    CHECK(loaded.deserialize(v2).sourceVersion==2);
+    CHECK(loaded.size()==1 && loaded.at(0).collectionId==11 && loaded.at(0).name.empty());
+    CHECK(loaded.rename(0," Pierumato "));
+    CHECK(loaded.at(0).name.view()=="Pierumato");
+    CHECK(loaded.rename(0,"Öttiäinen"));
+    CHECK(!loaded.rename(0,"Bad\nName"));
+    CHECK(!loaded.rename(0,std::string(25,'x')));
+    CHECK(migratedReload.deserialize(loaded.serialize()));
+    CHECK(migratedReload.at(0).name.view()=="Öttiäinen" && migratedReload.at(0).collectionId==11);
+    CHECK(migratedReload.rename(0,"") && migratedReload.at(0).name.empty());
+    SpecimenName draft;
+    CHECK(draft.assign("Öä")); draft.popBack(); CHECK(draft.view()=="Ö");
+    CHECK(draft.append("ttiäinen") && draft.view()=="Öttiäinen");
+    // All habitat actions use protected copies. Friendly fire defaults off.
+    TerrariumHabitat habitat;
+    Terrarium pair;
+    auto hunter=s; hunter.critter.genes[kDiet]=1; hunter.seed=777;
+    auto prey=s; prey.critter.genes[kDiet]=0; prey.seed=778;
+    CHECK(pair.collect(hunter).status==Add::Added && pair.collect(prey).status==Add::Added);
+    CHECK(pair.rename(0,"Pierumato") && pair.rename(1,"Iivana Julma"));
+    const auto protectedSave=pair.serialize();
+    habitat.reset(pair);
+    for(int i=0;i<2400;++i) habitat.step(.05f);
+    CHECK(habitat.active()==2 && !habitat.chaos() && habitat.logSize()==0);
+    habitat.toggleChaos();
+    for(int i=0;i<12000 && habitat.active()==2;++i) habitat.step(.05f);
+    CHECK(habitat.active()==1 && habitat.chaos());
+    CHECK(pair.serialize()==protectedSave); // simulation alone never changes storage
+    CHECK(habitat.logSize()==0); // no headline before the loss is committed
+    CHECK(habitat.pruneKilled(pair)==1);
+    CHECK(habitat.logSize()==1);
+    const auto& meal=habitat.latestMeal(0);
+    CHECK(meal.predator.collectionId==1 && meal.prey.collectionId==2);
+    CHECK(meal.predator.name.view()=="Pierumato" && meal.prey.name.view()=="Iivana Julma");
+    CHECK(meal.prey.generation==prey.critter.generation);
+    const auto headline=TerrariumHabitat::headline(meal);
+    CHECK(std::string_view(headline.data())=="Pierumato just digested Iivana Julma and it was obviously delicious.");
+    CHECK(pair.size()==1 && pair.at(0).collectionId==1 && habitat.size()==1);
+    CHECK(habitat.pruneKilled(pair)==0 && habitat.logSize()==1);
+    habitat.toggleChaos();
+    CHECK(habitat.active()==1 && !habitat.chaos());
+    habitat.reset(pair);
+    CHECK(habitat.logSize()==1 && habitat.latestMeal(0).prey.name.view()=="Iivana Julma");
+    // More meals than the ring capacity: keep the latest events, even for unnamed specimens.
+    for(std::size_t n=0;n<TerrariumHabitat::kLogCapacity+2;++n) {
+        prey.seed=800+n;
+        CHECK(pair.collect(prey).status==Add::Added);
+        habitat.reset(pair); habitat.toggleChaos();
+        for(int i=0;i<12000&&habitat.active()==2;++i) habitat.step(.05f);
+        CHECK(habitat.pruneKilled(pair)==1);
+    }
+    CHECK(habitat.logSize()==TerrariumHabitat::kLogCapacity);
+    CHECK(habitat.latestMeal(0).prey.name.empty());
+    CHECK(habitat.latestMeal(0).sequence==TerrariumHabitat::kLogCapacity+2);
+    CHECK(std::string_view(TerrariumHabitat::headline(habitat.latestMeal(0)).data()).find("Specimen #")!=std::string_view::npos);
+    Terrarium survivor;
+    CHECK(survivor.deserialize(pair.serialize()) && survivor.size()==1 && survivor.at(0).collectionId==1);
+    for(int i=0;i<10;++i) habitat.addLight();
+    CHECK(habitat.lights()==TerrariumHabitat::kMaxLights);
+    const auto oldLight=habitat.light(habitat.lights()-1);
+    habitat.cycleLight(); CHECK(habitat.light(habitat.lights()-1).r!=oldLight.r || habitat.light(habitat.lights()-1).g!=oldLight.g);
+    for(int i=0;i<10;++i) habitat.removeLight();
+    CHECK(habitat.lights()==0);
+
+    // Every visible corner stays inside the world when zoomed, turned or panned.
+    float minY=0,maxY=0;
+    for(int z=0;z<=Terrain::kRows;++z) for(int x=0;x<=Terrain::kColumns;++x) {
+        const auto h=world.terrain().corner(x,z);minY=std::min(minY,h*90);maxY=std::max(maxY,h*70);
+    }
+    for(float aspect:{.5f,1.f,1.7778f,2.4f,3.55f}) for(float yaw:{0.f,.5f,1.57f,3.14f,4.7f})
+        for(float pitch:{.2f,.85f,1.45f}) for(float x:{-100.f,kWorldWidth+100}) for(float z:{-100.f,kWorldHeight+100}) {
+            const auto o=constrainWorldOrbit({x,z,yaw,pitch,2600},aspect,world.terrain(),minY,maxY);
+            const auto f=orbitFootprint(o,aspect,minY,maxY+16);
+            CHECK(o.x+f.minX>=3.9f && o.x+f.maxX<=kWorldWidth-3.9f);
+            CHECK(o.z+f.minZ>=3.9f && o.z+f.maxZ<=kWorldHeight-3.9f);
+        }
     CHECK(loaded.deserialize("OTTIAISET_TERRARIUM 1\n0\n") && loaded.size() == 0);
 
     // Native persistence: first save, replacement, reload, and preservation of an
@@ -134,6 +214,11 @@ int main() {
         };
         CHECK(readAll(dir / "terrarium.txt.backup-v1") == legacy);
         CHECK(readAll(path) == restored.serialize());
+        std::ofstream(path, std::ios::trunc)<<v2;
+        CHECK(reader.load(restored,dir)==TerrariumStorage::State::Ready);
+        CHECK(readAll(dir/"terrarium.txt.backup-v2")==v2);
+        CHECK(restored.at(0).collectionId==11 && restored.at(0).name.empty());
+        CHECK(readAll(path)==restored.serialize());
         // A legacy filename is preserved when the new stable location is created.
         std::filesystem::remove(path);
         const auto legacyPath = dir / "terrarium-v1.txt";

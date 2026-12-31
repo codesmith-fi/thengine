@@ -15,21 +15,33 @@
 namespace ottiaiset {
 using thengine::Vector2;
 enum class Tool { Pause, Speed, View, Orbit, Follow, Pick, Panel, LineUp, Home, Clear, NewWorld, Fullscreen,
-                  Feed, FavoriteA, FavoriteB, Breed, Collect, Terrarium, PreviousPage, NextPage, Release, Count };
+                  Feed, FavoriteA, FavoriteB, Breed, Collect, Terrarium, PreviousPage, NextPage, Release, ToggleHud, Rename, Habitat, Chaos, AddLight, RemoveLight, LightColor, HabitatOrbit, HabitatPan, Flare, Count };
 struct ToolRect { float x, y, w, h; };
 inline constexpr int kWorldToolCount = static_cast<int>(Tool::Terrarium) + 1;
 inline constexpr int kToolCount = static_cast<int>(Tool::Count);
-inline constexpr std::array kGalleryTools{Tool::Terrarium, Tool::PreviousPage, Tool::NextPage, Tool::Release, Tool::Fullscreen};
+inline constexpr std::array kGalleryTools{Tool::Terrarium, Tool::PreviousPage, Tool::NextPage, Tool::Rename, Tool::Release, Tool::Habitat, Tool::Fullscreen};
+inline constexpr std::array kHabitatTools{Tool::Terrarium, Tool::Habitat, Tool::Chaos, Tool::HabitatOrbit, Tool::HabitatPan, Tool::AddLight, Tool::RemoveLight, Tool::LightColor, Tool::Flare, Tool::Fullscreen};
 inline float toolScale(float w, float h) { return std::min(w / 1200.0f, h / 900.0f); }
 inline float toolbarHeight(float w, float h, bool gallery = false) { return (gallery ? 80 : 144) * toolScale(w, h); }
-inline ToolRect toolRect(Tool tool, float w, float h, bool gallery = false) {
+inline ToolRect hudRect(float w, float h) {
+    const float u = toolScale(w, h);
+    const float gap = 12*u, bh = std::min(h*0.25f, std::max(36.0f, 52*u));
+    const float bw = std::min(w-2*gap, std::max(105.0f, 154*u));
+    return {w - bw - gap, h - bh - std::max(12.0f, 44*u), bw, bh};
+}
+inline std::span<const Tool> galleryTools(bool habitat) {
+    return habitat ? std::span<const Tool>(kHabitatTools) : std::span<const Tool>(kGalleryTools);
+}
+inline ToolRect toolRect(Tool tool, float w, float h, bool gallery = false, bool habitat = false) {
+    if (!gallery && tool == Tool::ToggleHud) return hudRect(w,h);
     const float u = toolScale(w, h), gap = 8 * u, bh = 64 * u;
     int i = static_cast<int>(tool), columns = 9;
     if (gallery) {
-        const auto it = std::find(kGalleryTools.begin(), kGalleryTools.end(), tool);
-        if (it == kGalleryTools.end()) return {};
-        i = static_cast<int>(it - kGalleryTools.begin());
-        columns = static_cast<int>(kGalleryTools.size());
+        const auto tools = galleryTools(habitat);
+        const auto it = std::find(tools.begin(), tools.end(), tool);
+        if (it == tools.end()) return {};
+        i = static_cast<int>(it - tools.begin());
+        columns = static_cast<int>(tools.size());
     } else if (i >= kWorldToolCount) return {};
     const float bw = (w - (columns + 1) * gap) / columns;
     return {gap + (i % columns) * (bw + gap), gap + (i / columns) * (bh + gap), bw, bh};
@@ -37,10 +49,12 @@ inline ToolRect toolRect(Tool tool, float w, float h, bool gallery = false) {
 inline bool contains(ToolRect r, Vector2 p) {
     return r.w > 0 && r.h > 0 && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 }
-inline std::optional<Tool> toolAt(Vector2 p, float w, float h, bool gallery = false) {
+inline std::optional<Tool> toolAt(Vector2 p, float w, float h, bool gallery = false, bool hudHidden = false, bool habitat = false) {
     if (gallery) {
-        for (auto tool : kGalleryTools) if (contains(toolRect(tool, w, h, true), p)) return tool;
+        for (auto tool : galleryTools(habitat)) if (contains(toolRect(tool, w, h, true, habitat), p)) return tool;
     } else {
+        if (contains(hudRect(w,h), p)) return Tool::ToggleHud;
+        if (hudHidden) return {};
         for (int i = 0; i < kWorldToolCount; ++i) {
             const auto tool = static_cast<Tool>(i);
             if (contains(toolRect(tool, w, h), p)) return tool;
@@ -48,8 +62,9 @@ inline std::optional<Tool> toolAt(Vector2 p, float w, float h, bool gallery = fa
     }
     return {};
 }
-inline bool inToolbar(Vector2 p, float w, float h, bool gallery = false) {
-    return p.y >= 0 && p.y < toolbarHeight(w, h, gallery);
+inline bool inToolbar(Vector2 p, float w, float h, bool gallery = false, bool hudHidden = false) {
+    if (!gallery && contains(hudRect(w,h), p)) return true;
+    return (gallery || !hudHidden) && p.y >= 0 && p.y < toolbarHeight(w, h, gallery);
 }
 
 // Six large selectable compartments per page; same geometry for rendering and hit tests.
@@ -102,15 +117,15 @@ class TouchNavigation {
     std::vector<Contact> m_contacts;
     float m_width = 0, m_height = 0;
     int m_previousWorldCount = 0;
-    bool m_gallery = false;
+    bool m_gallery = false, m_hudHidden = false, m_habitat = false;
 public:
     void reset() { m_contacts.clear(); m_previousWorldCount = 0; }
-    Navigation update(std::span<const thengine::TouchPoint> touches, float w, float h, bool focused, std::span<const ToolRect> panels = {}, bool gallery = false) {
+    Navigation update(std::span<const thengine::TouchPoint> touches, float w, float h, bool focused, std::span<const ToolRect> panels = {}, bool gallery = false, bool hudHidden = false, bool habitat = false) {
         Navigation out;
         if (!focused || w <= 0 || h <= 0) { reset(); return out; }
-        if (w != m_width || h != m_height || gallery != m_gallery) { reset(); m_width = w; m_height = h; m_gallery = gallery; }
+        if (w != m_width || h != m_height || gallery != m_gallery || hudHidden != m_hudHidden || habitat != m_habitat) { reset(); m_width = w; m_height = h; m_gallery = gallery; m_hudHidden = hudHidden; m_habitat = habitat; }
         const auto blocked = [&](Vector2 p) {
-            return inToolbar(p, w, h, gallery) || std::any_of(panels.begin(), panels.end(), [&](ToolRect r) { return contains(r, p); });
+            return inToolbar(p, w, h, gallery, hudHidden) || std::any_of(panels.begin(), panels.end(), [&](ToolRect r) { return contains(r, p); });
         };
         for (auto& c : m_contacts) { c.prev = c.pos; c.wasDown = c.down; c.seen = false; }
         const float slop = std::max(3.0f, 9.0f * toolScale(w, h));
@@ -120,7 +135,7 @@ public:
             });
             if (t.justPressed && it == m_contacts.end()) {
                 const Vector2 p{t.startX * w, t.startY * h};
-                m_contacts.push_back({t.deviceId, t.fingerId, p, p, p, toolAt(p, w, h, gallery), blocked(p)});
+                m_contacts.push_back({t.deviceId, t.fingerId, p, p, p, toolAt(p, w, h, gallery, hudHidden, habitat), blocked(p)});
                 it = std::prev(m_contacts.end());
             }
             if (it == m_contacts.end()) continue;
@@ -159,7 +174,7 @@ public:
         }
         for (const auto& c : m_contacts) {
             if (!c.seen || c.canceled || c.down || c.moved) continue;
-            if (c.tool && toolAt(c.pos, w, h, gallery) == c.tool) out.tool = c.tool;
+            if (c.tool && toolAt(c.pos, w, h, gallery, hudHidden, habitat) == c.tool) out.tool = c.tool;
             else if (!c.blocked && !c.multi && !blocked(c.pos)) { out.pick = true; out.pickAt = c.pos; }
         }
         std::erase_if(m_contacts, [](const Contact& c) { return !c.seen || !c.down || c.canceled; });

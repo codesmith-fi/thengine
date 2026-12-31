@@ -28,6 +28,22 @@ Matrix4x4 place(Vector3 at, float heading, float scale) {
     return m;
 }
 
+Vector3 lampPosition(std::size_t i) {
+    return {(i%2?1.f:-1.f)*480,166,(i/2?1.f:-1.f)*245};
+}
+Vector3 lampTarget(std::size_t i) {
+    return {(i%2?1.f:-1.f)*265,18,(i/2?1.f:-1.f)*105};
+}
+Matrix4x4 lampTransform(Vector3 at, Vector3 up) {
+    up=up.normalized();
+    const auto right=up.cross({0,0,1}).normalized();
+    const auto back=right.cross(up).normalized();
+    Matrix4x4 m;
+    const float values[16]={right.x,right.y,right.z,0,up.x,up.y,up.z,0,back.x,back.y,back.z,0,at.x,at.y,at.z,1};
+    std::copy(values,values+16,m.m);
+    return m;
+}
+
 // ---- the one mesh every critter wears -----------------------------------------
 
 struct Builder {
@@ -203,6 +219,21 @@ bool View3D::load(thengine::Renderer& renderer) {
     options.blendMode = thengine::BlendMode::Alpha;
     options.depthWrite = false;
     m_water = m_meshes->createPipeline(plain, frag, options);
+    m_cube = upload(renderer, Primitives3D::createCube(1.0f));
+    m_lamp = upload(renderer, Primitives3D::createCylinder(0.5f,1.0f,20,true));
+    auto beamMesh=Primitives3D::createCone(1.0f,1.0f,24,false);
+    for(auto& v:beamMesh.vertices) v.a=v.position.y>0?1.0f:0.0f;
+    m_beamMesh=upload(renderer,std::move(beamMesh));
+    options.blendMode=thengine::BlendMode::Additive;
+    m_beam=m_meshes->createPipeline(plain,frag,options);
+    const auto flareVert = thengine::Shader::loadFromFile(renderer, "assets/shaders/3d/lensflare.vert", 0, 0);
+    const auto flareFrag = thengine::Shader::loadFromFile(renderer, "assets/shaders/habitat_flare.frag", 0, 2);
+    if (flareVert && flareFrag) {
+        PipelineOptions3D flare;
+        flare.hasVertexInput = false; flare.depthTest = false; flare.depthWrite = false;
+        flare.cullMode = CullMode3D::None; flare.blendMode = thengine::BlendMode::SoftAdditive;
+        m_flare = m_meshes->createPipeline(flareVert, flareFrag, flare);
+    }
     m_body = upload(renderer, critterMesh());
     m_sea = upload(renderer, sheet(kWorldWidth, kWorldHeight));
     m_floor = upload(renderer, sheet(1.0f, 1.0f));
@@ -223,9 +254,9 @@ void View3D::build(thengine::Renderer& renderer, const Terrain& terrain) {
 const Camera3D& View3D::aim(const Orbit& requested, float aspect) {
     const Orbit o = validOrbit(requested) ? requested : Orbit{};
     if (!std::isfinite(aspect) || aspect <= 0) aspect = 16.0f / 9.0f;
-    const Vector3 target{o.x, 0, o.z};
+    const Vector3 target{o.x, o.elevation, o.z};
     const Vector3 back{std::sin(o.yaw) * std::cos(o.pitch), std::sin(o.pitch), std::cos(o.yaw) * std::cos(o.pitch)};
-    m_camera.setPerspective(0.8f, aspect, 4.0f, 12000.0f);
+    m_camera.setPerspective(kOrbitFov, aspect, 4.0f, 12000.0f);
     m_camera.position = target + back * o.distance;
     m_camera.lookAt(target);
     return m_camera;
@@ -253,14 +284,14 @@ void View3D::critter(const Critter& c, Gait gait, float stride, const Matrix4x4&
                        sizeof(m_skeleton.bones), 2, true);
 }
 
-void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t selected, const FavoritePair& favorites) {
+void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t selected, const FavoritePair& favorites, bool showMarkers) {
     if (!m_ground) return;
     StarLight3D sun;
     sun.position = {m_camera.position.x + 1500.0f, 4000.0f, m_camera.position.z + 900.0f};
     sun.ambientColor = {120, 140, 190, 255};
     sun.ambientIntensity = 0.55f;
     m_meshes->setStarLight(sun);
-    if (!m_meshes->begin(m_camera, false, true)) return;
+    if (!m_meshes->begin(m_camera, true, true)) return;
     m_meshes->drawMesh(*m_ground, Matrix4x4::identity(), {}, nullptr, nullptr, 0, 2, nullptr, 0, 1, true);
 
     // Nothing behind the camera or well off the screen.
@@ -292,7 +323,7 @@ void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t
         const float size = c.radius() * kScale;
         critter(c, gaitIn(c.body, wet), c.stride + run / c.stepLength() * kPi, place(at, c.heading, size));
         const int favorite = favorites.slotOf(c.id);
-        if (c.id == selected || favorite >= 0) { // a glowing bead overhead
+        if (showMarkers && (c.id == selected || favorite >= 0)) { // a glowing bead overhead
             Material3D glow;
             glow.baseColor = favorite == 0 ? Color{255, 115, 210} :
                 favorite == 1 ? Color{120, 255, 190} : Color{255, 250, 180};
@@ -364,13 +395,100 @@ void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t
     m_meshes->end();
 }
 
+Vector3 View3D::habitatPosition(const TerrariumHabitat::Agent& a) {
+    return {a.critter.pos.x, a.wet ? -12.f : 20.f, a.critter.pos.y};
+}
+void View3D::drawHabitat(const TerrariumHabitat& habitat, float aspect) {
+    StarLight3D sun;
+    sun.position = {300,1400,600}; sun.ambientIntensity = .50f; sun.intensity=.50f;
+    sun.ambientColor = {160,180,210};
+    m_meshes->setStarLight(sun);
+    if (!m_meshes->begin(m_camera,true,true)) return;
+    for(std::size_t i=0;i<habitat.lights();++i) {
+        const Vector3 at=lampPosition(i);
+        const auto c=habitat.light(i);
+        const Color col{static_cast<std::uint8_t>(255*c.r),static_cast<std::uint8_t>(255*c.g),static_cast<std::uint8_t>(255*c.b)};
+        m_meshes->addLight(makeConeLight(at,lampTarget(i)-at,col,4.0f,680.f,.22f,.55f));
+    }
+    const auto solid = [&](Vector3 p,Vector3 scale,Color color,float glow=0.f,bool transparent=false) {
+        if(!m_cube) return;
+        Material3D mat; mat.baseColor=color; mat.emissive=glow;
+        m_meshes->drawMesh(*m_cube,Matrix4x4::createTranslation(p.x,p.y,p.z)*Matrix4x4::createScale(scale.x,scale.y,scale.z),
+            mat,transparent?m_water:nullptr);
+    };
+    solid({0,-100,0},{1000,60,520},{42,52,60});
+    solid({250,-25,0},{500,90,500},{113,125,70});
+    solid({-250,-55,0},{500,30,500},{95,104,79});
+    // A rocky shoreline and scattered low-poly plants.
+    std::array<MeshInstance3D,45> scenery{};
+    std::size_t sceneryCount=0;
+    const auto decoration=[&](Vector3 p,Vector3 scale,Color color) {
+        auto& item=scenery[sceneryCount++];
+        item.model=Matrix4x4::createTranslation(p.x,p.y,p.z)*Matrix4x4::createScale(scale.x,scale.y,scale.z);
+        item.color=color;
+    };
+    for(int i=0;i<18;++i) {
+        const float x=48+std::fmod(i*137.f,410.f), z=-205+std::fmod(i*91.f,410.f);
+        decoration({x,25,z},{13.f+i%4*4,9.f+i%3*5,15},{105,115,105});
+        if(i%2==0) {
+            decoration({x,50,z},{12,30,10},{75,145,67});
+            decoration({x+13,45,z+5},{15,15,8},{105,161,75});
+            decoration({x-13,45,z-5},{15,18,8},{64,128,60});
+        }
+    }
+    m_meshes->drawMeshInstanced(*m_plant,scenery.data(),static_cast<std::uint32_t>(sceneryCount),{},m_instanced);
+    for(std::size_t i=0;i<habitat.size();++i) {
+        const auto& a=habitat.at(i); if(!a.active) continue;
+        const auto& c=a.critter;
+        critter(c,gaitIn(c.body,a.wet),c.stride,place(habitatPosition(a),c.heading,c.radius()*2.2f));
+    }
+    // Corner posts and glass tank rim; transparent side panels are rendered last.
+    for(float x:{-505.f,505.f}) for(float z:{-260.f,260.f})
+        solid({x,0,z},{12,180,12},{104,143,156});
+    for(float z:{-260.f,260.f}) solid({0,90,z},{1020,10,10},{104,143,156});
+    for(float x:{-505.f,505.f}) solid({x,90,0},{10,10,520},{104,143,156});
+    for(std::size_t i=0;i<habitat.lights();++i) {
+        const Vector3 at=lampPosition(i);
+        const auto c=habitat.light(i);
+        const Color col{static_cast<std::uint8_t>(255*c.r),static_cast<std::uint8_t>(255*c.g),static_cast<std::uint8_t>(255*c.b)};
+        const Vector3 target=lampTarget(i), delta=target-at, up=(-delta).normalized();
+        // Dark cylindrical housing, a small luminous lens, and a tapered
+        // translucent beam. Actual cone light illuminates the surfaces below.
+        solid({at.x,125,at.z},{9,72,9},{44,56,64});
+        if(m_lamp) {
+            Material3D housing; housing.baseColor={38,46,54}; housing.specular=.35f;
+            m_meshes->drawMesh(*m_lamp,lampTransform(at+up*10,up)*Matrix4x4::createScale(29,23,29),housing);
+            Material3D lens; lens.baseColor=col; lens.emissive=.14f;
+            m_meshes->drawMesh(*m_lamp,lampTransform(at,up)*Matrix4x4::createScale(21,4,21),lens);
+        } else solid(at,{12,6,12},col,.14f);
+        if(m_beam&&m_beamMesh) {
+            const float length=delta.length(), radius=length*std::tan(.46f);
+            Material3D mist; mist.baseColor={col.r,col.g,col.b,32}; mist.emissive=.08f;
+            m_meshes->drawMesh(*m_beamMesh,lampTransform(at+delta*.5f,up)*Matrix4x4::createScale(radius,length,radius),mist,m_beam);
+        }
+        if(m_flare&&habitat.flares()) {
+            float x=0,y=0,z=0;
+            if(m_camera.projectWorldToNdc(at,x,y,z)&&std::abs(x)<1.05f&&std::abs(y)<1.05f) {
+                const float data[8]={(x+1)*.5f,(1-y)*.5f,aspect,.85f,c.r,c.g,c.b,0};
+                m_meshes->drawFullscreen(m_flare,nullptr,0,1,data,sizeof(data),1);
+            }
+        }
+    }
+    Material3D water; water.baseColor={42,145,204,120}; water.specular=.7f;
+    m_meshes->drawMesh(*m_floor,Matrix4x4::createTranslation(-500,18,-250)*Matrix4x4::createScale(500,1,500),water,m_water,nullptr,0,2,nullptr,0,1,true);
+    for(float z:{-260.f,260.f}) solid({0,0,z},{1010,175,3},{105,180,210,25},0,true);
+    for(float x:{-505.f,505.f}) solid({x,0,0},{3,175,520},{105,180,210,25},0,true);
+    m_meshes->end();
+    m_meshes->clearLights();
+}
+
 void View3D::drawLineUp(const std::vector<Critter>& critters, float time) {
     StarLight3D sun;
     sun.position = {1500.0f, 4000.0f, 2500.0f};
     sun.ambientColor = {120, 140, 190, 255};
     sun.ambientIntensity = 0.55f;
     m_meshes->setStarLight(sun);
-    if (!m_meshes->begin(m_camera, false, true)) return;
+    if (!m_meshes->begin(m_camera, true, true)) return;
     Material3D floor;
     floor.baseColor = {52, 66, 92};
     floor.specular = 0.0f;

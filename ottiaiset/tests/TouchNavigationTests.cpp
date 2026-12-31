@@ -1,4 +1,5 @@
 #include "TouchNavigation.h"
+#include "ScreenStates.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +23,23 @@ void release(TouchPoint& t) {
     t.down = t.justPressed = false; t.justReleased = true;
 }
 int main() {
+    // Exactly one scene gets update, render and HUD on each screen switch.
+    AquariumScreens screens;
+    std::array<int,3> updates{}, draws{}, huds{}, enters{};
+    int sceneOrder=-1;
+    for(int i=0;i<3;++i) {
+        screens.add(static_cast<Screen>(i),[&,i](float){++updates[i];},[&,i]{++draws[i];sceneOrder=i;},
+            [&,i]{CHECK(sceneOrder==i);++huds[i];},[&,i]{++enters[i];});
+    }
+    for(auto screen:{Screen::World,Screen::Collection,Screen::Habitat,Screen::Collection,Screen::World}) {
+        screens.activate(screen);
+        CHECK(screens.current()==screen);
+        CHECK(screens.update(.01f));
+        screens.render();
+    }
+    CHECK((updates==std::array<int,3>{2,2,1}));
+    CHECK(draws==updates && huds==updates && enters==updates);
+    screens.activate(Screen::World); CHECK(enters[0]==2);
     TouchNavigation nav;
     auto update = [&](std::span<const TouchPoint> t, bool focus = true) {
         return nav.update(t, W, H, focus);
@@ -83,6 +101,13 @@ int main() {
     // Fullscreen exit hints at the bottom cannot cover any controls.
     CHECK(inToolbar({W / 2, 1}, W, H));
     CHECK(!inToolbar({W / 2, H - 1}, W, H));
+    const auto hud=hudRect(W,H);
+    CHECK(toolAt({hud.x+hud.w/2,hud.y+hud.h/2},W,H,false,true)==Tool::ToggleHud);
+    CHECK(!inToolbar({W/2,1},W,H,false,true));
+    for(auto tool:kHabitatTools) {
+        const auto rect=toolRect(tool,W,H,true,true);
+        CHECK(toolAt({rect.x+rect.w/2,rect.y+rect.h/2},W,H,true,false,true)==tool);
+    }
     for (int i = 0; i < kWorldToolCount; ++i) {
         r = toolRect(static_cast<Tool>(i), W, H);
         CHECK(r.y + r.h <= toolbarHeight(W, H));

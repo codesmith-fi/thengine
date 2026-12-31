@@ -5,6 +5,7 @@
 #include "View3D.h"
 #include "TouchNavigation.h"
 #include "TerrariumStorage.h"
+#include "ScreenStates.h"
 
 #include "thengine/ContentManager.h"
 #include "thengine/Game.h"
@@ -27,6 +28,21 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#endif
+
+#ifdef __EMSCRIPTEN__
+EM_JS(int, beginWebName, (const char* ptr, int bytes), {
+    return Module['beginSpecimenName'] && Module['beginSpecimenName'](new TextDecoder().decode(HEAPU8.subarray(ptr,ptr+bytes))) ? 1 : 0;
+});
+EM_JS(int, pollWebName, (char* ptr, int capacity), {
+    const value = Module['takeSpecimenName']();
+    if (value === undefined) return -1;
+    if (value === null) return -2;
+    const bytes = new TextEncoder().encode(value);
+    if (bytes.length > capacity) return -3;
+    HEAPU8.set(bytes,ptr);
+    return bytes.length;
+});
 #endif
 
 namespace te = thengine;
@@ -59,7 +75,7 @@ struct Options {
 class Sandbox : public te::Game {
 public:
     explicit Sandbox(Options options)
-        : te::Game("Öttiäiset", 1600, 900), m_options(options), m_speed(options.speed) {
+        : te::Game("Öttiäiset - A simulation of totally irresponsible natural selection", 1600, 900), m_options(options), m_speed(options.speed) {
 #ifdef __EMSCRIPTEN__
         setFramerateLimit(60);
         // Avoid mobile DPR multiplying the swapchain and depth buffer sizes.
@@ -96,6 +112,7 @@ protected:
         if (m_options.follow) pickCritter(true);
         if (m_options.distance > 0.0f) m_orbit.distance = m_options.distance;
         if (m_options.lineUp && m_has3d) showLineUp();
+        setupScreens();
     }
 
     bool onUpdate(float dt) override {
@@ -108,9 +125,16 @@ protected:
 #endif
             return false;
         }
+        if (m_renaming) {
+            m_width = static_cast<float>(std::max(1,getWindowWidth()));
+            m_height = static_cast<float>(std::max(1,getWindowHeight()));
+            readNavigation();
+            updateRename();
+            return true;
+        }
         if (Input::isKeyJustPressed(Key::Q)) return false;
         if (Input::isKeyJustPressed(Key::F11)) setFullscreen(!isFullscreen());
-        if (!m_terrariumOpen) {
+        if (!inTerrarium()) {
             if (Input::isKeyJustPressed(Key::Space)) m_paused = !m_paused;
             for (std::size_t i = 0; i < kSpeeds.size(); ++i) {
                 const Key key = static_cast<Key>(static_cast<int>(Key::Digit1) + static_cast<int>(i));
@@ -131,20 +155,27 @@ protected:
             if (Input::isKeyJustPressed(Key::G)) m_panel = (m_panel + 1) % 3;
             if (Input::isKeyJustPressed(Key::Tab)) pickCritter(Input::isKeyPressed(Key::LeftShift));
             if (Input::isKeyJustPressed(Key::F)) m_follow = !m_follow;
-            if (Input::isKeyJustPressed(Key::Escape)) { m_selected = 0; m_feeding = false; }
+            if (Input::isKeyJustPressed(Key::Escape) && !m_hudHidden) { m_selected = 0; m_feeding = false; }
             if (Input::isKeyJustPressed(Key::C)) resetCamera();
         }
         m_width = static_cast<float>(std::max(1, getWindowWidth()));
         m_height = static_cast<float>(std::max(1, getWindowHeight()));
         readNavigation();
         if (m_navigation.tool) applyTool(*m_navigation.tool);
+        if (m_renaming) return true;
         if (Input::isKeyJustPressed(Key::T)) applyTool(ot::Tool::Terrarium);
-        else if (m_terrariumOpen) {
+        else if (inTerrarium()) {
             if (Input::isKeyJustPressed(Key::Escape)) applyTool(ot::Tool::Terrarium);
+            else if (Input::isKeyJustPressed(Key::V)) applyTool(ot::Tool::Habitat);
+            else if (inHabitat() && Input::isKeyJustPressed(Key::O)) applyTool(ot::Tool::HabitatOrbit);
+            else if (inHabitat() && Input::isKeyJustPressed(Key::P)) applyTool(ot::Tool::HabitatPan);
+            else if (!inHabitat() && Input::isKeyJustPressed(Key::N)) applyTool(ot::Tool::Rename);
             else if (Input::isKeyJustPressed(Key::Left)) applyTool(ot::Tool::PreviousPage);
             else if (Input::isKeyJustPressed(Key::Right)) applyTool(ot::Tool::NextPage);
             else if (Input::isKeyJustPressed(Key::Delete)) applyTool(ot::Tool::Release);
-        } else {
+        } else if (Input::isKeyJustPressed(Key::H) || (m_hudHidden && Input::isKeyJustPressed(Key::Escape))) {
+            applyTool(ot::Tool::ToggleHud);
+        } else if (!m_hudHidden) {
             if (Input::isKeyJustPressed(Key::B)) applyTool(ot::Tool::Feed);
             if (Input::isKeyJustPressed(Key::Z)) applyTool(ot::Tool::FavoriteA);
             if (Input::isKeyJustPressed(Key::X)) applyTool(ot::Tool::FavoriteB);
@@ -153,7 +184,42 @@ protected:
         }
 
         m_time += dt;
-        if (!m_paused && !m_terrariumOpen) {
+        const bool running=m_screens.update(dt);
+        if (Input::isMouseButtonJustReleased(te::MouseButton::Left)) m_mouseClickValid = false;
+        return running;
+    }
+
+    void onRender(float /*dt*/) override {
+        te::Renderer& r = getRenderer();
+        int w = 0, h = 0;
+        r.getActiveTargetPixelSize(w, h);
+        if (w <= 0 || h <= 0 || !m_font) return;
+        m_width = static_cast<float>(w);
+        m_height = static_cast<float>(h);
+        m_screens.render();
+    }
+
+private:
+    [[nodiscard]] bool inTerrarium() const { return m_screens.current()!=ot::Screen::World; }
+    [[nodiscard]] bool inHabitat() const { return m_screens.current()==ot::Screen::Habitat; }
+    void setupScreens() {
+        using ot::Screen;
+        m_screens.add(Screen::World,[this](float dt){updateWorld(dt);},
+            [this]{renderWorld();},[this]{renderHud(Screen::World);});
+        m_screens.add(Screen::Collection,[this](float){galleryInput();},
+            [this]{getRenderer().clear(7,15,23,255);},[this]{renderHud(Screen::Collection);});
+        m_screens.add(Screen::Habitat,[this](float dt){habitatInput(dt);},
+            [this]{renderHabitat();},[this]{renderHud(Screen::Habitat);},[this]{
+                m_habitat.reset(m_terrarium);
+                m_habitatOrbit={0,0,.65f,.85f,habitatFitDistance(),0};
+                m_autoOrbit=false;
+                m_friendlyConfirmUntil=0;
+            });
+        m_screens.activate(Screen::World);
+    }
+
+    void updateWorld(float dt) {
+        if (!m_paused) {
             m_clock += std::min(dt, 0.05f) * static_cast<float>(kSpeeds[static_cast<std::size_t>(m_speed)]);
             // A slow machine falls behind the wanted speed, not behind the screen.
             #ifdef __EMSCRIPTEN__
@@ -171,32 +237,25 @@ protected:
         }
         if (m_favorites.prune([&](std::uint32_t id) { return m_world.find(id) >= 0; }))
             favoriteNotice("A favorite died; its slot is now free");
-        if (m_terrariumOpen) galleryInput();
-        else if (m_3d) look3d();
+        if (m_3d) look3d();
         else look();
-        if (Input::isMouseButtonJustReleased(te::MouseButton::Left)) m_mouseClickValid = false;
-        return true;
     }
 
-    void onRender(float /*dt*/) override {
-        te::Renderer& r = getRenderer();
-        int w = 0, h = 0;
-        r.getActiveTargetPixelSize(w, h);
-        if (w <= 0 || h <= 0 || !m_font) return;
-        m_width = static_cast<float>(w);
-        m_height = static_cast<float>(h);
+    void renderWorld() {
+        auto& r=getRenderer();
         const float scale = viewScale();
+        const auto clampCentre=[](float v,float extent,float span) { return extent*2>=span?span*.5f:std::clamp(v,extent,span-extent); };
+        m_centre={clampCentre(m_centre.x,m_width/(2*scale),ot::kWorldWidth),clampCentre(m_centre.y,m_height/(2*scale),ot::kWorldHeight)};
         m_camera.setZoom(scale);
         m_camera.setPosition(m_centre);
 
-        if (m_terrariumOpen) {
-            r.clear(7, 15, 23, 255);
-        } else if (m_3d) {
+        if (m_3d) {
             r.clear(26, 40, 66, 255);
             const float aspect = m_width / m_height;
             if (m_lineUp.empty()) {
+                constrainCamera();
                 static_cast<void>(m_view.aim(m_orbit, aspect));
-                m_view.draw(m_world, m_paused ? 0.0f : m_clock, m_time, m_selected, m_favorites);
+                m_view.draw(m_world, m_paused ? 0.0f : m_clock, m_time, m_selected, m_favorites, !m_hudHidden);
             } else {
                 static_cast<void>(m_view.aim(kLineUpView, aspect));
                 m_view.drawLineUp(m_lineUp, m_time);
@@ -210,24 +269,48 @@ protected:
             m_bloom->end();
         }
 
+    }
+
+    void renderHabitat() {
+        getRenderer().clear(7,15,23,255);
+        static_cast<void>(m_view.aim(m_habitatOrbit,m_width/m_height));
+        m_view.drawHabitat(m_habitat,m_width/m_height);
+    }
+
+    void renderHud(ot::Screen screenMode) {
         // The display panels, in pixels, sharp on top.
         te::Camera2D screen;
         screen.setPosition({m_width / 2, m_height / 2});
         m_u = m_height / 900.0f;
         m_textCount = 0;
         m_vectors->begin(screen);
-        if (m_terrariumOpen) {
-            drawTerrarium();
-        } else if (m_3d && !m_lineUp.empty()) {
-            drawLineUpText();
-        } else {
-            drawStatus();
-            drawPanel();
-            drawSelected();
+        if (screenMode!=ot::Screen::World) {
+            if(screenMode==ot::Screen::Habitat) drawHabitatText(); else drawTerrarium();
+        } else if (!m_hudHidden) {
+            if (m_3d && !m_lineUp.empty()) drawLineUpText();
+            else { drawStatus(); drawPanel(); drawSelected(); }
         }
-        if (m_terrariumOpen) drawTerrariumToolbar();
-        else drawToolbar();
+        if (screenMode!=ot::Screen::World) drawTerrariumToolbar();
+        else {
+            if (!m_hudHidden) drawToolbar();
+            drawHudButton();
+        }
         m_vectors->end();
+        drawQueuedText();
+
+        // Complete the collection's geometry AND text before submitting the
+        // modal. Renderer preserves the order of the queued vector/sprite batches.
+        // On Web the HTML dialog is the modal, so no duplicate canvas dialog.
+        if (screenMode==ot::Screen::Collection&&m_renaming&&!m_webRename) {
+            m_textCount=0;
+            m_vectors->begin(screen);
+            drawRename();
+            m_vectors->end();
+            drawQueuedText();
+        }
+    }
+
+    void drawQueuedText() {
         m_batch->begin();
         for (std::size_t i = 0; i < m_textCount; ++i) {
             const Text& t = m_texts[i];
@@ -237,7 +320,6 @@ protected:
         m_batch->end();
     }
 
-private:
     void resetCamera() {
         m_zoom = 1.0f;
         m_follow = false;
@@ -258,8 +340,8 @@ private:
         using te::Input;
         using te::MouseButton;
         const auto panels = feedBlockedPanels();
-        const std::span<const ot::ToolRect> blocked = m_feeding && !m_terrariumOpen ? std::span<const ot::ToolRect>(panels) : std::span<const ot::ToolRect>{};
-        m_navigation = m_touch.update(Input::getTouches(), m_width, m_height, hasWindowFocus(), blocked, m_terrariumOpen);
+        const std::span<const ot::ToolRect> blocked = m_feeding && !inTerrarium() ? std::span<const ot::ToolRect>(panels) : std::span<const ot::ToolRect>{};
+        m_navigation = m_touch.update(Input::getTouches(), m_width, m_height, hasWindowFocus(), blocked, inTerrarium(), m_hudHidden, inHabitat());
         m_suppressMouse = m_navigation.active;
         Vector2 mouse;
         Input::getMousePosition(&mouse.x, &mouse.y);
@@ -273,18 +355,18 @@ private:
         }
         const bool panel = std::any_of(blocked.begin(), blocked.end(), [&](ot::ToolRect r) { return ot::contains(r, mouse); });
         if (Input::isMouseButtonJustPressed(MouseButton::Left)) {
-            m_mouseToolbar = ot::inToolbar(mouse, m_width, m_height, m_terrariumOpen);
-            m_mouseTool = ot::toolAt(mouse, m_width, m_height, m_terrariumOpen);
+            m_mouseToolbar = ot::inToolbar(mouse, m_width, m_height, inTerrarium(), m_hudHidden);
+            m_mouseTool = ot::toolAt(mouse, m_width, m_height, inTerrarium(), m_hudHidden, inHabitat());
             m_mouseToolMoved = false;
             m_mouseClickValid = !m_mouseToolbar && !panel;
             m_pressed = mouse;
         }
-        if ((mouse - m_pressed).length() > 6.0f || (Input::isMouseButtonJustReleased(MouseButton::Left) && (panel || ot::inToolbar(mouse, m_width, m_height, m_terrariumOpen)))) m_mouseClickValid = false;
+        if ((mouse - m_pressed).length() > 6.0f || (Input::isMouseButtonJustReleased(MouseButton::Left) && (panel || ot::inToolbar(mouse, m_width, m_height, inTerrarium(), m_hudHidden)))) m_mouseClickValid = false;
         if (m_mouseToolbar) {
             m_mouseToolMoved |= (mouse - m_pressed).length() > std::max(3.0f, 9.0f * ot::toolScale(m_width, m_height));
             m_suppressMouse = true;
             if (Input::isMouseButtonJustReleased(MouseButton::Left)) {
-                if (!m_mouseToolMoved && m_mouseTool && m_mouseTool == ot::toolAt(mouse, m_width, m_height, m_terrariumOpen))
+                if (!m_mouseToolMoved && m_mouseTool && m_mouseTool == ot::toolAt(mouse, m_width, m_height, inTerrarium(), m_hudHidden, inHabitat()))
                     m_navigation.tool = m_mouseTool;
                 m_mouseToolbar = false;
                 m_mouseTool.reset();
@@ -318,7 +400,29 @@ private:
         case Tool::Terrarium: toggleTerrarium(); break;
         case Tool::PreviousPage: changeGalleryPage(-1); break;
         case Tool::NextPage: changeGalleryPage(1); break;
-        case Tool::Release: releaseSpecimen(); break;
+        case Tool::Release: if(!inHabitat()) releaseSpecimen(); break;
+        case Tool::Rename: if(inTerrarium()&&!inHabitat()) beginRename(); break;
+        case Tool::Habitat:
+            if(inTerrarium()&&m_has3d&&m_view.hasHabitat()) {
+                m_screens.activate(inHabitat()?ot::Screen::Collection:ot::Screen::Habitat);
+            }
+            break;
+        case Tool::Chaos:
+            if(inHabitat()) {
+                if(m_habitat.chaos()) {m_habitat.toggleChaos();m_friendlyConfirmUntil=0;}
+                else if(m_friendlyConfirmUntil>m_time) {m_habitat.toggleChaos();m_friendlyConfirmUntil=0;}
+                else m_friendlyConfirmUntil=m_time+12;
+            }
+            break;
+        case Tool::Flare: if(inHabitat()&&m_view.hasFlares()) m_habitat.toggleFlares(); break;
+        case Tool::HabitatOrbit:
+            if(inHabitat()) { m_autoOrbit=!m_autoOrbit; if(m_autoOrbit) {m_habitatOrbit.x=m_habitatOrbit.z=0; m_habitatOrbit.pitch=.85f; m_habitatOrbit.distance=habitatFitDistance(); } }
+            break;
+        case Tool::HabitatPan: if(inHabitat()) m_habitatPan=!m_habitatPan; break;
+        case Tool::AddLight: if(inHabitat()) m_habitat.addLight(); break;
+        case Tool::RemoveLight: if(inHabitat()) m_habitat.removeLight(); break;
+        case Tool::LightColor: if(inHabitat()) m_habitat.cycleLight(); break;
+        case Tool::ToggleHud: if (!inTerrarium()) { m_hudHidden = !m_hudHidden; m_feeding = false; } break;
         default: break;
         }
         // A toolbar action and view motion in the same frame must not leak
@@ -401,15 +505,16 @@ private:
     }
 
     void collectSelected() {
-        if (m_terrariumOpen || !m_lineUp.empty()) return;
+        if (inTerrarium() || !m_lineUp.empty()) return;
         const int index = m_world.find(m_selected);
         if (index < 0) { favoriteNotice("Inspect a living critter first"); return; }
         m_feeding = false;
         const auto& c = m_world.critters()[static_cast<std::size_t>(index)];
-        const auto result = m_terrarium.collect({m_seed, c, m_world.time(), m_world.terrain().water(c.pos)});
+        const auto result = m_terrarium.collect({m_seed, c, m_world.time(), m_world.terrain().water(c.pos),0,{}});
         using Status = ot::Terrarium::AddStatus;
         switch (result.status) {
         case Status::Added:
+            m_collectedId = c.id; m_collectedUntil = m_time + 2.5f;
             selectSpecimen(result.index);
             m_terrariumSaved = m_terrariumStorage.save(m_terrarium);
             favoriteNotice(m_terrariumSaved ? "Collected! Open Terrarium to view your specimen" :
@@ -425,15 +530,15 @@ private:
     }
 
     void toggleTerrarium() {
-        m_terrariumOpen = !m_terrariumOpen;
+        m_screens.activate(inTerrarium()?ot::Screen::World:ot::Screen::Collection);
         m_feeding = false;
         m_releaseConfirmUntil = 0;
         m_galleryNoticeUntil = 0;
-        if (m_terrariumOpen && !m_gallerySelected && m_terrarium.size() > 0) selectSpecimen(0);
+        if (inTerrarium() && !m_gallerySelected && m_terrarium.size() > 0) selectSpecimen(0);
     }
 
     void changeGalleryPage(int delta) {
-        if (!m_terrariumOpen) return;
+        if (!inTerrarium() || inHabitat()) return;
         const auto next = static_cast<std::size_t>(std::clamp(static_cast<int>(m_galleryPage) + delta,
                          0, static_cast<int>(galleryPages() - 1)));
         if (next != m_galleryPage) {
@@ -444,7 +549,7 @@ private:
     }
 
     void releaseSpecimen() {
-        if (!m_terrariumOpen || !m_gallerySelected || *m_gallerySelected >= m_terrarium.size()) return;
+        if (!inTerrarium() || !m_gallerySelected || *m_gallerySelected >= m_terrarium.size()) return;
         if (m_time >= m_releaseConfirmUntil) {
             m_releaseConfirmUntil = m_time + 5.0f;
             galleryNotice("Remove this specimen from your collection? Press Remove again.");
@@ -472,23 +577,190 @@ private:
         }
     }
 
+    void beginRename() {
+        if(!m_gallerySelected || *m_gallerySelected>=m_terrarium.size()) return;
+        m_renameDraft=m_terrarium.at(*m_gallerySelected).name;
+        m_renaming=true; m_renameSelectAll=true; m_renameError=false;
+        te::Input::clearTextInput();
+#ifdef __EMSCRIPTEN__
+        m_webRename=beginWebName(m_renameDraft.c_str(),static_cast<int>(m_renameDraft.view().size()));
+#endif
+        if(!m_webRename) setTextInputEnabled(true);
+    }
+    void finishRename(bool save) {
+        if(save && m_gallerySelected) {
+            if(!m_terrarium.rename(*m_gallerySelected,m_renameDraft.view())) {m_renameError=true;return;}
+            m_terrariumSaved=m_terrariumStorage.save(m_terrarium);
+            galleryNotice(m_terrariumSaved?"Name saved":"Name changed for this session; save failed");
+        }
+        if(!m_webRename) setTextInputEnabled(false);
+        te::Input::clearTextInput(); m_renaming=false; m_webRename=false;
+        m_touch.reset(); m_navigation={}; m_mouseClickValid=false; m_mouseToolbar=false; m_dragging=false;
+    }
+    void updateRename() {
+        using te::Input; using te::Key;
+#ifdef __EMSCRIPTEN__
+        if(m_webRename) {
+            char bytes[ot::SpecimenName::kMaxBytes];
+            const int n=pollWebName(bytes,sizeof(bytes));
+            if(n==-1) return;
+            if(n<0 || !m_renameDraft.assign({bytes,static_cast<std::size_t>(n)})) finishRename(false);
+            else finishRename(true);
+            return;
+        }
+#endif
+        if(Input::isKeyJustPressed(Key::Escape)||m_navigation.tool==ot::Tool::Terrarium) {finishRename(false);return;}
+        if(Input::isKeyJustPressed(Key::Enter)||m_navigation.tool==ot::Tool::Rename) {finishRename(true);return;}
+        const bool ctrl=Input::isKeyPressed(Key::LeftCtrl)||Input::isKeyPressed(Key::RightCtrl);
+        if(ctrl&&Input::isKeyJustPressed(Key::A)) m_renameSelectAll=true;
+        if(Input::isKeyJustPressed(Key::Backspace)) {if(m_renameSelectAll)m_renameDraft.clear();else m_renameDraft.popBack();m_renameSelectAll=false;m_renameError=false;}
+        const auto append=[&](std::string_view value) {
+            if(value.empty())return;
+            m_renameError=!(m_renameSelectAll?m_renameDraft.assign(value):m_renameDraft.append(value));
+            if(!m_renameError)m_renameSelectAll=false;
+        };
+        if(ctrl&&Input::isKeyJustPressed(Key::V)) append(getClipboardText());
+        else append(Input::textInputThisFrame());
+    }
+    void drawRename() {
+        const float u=ot::toolScale(m_width,m_height);
+        const float w=std::min(m_width-32*u,650*u),h=176*u,x=(m_width-w)/2,y=(m_height-h)/2;
+        const float toolbar=ot::toolbarHeight(m_width,m_height,true);
+        m_vectors->fillRect({0,toolbar},{m_width,m_height},{0,0,0,115});
+        m_vectors->fillRect({x,y},{x+w,y+h},{8,16,27,255});
+        m_vectors->drawRect({x,y},{x+w,y+h},std::max(1.f,u),kEdge);
+        text({x+16*u,y+34*u},24*u/m_u,kWhite,"Name your specimen");
+        m_vectors->fillRect({x+16*u,y+49*u},{x+w-16*u,y+100*u},m_renameSelectAll?te::Color{45,76,108}:te::Color{12,23,36});
+        text({x+24*u,y+84*u},24*u/m_u,kWhite,"%s%s",m_renameDraft.c_str(),m_renameSelectAll?"":"_");
+        text({x+16*u,y+130*u},16*u/m_u,m_renameError?kHunter:kDim,m_renameError?"Use up to 24 Latin characters.":"Enter: save | Esc: cancel");
+        text({x+16*u,y+153*u},14*u/m_u,kDim,"Leave empty to remove the name.");
+    }
+    float habitatFitDistance() const { return std::clamp(1450.f*std::max(1.f,1.35f/(m_width/m_height)),1450.f,3300.f); }
+    void habitatInput(float dt) {
+        using te::Input; using te::MouseButton;
+        m_habitat.step(dt);
+        const auto selectedId=m_gallerySelected&&*m_gallerySelected<m_terrarium.size()?m_terrarium.at(*m_gallerySelected).collectionId:0;
+        if(m_habitat.pruneKilled(m_terrarium)>0) {
+            m_gallerySelected.reset();
+            for(std::size_t i=0;i<m_terrarium.size();++i) if(m_terrarium.at(i).collectionId==selectedId) selectSpecimen(i);
+            m_galleryPage=std::min(m_galleryPage,galleryPages()-1);
+            m_terrariumSaved=m_terrariumStorage.save(m_terrarium);
+            galleryNotice(m_terrariumSaved?"Dietary adjustment logged. A pet was lost; collection saved.":"A pet was lost this session; local save failed.");
+        }
+        Vector2 mouse;Input::getMousePosition(&mouse.x,&mouse.y);
+        const bool left=!m_suppressMouse&&Input::isMouseButtonPressed(MouseButton::Left);
+        const bool right=!m_suppressMouse&&(Input::isMouseButtonPressed(MouseButton::Right)||Input::isMouseButtonPressed(MouseButton::Middle));
+        const auto pan=[&](Vector2 d) {
+            const float k=m_habitatOrbit.distance/m_height, c=std::cos(m_habitatOrbit.yaw),s=std::sin(m_habitatOrbit.yaw);
+            m_habitatOrbit.x=std::clamp(m_habitatOrbit.x-k*(d.x*c+d.y*s),-500.f,500.f);
+            m_habitatOrbit.z=std::clamp(m_habitatOrbit.z+k*(d.x*s-d.y*c),-260.f,260.f);
+        };
+        const auto rotate=[&](Vector2 d) {
+            m_habitatOrbit.yaw-=d.x*.006f;
+            m_habitatOrbit.pitch=std::clamp(m_habitatOrbit.pitch+d.y*.005f,.45f,1.45f);
+        };
+        if(m_dragging&&(right||(left&&(mouse-m_pressed).length()>6))) {m_autoOrbit=false; if(right||m_habitatPan)pan(mouse-m_lastMouse);else rotate(mouse-m_lastMouse);}
+        if(m_navigation.drag.length()>0) {m_autoOrbit=false; if(m_habitatPan||m_navigation.twoFinger)pan(m_navigation.drag);else rotate(m_navigation.drag);}
+        if(m_navigation.twoFinger) {m_autoOrbit=false;m_habitatOrbit.yaw-=m_navigation.twist;}
+        const auto wheel=m_suppressMouse?0:Input::getMouseWheelDelta();
+        if(wheel||m_navigation.zoom!=1)m_autoOrbit=false;
+        m_habitatOrbit.distance=std::clamp(m_habitatOrbit.distance*std::pow(.85f,wheel)/m_navigation.zoom,650.f,3300.f);
+        if(m_autoOrbit) m_habitatOrbit.yaw+=dt*.15f;
+        m_habitatOrbit.yaw=std::remainder(m_habitatOrbit.yaw,6.2831853f);
+        m_lastMouse=mouse;m_dragging=left||right;
+        if(m_navigation.pick||(!m_suppressMouse&&m_mouseClickValid&&Input::isMouseButtonJustReleased(MouseButton::Left))) {
+            const auto& cam=m_view.aim(m_habitatOrbit,m_width/m_height);
+            const auto at=m_navigation.pick?m_navigation.pickAt:mouse;
+            float best=45;
+            for(std::size_t i=0;i<m_habitat.size();++i) {
+                if(!m_habitat.at(i).active)continue;
+                float x,y,z;
+                if(!cam.projectWorldToNdc(ot::View3D::habitatPosition(m_habitat.at(i)),x,y,z))continue;
+                float d=(Vector2{(x+1)*m_width/2,(1-y)*m_height/2}-at).length();
+                if(d<best){best=d;selectSpecimen(i);}
+            }
+        }
+    }
+    void drawHabitatText() {
+        const float u=ot::toolScale(m_width,m_height), y=ot::toolbarHeight(m_width,m_height,true)+24*u;
+        text({16*u,y},22*u/m_u,kWhite,"3D Terrarium | %zu / %zu active | Lights %zu / %zu",m_habitat.active(),m_habitat.size(),m_habitat.lights(),ot::TerrariumHabitat::kMaxLights);
+        const bool armed=m_friendlyConfirmUntil>m_time;
+        text({16*u,y+26*u},16*u/m_u,m_habitat.chaos()||armed?kHunter:kLand,m_habitat.chaos()?"Lunchtime: UNSUPERVISED - permanent losses":"Friendly fire OFF - collection protected");
+        if(armed) {
+            box(12*u,y+40*u,m_width-24*u,65*u);
+            text({24*u,y+65*u},18*u/m_u,kHunter,"Your collection might diminish due to disagreements between your delicious pets!");
+            text({24*u,y+88*u},16*u/m_u,kWhite,"Press Confirm fire to accept permanent losses.");
+        } else if(m_time<m_galleryNoticeUntil) {
+            text({16*u,y+50*u},16*u/m_u,kHunter,m_galleryNotice);
+        }
+        const auto& cam=m_view.aim(m_habitatOrbit,m_width/m_height);
+        for(std::size_t i=0;i<m_habitat.size();++i) {
+            if(!m_habitat.at(i).active)continue;
+            const auto& s=m_terrarium.at(i);
+            if(s.name.empty()&&m_gallerySelected!=i) continue;
+            auto at=ot::View3D::habitatPosition(m_habitat.at(i));at.y+=45;
+            float x,z,depth;
+            if(!cam.projectWorldToNdc(at,x,z,depth)||std::abs(x)>.94f||std::abs(z)>.8f)continue;
+            Vector2 p{(x+1)*m_width/2,(1-z)*m_height/2};
+            const char* name=s.name.empty()?"Selected":s.name.c_str();
+            float w=std::min(190.f*u,static_cast<float>(std::strlen(name))*9*u+16*u);
+            if(armed && p.y+2*u>y+40*u && p.y-22*u<y+105*u) continue;
+            const auto diaryCount=std::min<std::size_t>(3,m_habitat.logSize());
+            if(!armed&&diaryCount>0&&p.x-w/2<12*u+std::min(m_width-24*u,860*u)&&
+               p.y+2*u>y+76*u&&p.y-22*u<y+(102+42*static_cast<float>(diaryCount))*u) continue;
+            box(p.x-w/2,p.y-22*u,w,24*u);
+            text({p.x-w/2+6*u,p.y-5*u},15*u/m_u,m_gallerySelected==i?kLand:kWhite,name);
+        }
+        // A bounded session diary: actual predation only, no invented casualties.
+        if(!armed&&m_habitat.logSize()>0) {
+            const float top=y+76*u, width=std::min(m_width-24*u,860*u);
+            const auto count=std::min<std::size_t>(3,m_habitat.logSize());
+            box(12*u,top,width,(26+42*static_cast<float>(count))*u);
+            text({24*u,top+19*u},16*u/m_u,kLand,"Terrarium gossip");
+            for(std::size_t i=0;i<count;++i) {
+                const auto& meal=m_habitat.latestMeal(i);
+                const auto headline=ot::TerrariumHabitat::headline(meal);
+                const float line=top+(42+42*static_cast<float>(i))*u;
+                const float size=std::min(16*u,(width-24*u)/(.63f*static_cast<float>(std::strlen(headline.data())+1)));
+                text({24*u,line},size/m_u,kWhite,"%s",headline.data());
+                text({24*u,line+17*u},13*u/m_u,kDim,"Gen %d | Grazer, allegedly | Specimen #%llu",meal.prey.generation,static_cast<unsigned long long>(meal.prey.collectionId));
+            }
+        }
+        const float bottom=m_height-16*u;
+        if(m_gallerySelected&&*m_gallerySelected<m_terrarium.size()) {
+            const auto& s=m_terrarium.at(*m_gallerySelected);
+            box(12*u,bottom-62*u,m_width-24*u,65*u);
+            text({24*u,bottom-34*u},20*u/m_u,kWhite,"%s | Specimen #%llu | Gen %d | %s",s.name.empty()?"Unnamed":s.name.c_str(),static_cast<unsigned long long>(s.collectionId),s.critter.generation,s.wet?"Water":"Land");
+            text({24*u,bottom-10*u},15*u/m_u,kDim,"Drag: rotate | Right drag / Pan: move | Pinch / wheel: zoom");
+        }
+    }
     void drawTerrariumToolbar() {
         using ot::Tool;
-        const float u = ot::toolScale(m_width, m_height);
-        const bool armed = m_releaseConfirmUntil > m_time;
-        const char* labels[] = {"Back to world", "Previous", "Next", armed ? "Remove?" : "Remove",
-                                isFullscreen() ? "Window" : "Fullscreen"};
-        for (std::size_t i = 0; i < ot::kGalleryTools.size(); ++i) {
-            const auto tool = ot::kGalleryTools[i];
-            const auto r = ot::toolRect(tool, m_width, m_height, true);
-            const bool enabled = (tool != Tool::PreviousPage || m_galleryPage > 0) &&
-                                 (tool != Tool::NextPage || m_galleryPage + 1 < galleryPages()) &&
-                                 (tool != Tool::Release || m_gallerySelected.has_value());
-            box(r.x, r.y, r.w, r.h);
-            const float size = std::min(24.0f * u, r.w / (0.63f * static_cast<float>(std::strlen(labels[i]) + 1)));
-            const auto color = enabled ? (tool == Tool::Release && armed ? kHunter : kWhite) : kDim;
-            text({r.x + (r.w - size * 0.60f * std::strlen(labels[i])) * 0.5f,
-                  r.y + r.h * 0.5f + size * 0.35f}, size / m_u, color, labels[i]);
+        const float u=ot::toolScale(m_width,m_height);
+        for(const auto tool:ot::galleryTools(inHabitat())) {
+            const auto r=ot::toolRect(tool,m_width,m_height,true,inHabitat());
+            const char* label=""; bool enabled=true; auto color=kWhite;
+            switch(tool) {
+            case Tool::Terrarium: label=m_renaming?"Cancel":"Back to world";break;
+            case Tool::PreviousPage: label="Previous";enabled=m_galleryPage>0;break;
+            case Tool::NextPage: label="Next";enabled=m_galleryPage+1<galleryPages();break;
+            case Tool::Rename: label=m_renaming?"Save name":"Rename";enabled=m_gallerySelected.has_value();break;
+            case Tool::Release: label=m_releaseConfirmUntil>m_time?"Remove?":"Remove";enabled=m_gallerySelected.has_value();break;
+            case Tool::Habitat: label=inHabitat()?"Collection":"3D habitat";enabled=m_has3d&&m_view.hasHabitat();break;
+            case Tool::Chaos: label=m_habitat.chaos()?"Friendly Fire ON":m_friendlyConfirmUntil>m_time?"Confirm fire":"Friendly Fire OFF";color=m_habitat.chaos()||m_friendlyConfirmUntil>m_time?kHunter:kLand;break;
+            case Tool::Flare: label=m_habitat.flares()?"Abrams Approved":"Flares: OFF";enabled=m_view.hasFlares();break;
+            case Tool::HabitatOrbit:label=m_autoOrbit?"Cinema Drift ON":"Cinema Drift";break;
+            case Tool::HabitatPan:label=m_habitatPan?"Pan: on":"Pan: off";break;
+            case Tool::AddLight:label="+ Light";enabled=m_habitat.lights()<ot::TerrariumHabitat::kMaxLights;break;
+            case Tool::RemoveLight:label="- Light";enabled=m_habitat.lights()>0;break;
+            case Tool::LightColor:label="Light color";if(m_habitat.lights()){auto c=m_habitat.light(m_habitat.lights()-1);color={static_cast<std::uint8_t>(255*c.r),static_cast<std::uint8_t>(255*c.g),static_cast<std::uint8_t>(255*c.b)};}break;
+            case Tool::Fullscreen:label=isFullscreen()?"Window":"Fullscreen";break;
+            default:break;
+            }
+            if(m_renaming&&tool!=Tool::Rename&&tool!=Tool::Terrarium)enabled=false;
+            box(r.x,r.y,r.w,r.h);
+            const float size=std::min(24.f*u,r.w/(.63f*static_cast<float>(std::strlen(label)+1)));
+            text({r.x+(r.w-size*.60f*std::strlen(label))*.5f,r.y+r.h*.5f+size*.35f},size/m_u,enabled?color:kDim,label);
         }
     }
 
@@ -529,7 +801,8 @@ private:
             b.fillRect(a, z, specimen.wet ? te::Color{10, 34, 49} : te::Color{27, 38, 29});
             b.drawRect(a, z, (selected ? 3.0f : 1.0f)*u, selected ? kWhite : tint);
             b.fillRect(a, {r.x+4*u, z.y}, tint);
-            label({r.x + 14*u, r.y + 28*u}, 19, kWhite, "Specimen #%llu", static_cast<unsigned long long>(specimen.collectionId));
+            if(specimen.name.empty()) label({r.x + 14*u, r.y + 28*u}, 19, kWhite, "Specimen #%llu", static_cast<unsigned long long>(specimen.collectionId));
+            else label({r.x + 14*u, r.y + 28*u}, 17, kWhite, "%s",specimen.name.c_str());
             label({r.x + r.w - 115*u, r.y + 28*u}, 16, kDim, "Gen %d", c.generation);
 
             // A protected animated specimen, not a second ecosystem. Small
@@ -577,9 +850,22 @@ private:
         }
     }
 
+    void drawHudButton() {
+        const auto r = ot::hudRect(m_width, m_height);
+        const char* label = m_hudHidden ? "Show HUD" : "Hide HUD";
+        const float size = std::min(23.0f * ot::toolScale(m_width,m_height), r.w / 6.5f);
+        box(r.x,r.y,r.w,r.h);
+        text({r.x+(r.w-size*0.60f*std::strlen(label))*0.5f,
+              r.y+r.h*0.5f+size*0.35f},size/m_u,kWhite,label);
+    }
+
     void drawToolbar() {
         using ot::Tool;
         const float u = ot::toolScale(m_width, m_height);
+        const int selectedIndex = m_world.find(m_selected);
+        const bool collected = m_lineUp.empty() &&
+            ((selectedIndex >= 0 && m_terrarium.find(m_seed, m_world.critters()[static_cast<std::size_t>(selectedIndex)]).has_value()) ||
+             (m_selected && m_selected == m_collectedId && m_time < m_collectedUntil));
         char speed[24], favoriteA[32], favoriteB[32], terrarium[32];
         std::snprintf(terrarium, sizeof terrarium, "Terrarium: %zu", m_terrarium.size());
         const auto label = [&](char* out, std::size_t size, std::size_t slot) {
@@ -592,7 +878,7 @@ private:
         const char* labels[ot::kWorldToolCount] = {m_paused ? "Resume" : "Pause", speed,
             m_has3d ? (m_3d ? "2D view" : "3D view") : "2D only", m_touchOrbit && m_3d ? "Orbit: on" : "Orbit: off",
             m_follow ? "Following" : "Follow", "Find critter", "Panel", m_lineUp.empty() ? "Line-up" : "World",
-            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off", favoriteA, favoriteB, "Breed pair", "Collect", terrarium};
+            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off", favoriteA, favoriteB, "Breed pair", collected ? "[x] Collected!" : "Collect", terrarium};
         for (int i = 0; i < ot::kWorldToolCount; ++i) {
             const auto tool = static_cast<Tool>(i);
             const auto r = ot::toolRect(tool, m_width, m_height);
@@ -600,12 +886,13 @@ private:
             const bool enabled = ((tool != Tool::View && tool != Tool::LineUp) || m_has3d) &&
                                  (tool != Tool::Orbit || m_3d) && ((tool != Tool::Feed && tool != Tool::Breed && tool != Tool::Collect && favorite < 0) || m_lineUp.empty()) &&
                                  (tool != Tool::Breed || m_favorites.ready()) &&
-                                 (tool != Tool::Collect || m_world.find(m_selected) >= 0);
+                                 (tool != Tool::Collect || selectedIndex >= 0 || collected);
             box(r.x, r.y, r.w, r.h);
             if (tool == Tool::Feed && m_feeding) m_vectors->drawRect({r.x, r.y}, {r.x + r.w, r.y + r.h}, 2.0f, {255,195,65});
             if (favorite >= 0 && m_favorites.get(static_cast<std::size_t>(favorite)))
                 m_vectors->drawRect({r.x, r.y}, {r.x + r.w, r.y + r.h}, 2.0f, kFavoriteColors[favorite]);
-            const auto color = enabled ? (favorite >= 0 ? kFavoriteColors[favorite] : kWhite) : kDim;
+            if (tool == Tool::Collect && collected) m_vectors->drawRect({r.x,r.y}, {r.x+r.w,r.y+r.h}, 2.0f, kLand);
+            const auto color = enabled ? (tool == Tool::Collect && collected ? kLand : (favorite >= 0 ? kFavoriteColors[favorite] : kWhite)) : kDim;
             const float size = std::min(24.0f * u, r.w / (0.63f * static_cast<float>(std::strlen(labels[i]) + 1)));
             text({r.x + (r.w - size * 0.60f * std::strlen(labels[i])) * 0.5f,
                   r.y + r.h * 0.5f + size * 0.35f}, size / m_u, color, labels[i]);
@@ -613,7 +900,7 @@ private:
     }
 
     struct Text {
-        char chars[160];
+        char chars[ot::TerrariumHabitat::kHeadlineBytes];
         Vector2 pos; // baseline, pixels
         float size;
         te::Color color;
@@ -624,6 +911,14 @@ private:
     void newWorld(std::uint64_t seed) {
         m_seed = seed ? seed : (std::random_device{}() % 100000u) + 1u;
         m_world.reset(m_seed);
+        m_collectedId = 0;
+        m_minGround = m_maxGround = 0;
+        const auto& terrain = m_world.terrain();
+        for (int y = 0; y <= ot::Terrain::kRows; ++y) for (int x = 0; x <= ot::Terrain::kColumns; ++x) {
+            const float h = terrain.corner(x,y);
+            m_minGround = std::min(m_minGround, h*90);
+            m_maxGround = std::max(m_maxGround, h*70);
+        }
         m_favorites.clear();
         m_favoriteMessageUntil = 0;
         m_ground.build(m_world.terrain());
@@ -725,6 +1020,10 @@ private:
     }
 
     // Drag to move, right drag to turn, wheel to come closer, click to pick.
+    void constrainCamera() {
+        m_orbit = ot::constrainWorldOrbit(m_orbit, m_width/m_height, m_world.terrain(), m_minGround, m_maxGround);
+    }
+
     void look3d() {
         using te::Input;
         using te::MouseButton;
@@ -760,8 +1059,9 @@ private:
         m_dragging = turning || dragging;
         m_lastMouse = mouse;
 
+        constrainCamera();
         const bool picked = m_navigation.pick || (!m_suppressMouse && m_mouseClickValid && Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f);
-        if (picked && m_lineUp.empty()) {
+        if (picked && !m_hudHidden && m_lineUp.empty()) {
             const Vector2 point = m_navigation.pick ? m_navigation.pickAt : mouse;
             const auto& camera = m_view.aim(m_orbit, m_width / m_height);
             if (m_feeding) feed3D(point, camera);
@@ -789,12 +1089,11 @@ private:
             std::fprintf(stderr, "Invalid camera state; resetting the view.\n");
             resetCamera();
         }
-        m_orbit.x = std::clamp(m_orbit.x, 0.0f, ot::kWorldWidth);
-        m_orbit.z = std::clamp(m_orbit.z, 0.0f, ot::kWorldHeight);
+        constrainCamera();
     }
 
     [[nodiscard]] float viewScale() const {
-        return std::min(m_width / ot::kWorldWidth, m_height / ot::kWorldHeight) * m_zoom;
+        return std::max(m_width / ot::kWorldWidth, m_height / ot::kWorldHeight) * m_zoom;
     }
 
     void look() {
@@ -829,7 +1128,7 @@ private:
         m_dragging = drag;
         m_lastMouse = mouse;
         // A click that did not drag picks the critter under it.
-        if (m_navigation.pick || (!m_suppressMouse && m_mouseClickValid && Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f)) {
+        if (!m_hudHidden && (m_navigation.pick || (!m_suppressMouse && m_mouseClickValid && Input::isMouseButtonJustReleased(MouseButton::Left) && (mouse - m_pressed).length() <= 6.0f))) {
             const Vector2 point = m_navigation.pick ? m_navigation.pickAt : mouse;
             const Vector2 at = m_centre + (point - Vector2{m_width / 2, m_height / 2}) / viewScale();
             if (m_feeding) feedAt(ot::Vec{at.x, at.y});
@@ -883,8 +1182,8 @@ private:
             const Vector2 pos{c.pos.x + std::cos(c.heading) * ahead, c.pos.y + std::sin(c.heading) * ahead};
             ot::drawCritter(b, c, m_world.terrain().water(c.pos), ahead, kDrawScale);
             const int favorite = m_favorites.slotOf(c.id);
-            if (favorite >= 0) b.drawCircle(pos, c.radius() * kDrawScale * 2.8f, 3.0f, kFavoriteColors[favorite], 32);
-            if (c.id == m_selected) {
+            if (!m_hudHidden && favorite >= 0) b.drawCircle(pos, c.radius() * kDrawScale * 2.8f, 3.0f, kFavoriteColors[favorite], 32);
+            if (!m_hudHidden && c.id == m_selected) {
                 b.drawCircle(pos, c.radius() * kDrawScale * 2.2f, 2.0f, kWhite, 28);
                 b.drawCircle(pos, 30.0f + 190.0f * c.genes[ot::kSense], 1.0f, {235, 240, 255, 60}, 48);
             }
@@ -1073,7 +1372,7 @@ private:
     std::unique_ptr<te::PostProcessBloom> m_bloom;
     std::shared_ptr<te::SpriteFont> m_font;
     te::Camera2D m_camera;
-    std::array<Text, 96> m_texts{};
+    std::array<Text, 128> m_texts{};
     std::size_t m_textCount = 0;
     std::mt19937 m_rng{7};
     std::uniform_int_distribution<std::uint32_t> m_pick;
@@ -1083,7 +1382,16 @@ private:
     ot::Terrarium m_terrarium;
     ot::TerrariumStorage m_terrariumStorage;
     ot::TerrariumStorage::State m_storageState = ot::TerrariumStorage::State::Unavailable;
-    bool m_terrariumOpen = false, m_terrariumSaved = false;
+    ot::AquariumScreens m_screens;
+    bool m_terrariumSaved = false, m_hudHidden = false;
+    ot::TerrariumHabitat m_habitat;
+    ot::Orbit m_habitatOrbit;
+    bool m_autoOrbit=false,m_habitatPan=false;
+    float m_friendlyConfirmUntil=0;
+    bool m_renaming=false,m_renameSelectAll=false,m_renameError=false,m_webRename=false;
+    ot::SpecimenName m_renameDraft;
+    std::uint32_t m_collectedId = 0;
+    float m_collectedUntil = 0, m_minGround = 0, m_maxGround = 0;
     std::size_t m_galleryPage = 0;
     std::optional<std::size_t> m_gallerySelected;
     float m_releaseConfirmUntil = 0.0f;

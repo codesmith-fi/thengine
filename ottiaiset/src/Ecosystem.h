@@ -15,7 +15,7 @@ struct Vec {
     float x = 0.0f, y = 0.0f;
 };
 
-inline constexpr float kWorldWidth = 2560.0f, kWorldHeight = 1440.0f;
+inline constexpr float kWorldWidth = 3040.0f, kWorldHeight = 1680.0f;
 inline constexpr float kTick = 1.0f / 30.0f; // seconds of world time per step
 
 // Heights on a grid; below zero is under water.

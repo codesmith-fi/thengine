@@ -61,7 +61,38 @@ returns to the same camera and simulation; the wild world does not advance while
 gallery is open. The gallery is a protected collection, not a second breeding or
 feeding simulation.
 
-The collection survives new worlds and is saved immediately on collection/removal.
+**Hide HUD** (H) hides world panels and selection markers; use **Show HUD**,
+H or Esc to restore them. The Collect control displays **[x] Collected!** for a collected
+specimen.
+
+Select a specimen and use **Rename** (N) to give it a name (up to 24 printable Latin
+characters, including Finnish letters). Save or cancel the edit; an empty name removes it.
+Names are retained with the collection.
+
+**3D habitat** (V in the collection) brings all collected specimens into a shared,
+animated glass terrarium with land and water. Drag to rotate; right-drag or enable
+**Pan** to move; pinch or use the mouse wheel to zoom. **Cinema Drift** (O) starts a slow,
+automatic orbit and manual camera gestures stop it. Tap a creature to inspect it.
+**Collection** returns to the list. The wild simulation stays paused in either view. World, collection and habitat use
+separate engine GameStateManager states and HUD layers; each 3D scene clears color
+and depth before drawing to avoid previous-frame trails.
+
+Friendly fire is OFF by default. Enabling it requires a second, explicit confirmation.
+Hunters can then eat grazers, permanently removing them from the saved collection.
+Switching friendly fire off stops the losses; it does not restore lost specimens.
+The session-only **Terrarium gossip** diary shows the three most recent confirmed meals
+(up to eight retained), with each pet's name or specimen ID and the victim's generation.
+It survives leaving the habitat but not restarting the application. Add or remove up to four colored corner lights;
+**Light color** cycles the most recently added light through five colors. The lamps use
+the engine's dynamic cone lights and a dedicated colored terrarium flare shader (when available), with an
+optional **Abrams Approved / Flares: OFF** toggle. Lighting
+settings are retained for the session, not written to the collection file.
+
+The wild world covers 3040 × 1680 units (about 38.5% more area). Both camera modes
+constrain the visible region to the terrain; the 3D view also maintains ground clearance.
+The same seed may generate a different terrain than older builds.
+
+The collection survives new worlds and is saved immediately on collection/removal/rename.
 Native builds use the stable filename `terrarium.txt` in the game's writable preference directory
 (`codesmith/ottiaiset`); browser builds use versioned local storage for the game's
 origin (key `ottiaiset.terrarium`). Nothing is uploaded or synced to an account. Clearing site data, private
@@ -71,9 +102,10 @@ indicates that changes are session-only. An invalid or newer-schema save is not 
 
 ### Collection save compatibility
 
-The text save begins with `OTTIAISET_TERRARIUM <version>`; the current schema is **2**.
+The text save begins with `OTTIAISET_TERRARIUM <version>`; the current schema is **3**.
 Version 1 entries migrate to version 2 without changing their genes or metadata, gaining
-stable collection IDs that persist even if other specimens are removed. A version 1 file/key
+stable collection IDs that persist even if other specimens are removed. Version 3 adds
+optional UTF-8 names encoded as hex; old entries start unnamed without losing their IDs. A version 1 file/key
 at the old versioned location is retained untouched when migrated to the stable location.
 Before upgrading an old schema already at the stable location, the original bytes are saved
 to a distinct versioned backup. If backup or migration fails, the original remains intact.

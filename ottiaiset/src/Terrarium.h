@@ -8,25 +8,46 @@
 
 namespace ottiaiset {
 
+// The bundled font covers printable ASCII and Latin (including Finnish).
+// Fixed capacity keeps names safe to copy and display without allocation.
+class SpecimenName {
+public:
+    static constexpr std::size_t kMaxCharacters = 24;
+    static constexpr std::size_t kMaxBytes = 2 * kMaxCharacters;
+    [[nodiscard]] std::string_view view() const { return {m_data.data(), m_size}; }
+    [[nodiscard]] const char* c_str() const { return m_data.data(); }
+    [[nodiscard]] bool empty() const { return m_size == 0; }
+    bool assign(std::string_view name);
+    bool append(std::string_view text);
+    void popBack();
+    void clear() { m_size = 0; m_data[0] = 0; }
+private:
+    std::array<char, kMaxBytes+1> m_data{};
+    std::size_t m_size = 0;
+};
+
 struct Specimen {
     std::uint64_t seed = 0;
     Critter critter;
     double collectedAt = 0.0;
     bool wet = false;
     std::uint64_t collectionId = 0; // stable inside the collection, unlike a page index
+    SpecimenName name;
 };
 
 class Terrarium {
 public:
     static constexpr std::size_t kCapacity = 64;
     static constexpr std::size_t kMaxSaveBytes = 65536;
-    static constexpr int kSaveVersion = 2;
+    static constexpr int kSaveVersion = 3;
     enum class AddStatus { Added, Duplicate, Full, Invalid };
     struct AddResult { AddStatus status; std::size_t index = 0; };
 
     [[nodiscard]] std::size_t size() const { return m_count; }
     [[nodiscard]] const Specimen& at(std::size_t index) const { return m_specimens[index]; }
+    [[nodiscard]] std::optional<std::size_t> find(std::uint64_t seed, const Critter& critter) const;
     AddResult collect(const Specimen& specimen);
+    bool rename(std::size_t index, std::string_view name);
     bool remove(std::size_t index);
     [[nodiscard]] std::string serialize() const;
     enum class DecodeStatus { Loaded, Invalid, UnsupportedVersion };

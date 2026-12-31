@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Öttiäiset</title>
+<title>Öttiäiset - A simulation of totally irresponsible natural selection</title>
 <style>
   html, body { margin: 0; height: 100%; background: #070914; color: #96a5c8; font: 16px monospace; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
@@ -11,10 +11,24 @@
   #canvas { width: min(100vw, 177.78vh) !important; height: min(56.25vw, 100vh) !important; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
   #status { position: fixed; bottom: 12px; left: 0; right: 0; text-align: center; white-space: pre-wrap; }
   #status.error { top: 50%; bottom: auto; transform: translateY(-50%); margin: 0 auto; max-width: 36em; padding: 1em; background: #070914; color: #e1e7f5; }
+  #specimen-name-dialog { background:#101e2b; color:#e1e7f5; border:1px solid #6c8eaa; border-radius:8px; max-width: min(85vw, 430px); }
+  #specimen-name-dialog::backdrop { background:#0009; }
+  #specimen-name-dialog form { display:grid; gap:12px; }
+  #specimen-name-dialog input, #specimen-name-dialog button { font:18px monospace; background:#172a38; color:#eef5ff; border:1px solid #7796af; padding:10px; min-width:0; }
+  #specimen-name-error { color:#ffb48c; margin:0; }
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+<dialog id="specimen-name-dialog">
+  <form id="specimen-name-form">
+    <label for="specimen-name">Name your specimen</label>
+    <input id="specimen-name" maxlength="24" autocomplete="off" spellcheck="false">
+    <p id="specimen-name-error" role="status"></p>
+    <button type="submit">Save name</button>
+    <button type="button" id="specimen-name-cancel">Cancel</button>
+  </form>
+</dialog>
 <div id="status" role="status">Checking WebGPU support…</div>
 <!-- Emscripten supplies the script tag; keep it inert until the browser check passes. -->
 <template id="game-script">{{{ SCRIPT }}}</template>
@@ -55,7 +69,42 @@
     try { window.localStorage.setItem(key, value); return true; }
     catch (error) { console.warn('Could not save the terrarium.', error); return false; }
   };
+  const nameDialog = document.getElementById('specimen-name-dialog');
+  const nameInput = document.getElementById('specimen-name');
+  const nameError = document.getElementById('specimen-name-error');
+  let nameResult;
+  const closeName = (value) => {
+    nameResult = value;
+    nameDialog.close();
+    canvas.focus();
+  };
+  if (nameDialog && nameInput) {
+    document.getElementById('specimen-name-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const value = nameInput.value;
+      if (value.length > 24 || /[^\x20-\x7e\u00a0-\u017f]|\u00ad/.test(value)) {
+        nameError.textContent = 'Use up to 24 Latin characters.';
+        return;
+      }
+      closeName(value);
+    });
+    document.getElementById('specimen-name-cancel').addEventListener('click', () => closeName(null));
+    nameDialog.addEventListener('cancel', event => { event.preventDefault(); closeName(null); });
+  }
   var Module = {
+    beginSpecimenName: value => {
+      if (!nameDialog || !nameInput || !nameDialog.showModal) return false;
+      try {
+        nameResult = undefined;
+        nameInput.value = value;
+        nameError.textContent = '';
+        nameDialog.showModal();
+        nameInput.focus();
+        nameInput.select();
+        return true;
+      } catch (error) { console.warn('Name editor unavailable.', error); return false; }
+    },
+    takeSpecimenName: () => { const result = nameResult; nameResult = undefined; return result; },
     readTerrarium: () => readCollection(terrariumKey),
     readLegacyTerrarium: () => readCollection('ottiaiset.terrarium.v1'),
     writeTerrarium: (value) => writeCollection(terrariumKey, value),
