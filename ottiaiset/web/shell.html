@@ -65,7 +65,7 @@
     catch (error) { console.warn('Terrarium storage is unavailable.', error); return null; }
   };
   const writeCollection = (key, value) => {
-    if (typeof value !== 'string' || value.length > 65536) return false;
+    if (typeof value !== 'string' || value.length > 262144) return false;
     try { window.localStorage.setItem(key, value); return true; }
     catch (error) { console.warn('Could not save the terrarium.', error); return false; }
   };
@@ -109,7 +109,7 @@
     readLegacyTerrarium: () => readCollection('ottiaiset.terrarium.v1'),
     writeTerrarium: (value) => writeCollection(terrariumKey, value),
     backupTerrarium: (version, value) => {
-      if (!Number.isInteger(version) || version < 1 || typeof value !== 'string' || value.length > 65536) return false;
+      if (!Number.isInteger(version) || version < 1 || typeof value !== 'string' || value.length > 262144) return false;
       for (let attempt = 0; attempt < 8; ++attempt) {
         const key = terrariumKey + '.backup.v' + version + (attempt ? '.' + attempt : '');
         const existing = readCollection(key);

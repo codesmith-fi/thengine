@@ -61,18 +61,22 @@ private:
 };
 
 // Copying mistakes: many small ones, now and then a jump.
-inline void mutate(Genome& g, Rng& rng) {
+inline void mutate(Genome& g, Rng& rng, std::uint32_t* changed = nullptr) {
+    if (changed) *changed = 0;
     for (std::size_t i = 0; i < kGeneCount; ++i) {
+        const float before = g[i];
         if (rng.unit() < 0.004f) g[i] = rng.unit();
         else if (rng.unit() < 0.5f) g[i] += rng.normal() * 0.045f;
         g[i] = std::clamp(g[i], 0.0f, 1.0f);
+        if (changed && g[i] != before) *changed |= 1u << i;
     }
 }
 
 // Each gene from one parent or the other.
-inline Genome crossover(const Genome& a, const Genome& b, Rng& rng) {
+inline Genome crossover(const Genome& a, const Genome& b, Rng& rng, std::uint32_t* fromB = nullptr) {
     Genome child{};
     const std::uint32_t bits = rng.next();
+    if (fromB) *fromB = ~bits & ((1u << kGeneCount) - 1);
     for (std::size_t i = 0; i < kGeneCount; ++i) child[i] = (bits >> i) & 1u ? a[i] : b[i];
     return child;
 }

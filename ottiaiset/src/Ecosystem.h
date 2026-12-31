@@ -61,6 +61,8 @@ struct Critter {
     std::uint32_t parentA = 0, parentB = 0; // 0 for absent parent
     double assistedReadyAt = 0.0;
     bool assisted = false;
+    bool inheritanceKnown = false;
+    std::uint32_t fromB = 0, mutations = 0;
     int generation = 0;
     int children = 0;
     bool dead = false;
@@ -71,6 +73,19 @@ struct Critter {
     [[nodiscard]] float maxEnergy() const { return 50.0f + 60.0f * genes[kSize] * genes[kSize] + 50.0f * genes[kSize]; }
 };
 
+// Immutable birth records survive death. A fixed ring bounds memory even in
+// unattended worlds; collections copy the available two-generation tree.
+struct BirthRecord {
+    std::uint32_t id = 0, parentA = 0, parentB = 0;
+    int generation = 0;
+    Genome genes{};
+    bool inheritanceKnown = false, assisted = false;
+    std::uint32_t fromB = 0, mutations = 0;
+};
+inline BirthRecord birthRecord(const Critter& c) {
+    return {c.id,c.parentA,c.parentB,c.generation,c.genes,c.inheritanceKnown,c.assisted,c.fromB,c.mutations};
+}
+using Ancestors = std::array<BirthRecord,6>;
 struct Plant {
     Vec pos;
     float wilts = 0.0f; // world time when it dies uneaten
@@ -122,6 +137,9 @@ public:
     // Index of the critter with this id, or -1.
     [[nodiscard]] int find(std::uint32_t id) const;
     [[nodiscard]] Sample sample() const;
+    static constexpr std::size_t kBirthArchive = 32768;
+    [[nodiscard]] BirthRecord ancestor(std::uint32_t id) const;
+    [[nodiscard]] Ancestors ancestors(const Critter& c) const;
     // Oldest first.
     [[nodiscard]] std::size_t historySize() const { return m_historyCount; }
     [[nodiscard]] const Sample& history(std::size_t i) const {
@@ -155,6 +173,8 @@ private:
     std::vector<int> m_freePlants;
     Buckets m_critterGrid, m_plantGrid;
     std::vector<Sample> m_history;
+    std::vector<BirthRecord> m_archive;
+    void archive(const Critter& c);
     std::size_t m_historyStart = 0, m_historyCount = 0;
     Deaths m_deaths;
     double m_time = 0.0;

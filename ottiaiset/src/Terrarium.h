@@ -33,13 +33,14 @@ struct Specimen {
     bool wet = false;
     std::uint64_t collectionId = 0; // stable inside the collection, unlike a page index
     SpecimenName name;
+    Ancestors ancestors{};
 };
 
 class Terrarium {
 public:
     static constexpr std::size_t kCapacity = 64;
-    static constexpr std::size_t kMaxSaveBytes = 65536;
-    static constexpr int kSaveVersion = 3;
+    static constexpr std::size_t kMaxSaveBytes = 262144;
+    static constexpr int kSaveVersion = 4;
     enum class AddStatus { Added, Duplicate, Full, Invalid };
     struct AddResult { AddStatus status; std::size_t index = 0; };
 

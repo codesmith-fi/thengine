@@ -126,8 +126,16 @@ int main() {
     nav.update({&a, 1}, W, H, true, panels); release(a);
     CHECK(nav.update({&a, 1}, W, H, true, panels).pick);
 
+    for(const auto size:{Vector2{W,H},Vector2{400,800},Vector2{900,400}}) {
+        for(auto tool:kLineageTools) {
+            const auto r=toolRect(tool,size.x,size.y,true,false,true);
+            CHECK(toolAt({r.x+r.w/2,r.y+r.h/2},size.x,size.y,true,false,false,true)==tool);
+        }
+        const auto cards=lineageCards(size.x,size.y);
+        for(const auto r:cards) CHECK(r.w>0 && r.h>0 && r.x>=0 && r.x+r.w<=size.x && r.y+r.h<size.y);
+    }
     // Favorite slots use distinct controls and cannot activate on cancelled touches.
-    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB, Tool::Breed, Tool::Collect, Tool::Terrarium}) {
+    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB, Tool::Breed, Tool::Collect, Tool::Terrarium, Tool::Lineage}) {
         r = toolRect(tool, W, H);
         a = point(12, r.x + r.w / 2, r.y + r.h / 2);
         CHECK(!update({&a, 1}).tool); release(a);

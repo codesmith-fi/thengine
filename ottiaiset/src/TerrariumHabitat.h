@@ -16,11 +16,15 @@ public:
         bool wet = false, active = true;
         std::uint64_t collectionId = 0;
         SpecimenName name;
+        std::uint64_t seed = 0;
     };
     struct MealIdentity {
         std::uint64_t collectionId = 0;
         SpecimenName name;
         int generation = 0;
+        std::uint64_t seed = 0;
+        std::uint32_t critterId = 0;
+        Genome genes{};
     };
     struct MealEvent {
         MealIdentity predator, prey;
@@ -50,6 +54,16 @@ public:
     [[nodiscard]] const MealEvent& latestMeal(std::size_t i) const {
         return m_log[(m_logNext+kLogCapacity-1-i)%kLogCapacity];
     }
+    // A replay can reuse an ID with different genes; do not mark that
+    // unrelated critter as eaten. This is intentionally a session-only log.
+    [[nodiscard]] const MealIdentity* eatenAncestor(std::uint64_t seed,const BirthRecord& record) const {
+        if(!record.id)return nullptr;
+        for(std::size_t i=0;i<m_logCount;++i) {
+            const auto& prey=latestMeal(i).prey;
+            if(prey.seed==seed&&prey.critterId==record.id&&prey.genes==record.genes)return &prey;
+        }
+        return nullptr;
+    }
     static constexpr std::size_t kMaxLights = 4;
     struct Lamp { float r,g,b; };
     static constexpr std::array<Lamp,5> kColors{{{1,.79f,.48f},{.43f,.8f,1},{.8f,.45f,1},{.44f,1,.65f},{1,.35f,.45f}}};
@@ -59,7 +73,7 @@ public:
             const auto& s = collection.at(i);
             Rng rng(s.collectionId);
             auto& a = m_agents[i];
-            a = {s.critter,s.wet,true,s.collectionId,s.name};
+            a = {s.critter,s.wet,true,s.collectionId,s.name,s.seed};
             a.critter.pos = {rng.range(s.wet?-440.f:65.f,s.wet?-65.f:440.f),rng.range(-220.f,220.f)};
             a.critter.heading = rng.range(-3.14f,3.14f);
         }
@@ -136,7 +150,7 @@ public:
                 if(best<28.f*28.f) {
                     auto& victim=m_agents[prey];
                     if(m_pendingCount<m_pending.size()) {
-                        m_pending[m_pendingCount++]={{a.collectionId,a.name,c.generation},{victim.collectionId,victim.name,b.generation},0};
+                        m_pending[m_pendingCount++]={{a.collectionId,a.name,c.generation,a.seed,c.id,c.genes},{victim.collectionId,victim.name,b.generation,victim.seed,b.id,b.genes},0};
                         victim.active=false;
                     }
                 }

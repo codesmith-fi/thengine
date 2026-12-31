@@ -163,7 +163,10 @@ protected:
         readNavigation();
         if (m_navigation.tool) applyTool(*m_navigation.tool);
         if (m_renaming) return true;
-        if (Input::isKeyJustPressed(Key::T)) applyTool(ot::Tool::Terrarium);
+        if (inLineage()) {
+            if (Input::isKeyJustPressed(Key::Escape) || Input::isKeyJustPressed(Key::J)) applyTool(ot::Tool::Lineage);
+        } else if (Input::isKeyJustPressed(Key::J)) applyTool(ot::Tool::Lineage);
+        else if (Input::isKeyJustPressed(Key::T)) applyTool(ot::Tool::Terrarium);
         else if (inTerrarium()) {
             if (Input::isKeyJustPressed(Key::Escape)) applyTool(ot::Tool::Terrarium);
             else if (Input::isKeyJustPressed(Key::V)) applyTool(ot::Tool::Habitat);
@@ -202,6 +205,7 @@ protected:
 private:
     [[nodiscard]] bool inTerrarium() const { return m_screens.current()!=ot::Screen::World; }
     [[nodiscard]] bool inHabitat() const { return m_screens.current()==ot::Screen::Habitat; }
+    [[nodiscard]] bool inLineage() const { return m_screens.current()==ot::Screen::Lineage; }
     void setupScreens() {
         using ot::Screen;
         m_screens.add(Screen::World,[this](float dt){updateWorld(dt);},
@@ -210,11 +214,14 @@ private:
             [this]{getRenderer().clear(7,15,23,255);},[this]{renderHud(Screen::Collection);});
         m_screens.add(Screen::Habitat,[this](float dt){habitatInput(dt);},
             [this]{renderHabitat();},[this]{renderHud(Screen::Habitat);},[this]{
+                if (m_resumeHabitat) {m_resumeHabitat=false;return;}
                 m_habitat.reset(m_terrarium);
                 m_habitatOrbit={0,0,.65f,.85f,habitatFitDistance(),0};
                 m_autoOrbit=false;
                 m_friendlyConfirmUntil=0;
             });
+        m_screens.add(Screen::Lineage,[this](float){lineageInput();},
+            [this]{getRenderer().clear(7,15,23,255);},[this]{renderHud(Screen::Lineage);});
         m_screens.activate(Screen::World);
     }
 
@@ -274,7 +281,7 @@ private:
     void renderHabitat() {
         getRenderer().clear(7,15,23,255);
         static_cast<void>(m_view.aim(m_habitatOrbit,m_width/m_height));
-        m_view.drawHabitat(m_habitat,m_width/m_height);
+        m_view.drawHabitat(m_habitat,m_width/m_height,m_time);
     }
 
     void renderHud(ot::Screen screenMode) {
@@ -285,7 +292,8 @@ private:
         m_textCount = 0;
         m_vectors->begin(screen);
         if (screenMode!=ot::Screen::World) {
-            if(screenMode==ot::Screen::Habitat) drawHabitatText(); else drawTerrarium();
+            if(screenMode==ot::Screen::Lineage) drawLineage();
+            else if(screenMode==ot::Screen::Habitat) drawHabitatText(); else drawTerrarium();
         } else if (!m_hudHidden) {
             if (m_3d && !m_lineUp.empty()) drawLineUpText();
             else { drawStatus(); drawPanel(); drawSelected(); }
@@ -341,7 +349,7 @@ private:
         using te::MouseButton;
         const auto panels = feedBlockedPanels();
         const std::span<const ot::ToolRect> blocked = m_feeding && !inTerrarium() ? std::span<const ot::ToolRect>(panels) : std::span<const ot::ToolRect>{};
-        m_navigation = m_touch.update(Input::getTouches(), m_width, m_height, hasWindowFocus(), blocked, inTerrarium(), m_hudHidden, inHabitat());
+        m_navigation = m_touch.update(Input::getTouches(), m_width, m_height, hasWindowFocus(), blocked, inTerrarium(), m_hudHidden, inHabitat(), inLineage());
         m_suppressMouse = m_navigation.active;
         Vector2 mouse;
         Input::getMousePosition(&mouse.x, &mouse.y);
@@ -356,7 +364,7 @@ private:
         const bool panel = std::any_of(blocked.begin(), blocked.end(), [&](ot::ToolRect r) { return ot::contains(r, mouse); });
         if (Input::isMouseButtonJustPressed(MouseButton::Left)) {
             m_mouseToolbar = ot::inToolbar(mouse, m_width, m_height, inTerrarium(), m_hudHidden);
-            m_mouseTool = ot::toolAt(mouse, m_width, m_height, inTerrarium(), m_hudHidden, inHabitat());
+            m_mouseTool = ot::toolAt(mouse, m_width, m_height, inTerrarium(), m_hudHidden, inHabitat(), inLineage());
             m_mouseToolMoved = false;
             m_mouseClickValid = !m_mouseToolbar && !panel;
             m_pressed = mouse;
@@ -366,7 +374,7 @@ private:
             m_mouseToolMoved |= (mouse - m_pressed).length() > std::max(3.0f, 9.0f * ot::toolScale(m_width, m_height));
             m_suppressMouse = true;
             if (Input::isMouseButtonJustReleased(MouseButton::Left)) {
-                if (!m_mouseToolMoved && m_mouseTool && m_mouseTool == ot::toolAt(mouse, m_width, m_height, inTerrarium(), m_hudHidden, inHabitat()))
+                if (!m_mouseToolMoved && m_mouseTool && m_mouseTool == ot::toolAt(mouse, m_width, m_height, inTerrarium(), m_hudHidden, inHabitat(), inLineage()))
                     m_navigation.tool = m_mouseTool;
                 m_mouseToolbar = false;
                 m_mouseTool.reset();
@@ -398,6 +406,7 @@ private:
         case Tool::Breed: breedFavorites(); break;
         case Tool::Collect: collectSelected(); break;
         case Tool::Terrarium: toggleTerrarium(); break;
+        case Tool::Lineage: toggleLineage(); break;
         case Tool::PreviousPage: changeGalleryPage(-1); break;
         case Tool::NextPage: changeGalleryPage(1); break;
         case Tool::Release: if(!inHabitat()) releaseSpecimen(); break;
@@ -510,7 +519,7 @@ private:
         if (index < 0) { favoriteNotice("Inspect a living critter first"); return; }
         m_feeding = false;
         const auto& c = m_world.critters()[static_cast<std::size_t>(index)];
-        const auto result = m_terrarium.collect({m_seed, c, m_world.time(), m_world.terrain().water(c.pos),0,{}});
+        const auto result = m_terrarium.collect({m_seed, c, m_world.time(), m_world.terrain().water(c.pos),0,{},m_world.ancestors(c)});
         using Status = ot::Terrarium::AddStatus;
         switch (result.status) {
         case Status::Added:
@@ -562,6 +571,108 @@ private:
         m_galleryPage = std::min(m_galleryPage, galleryPages() - 1);
         m_terrariumSaved = m_terrariumStorage.save(m_terrarium);
         galleryNotice(m_terrariumSaved ? "Specimen removed" : "Specimen removed for this session; save failed");
+    }
+
+    void toggleLineage() {
+        using ot::Screen;
+        if(inLineage()) {
+            m_resumeHabitat=m_lineageReturn==Screen::Habitat;
+            m_screens.activate(m_lineageReturn);
+            return;
+        }
+        m_lineageName.clear();
+        if(inTerrarium()) {
+            if(!m_gallerySelected||*m_gallerySelected>=m_terrarium.size()) return;
+            const auto& s=m_terrarium.at(*m_gallerySelected);
+            m_lineageNodes[0]=ot::birthRecord(s.critter);
+            std::copy(s.ancestors.begin(),s.ancestors.end(),m_lineageNodes.begin()+1);
+            m_lineageName=s.name;
+            m_lineageSeed=s.seed;
+        } else {
+            const int i=m_world.find(m_selected);
+            if(i<0||!m_lineUp.empty()) return;
+            const auto& c=m_world.critters()[static_cast<std::size_t>(i)];
+            m_lineageNodes[0]=ot::birthRecord(c);
+            m_lineageSeed=m_seed;
+            const auto ancestors=m_world.ancestors(c);
+            std::copy(ancestors.begin(),ancestors.end(),m_lineageNodes.begin()+1);
+        }
+        m_lineageFocus=0;
+        m_lineageReturn=m_screens.current();
+        m_screens.activate(Screen::Lineage);
+    }
+    std::uint32_t lineageId(std::size_t i) const {
+        if(i==0) return m_lineageNodes[0].id;
+        const auto& p=m_lineageNodes[(i-1)/2];
+        return i%2?p.parentA:p.parentB;
+    }
+    void lineageInput() {
+        using te::Input;
+        Vector2 mouse;Input::getMousePosition(&mouse.x,&mouse.y);
+        if(!m_navigation.pick&&(m_suppressMouse||!m_mouseClickValid||!Input::isMouseButtonJustReleased(te::MouseButton::Left)))return;
+        const auto cards=ot::lineageCards(m_width,m_height);
+        for(std::size_t i=0;i<cards.size();++i)
+            if(ot::contains(cards[i],m_navigation.pick?m_navigation.pickAt:mouse))m_lineageFocus=i;
+    }
+    void drawLineage() {
+        const float u=ot::toolScale(m_width,m_height),top=ot::toolbarHeight(m_width,m_height,true);
+        const auto cards=ot::lineageCards(m_width,m_height);
+        const auto caption=[&](Vector2 p,float size,te::Color c,const char* fmt,auto... args){text(p,size*u/m_u,c,fmt,args...);};
+        caption({16*u,top+26*u},25,kWhite,"Family tree");
+        caption({16*u,top+48*u},16,kDim,"Select any relative to inspect their genes");
+        for(std::size_t i=1;i<cards.size();++i) {
+            const auto a=cards[(i-1)/2], b=cards[i];
+            const float xx=a.x+a.w*.5f, yy=a.y+a.h+4*u, x=b.x+b.w*.5f;
+            const auto color=lineageId(i)?(i%2?kFavoriteColors[0]:kFavoriteColors[1]):kEdge;
+            m_vectors->drawLine({xx,a.y+a.h},{xx,yy},u,color);
+            m_vectors->drawLine({xx,yy},{x,yy},u,color);
+            m_vectors->drawLine({x,yy},{x,b.y},u,color);
+        }
+        for(std::size_t i=0;i<cards.size();++i) {
+            const auto r=cards[i]; const auto& n=m_lineageNodes[i];
+            const auto id=lineageId(i);const bool selected=i==m_lineageFocus;
+            const auto tone=i==0?kLand:i%2?kFavoriteColors[0]:kFavoriteColors[1];
+            m_vectors->fillRect({r.x,r.y},{r.x+r.w,r.y+r.h},n.id?te::Color{16,30,40}:te::Color{10,19,29});
+            m_vectors->drawRect({r.x,r.y},{r.x+r.w,r.y+r.h},selected?3*u:u,selected?kWhite:n.id?tone:kEdge);
+            const float size=std::min(18.f,r.w/u/14.f);
+            caption({r.x+8*u,r.y+21*u},size,n.id?tone:kDim,i==0?"Selected critter":i<3?(i%2?"Parent A":"Parent B"):(i%2?"Grandparent A":"Grandparent B"));
+            if(n.id) {
+                if(i==0&&!m_lineageName.empty()) {
+                    const float fs=std::min(18.f,r.w/u/(.65f*(m_lineageName.view().size()+1)));
+                    caption({r.x+8*u,r.y+46*u},fs,kWhite,"%s",m_lineageName.c_str());
+                } else caption({r.x+8*u,r.y+46*u},size,kWhite,"#%u",n.id);
+                const auto* eaten=m_habitat.eatenAncestor(m_lineageSeed,n);
+                if(r.h>66*u)caption({r.x+8*u,r.y+r.h-9*u},14,eaten?kHunter:kDim,"Gen %d%s",n.generation,eaten?" | Meal logged":n.assisted?" | assisted":"");
+                if(r.w>220*u&&r.h>70*u&&(i!=0||m_lineageName.empty())) {
+                    ot::Critter c;c.genes=n.genes;c.body=ot::buildBody(c.genes);
+                    c.pos={r.x+r.w-55*u,r.y+r.h*.5f};c.heading=.15f;
+                    c.stride=m_time*3;
+                    ot::drawCritter(*m_vectors,c,c.genes[ot::kGills]>.5f,0,std::min(r.h/55.f,r.w/135.f));
+                }
+            } else if(id) caption({r.x+8*u,r.y+46*u},size,kDim,"#%u (unknown)",id);
+            else caption({r.x+8*u,r.y+46*u},size,kDim,m_lineageNodes[(i-1)/2].id?"No parent":"Unknown");
+        }
+        const float y=cards.back().y+cards.back().h+16*u;
+        const float w=m_width-32*u,h=m_height-y-12*u;
+        box(16*u,y,w,h);
+        const auto& n=m_lineageNodes[m_lineageFocus];
+        if(!n.id) {caption({28*u,y+30*u},18,kDim,"No genome recorded for this relative.");return;}
+        caption({28*u,y+25*u},20,kWhite,"Genome #%u | Generation %d",n.id,n.generation);
+        if(n.inheritanceKnown) caption({28*u,y+47*u},15,kDim,"A: #%u | B: #%u | * = mutation",n.parentA,n.parentB);
+        else caption({28*u,y+47*u},15,kDim,n.parentA||n.parentB?"Inheritance details unavailable for this snapshot":"Founder - no inherited parents");
+        const int cols=m_width>=m_height?2:1, rows=(static_cast<int>(ot::kGeneCount)+cols-1)/cols;
+        const float cw=(w-24*u)/cols, dy=(h-62*u)/rows;
+        for(std::size_t i=0;i<ot::kGeneCount;++i) {
+            const float xx=28*u+cw*(i/rows), yy=y+62*u+dy*(i%rows);
+            const bool b=(n.fromB>>i)&1, mutated=(n.mutations>>i)&1;
+            const auto color=n.inheritanceKnown?kFavoriteColors[b?1:0]:kDim;
+            const float fs=std::min({16.f,dy/u*.72f,cw/u/31.f});
+            caption({xx,yy},fs,kWhite,"%s",kEnglishGenes[i]);
+            const float bx=xx+cw*.49f,bw=cw*.24f, bh=std::max(3.f,dy*.28f);
+            m_vectors->fillRect({bx,yy-bh},{bx+bw,yy},{26,41,53});
+            m_vectors->fillRect({bx,yy-bh},{bx+bw*n.genes[i],yy},color);
+            caption({xx+cw*.76f,yy},fs,color,"%.2f %s%s",static_cast<double>(n.genes[i]),n.inheritanceKnown?(b?"B":"A"):"",n.inheritanceKnown&&mutated?"*":"");
+        }
     }
 
     void galleryInput() {
@@ -694,8 +805,13 @@ private:
             text({16*u,y+50*u},16*u/m_u,kHunter,m_galleryNotice);
         }
         const auto& cam=m_view.aim(m_habitatOrbit,m_width/m_height);
-        for(std::size_t i=0;i<m_habitat.size();++i) {
-            if(!m_habitat.at(i).active)continue;
+        // Selected label takes priority; other labels are only drawn when
+        // their screen-space rectangles do not overlap an accepted label.
+        std::array<ot::ToolRect,ot::Terrarium::kCapacity> labels{};
+        std::size_t labelCount=0;
+        for(std::size_t order=0;order<m_habitat.size()+1;++order) {
+            const std::size_t i=order==0?m_gallerySelected.value_or(m_habitat.size()):order-1;
+            if(i>=m_habitat.size()||(order!=0&&m_gallerySelected==i)||!m_habitat.at(i).active)continue;
             const auto& s=m_terrarium.at(i);
             if(s.name.empty()&&m_gallerySelected!=i) continue;
             auto at=ot::View3D::habitatPosition(m_habitat.at(i));at.y+=45;
@@ -708,8 +824,19 @@ private:
             const auto diaryCount=std::min<std::size_t>(3,m_habitat.logSize());
             if(!armed&&diaryCount>0&&p.x-w/2<12*u+std::min(m_width-24*u,860*u)&&
                p.y+2*u>y+76*u&&p.y-22*u<y+(102+42*static_cast<float>(diaryCount))*u) continue;
-            box(p.x-w/2,p.y-22*u,w,24*u);
-            text({p.x-w/2+6*u,p.y-5*u},15*u/m_u,m_gallerySelected==i?kLand:kWhite,name);
+            const bool focus=m_gallerySelected==i;
+            if(!focus && m_habitatOrbit.distance>2100) continue;
+            const ot::ToolRect r{p.x-w/2,p.y-22*u,w,24*u};
+            if(r.y<y+32*u||r.y+r.h>m_height-90*u||r.x<0||r.x+r.w>m_width)continue;
+            const bool overlaps=std::any_of(labels.begin(),labels.begin()+labelCount,[&](ot::ToolRect a){
+                return r.x<a.x+a.w+4*u && r.x+r.w+4*u>a.x && r.y<a.y+a.h+4*u && r.y+r.h+4*u>a.y;
+            });
+            if(overlaps)continue;
+            labels[labelCount++]=r;
+            m_vectors->fillRect({r.x,r.y},{r.x+r.w,r.y+r.h},focus?te::Color{8,20,29,235}:te::Color{8,20,29,175});
+            m_vectors->drawRect({r.x,r.y},{r.x+r.w,r.y+r.h},u,focus?kLand:kEdge);
+            const float size=std::min(15*u,(w-12*u)/(.62f*std::max<std::size_t>(1,std::strlen(name))));
+            text({r.x+6*u,r.y+17*u},size/m_u,focus?kLand:kDim,name);
         }
         // A bounded session diary: actual predation only, no invented casualties.
         if(!armed&&m_habitat.logSize()>0) {
@@ -737,13 +864,14 @@ private:
     void drawTerrariumToolbar() {
         using ot::Tool;
         const float u=ot::toolScale(m_width,m_height);
-        for(const auto tool:ot::galleryTools(inHabitat())) {
-            const auto r=ot::toolRect(tool,m_width,m_height,true,inHabitat());
+        for(const auto tool:ot::galleryTools(inHabitat(),inLineage())) {
+            const auto r=ot::toolRect(tool,m_width,m_height,true,inHabitat(),inLineage());
             const char* label=""; bool enabled=true; auto color=kWhite;
             switch(tool) {
             case Tool::Terrarium: label=m_renaming?"Cancel":"Back to world";break;
             case Tool::PreviousPage: label="Previous";enabled=m_galleryPage>0;break;
             case Tool::NextPage: label="Next";enabled=m_galleryPage+1<galleryPages();break;
+            case Tool::Lineage: label=inLineage()?"Back":"Family tree";enabled=inLineage()||m_gallerySelected.has_value();break;
             case Tool::Rename: label=m_renaming?"Save name":"Rename";enabled=m_gallerySelected.has_value();break;
             case Tool::Release: label=m_releaseConfirmUntil>m_time?"Remove?":"Remove";enabled=m_gallerySelected.has_value();break;
             case Tool::Habitat: label=inHabitat()?"Collection":"3D habitat";enabled=m_has3d&&m_view.hasHabitat();break;
@@ -758,7 +886,18 @@ private:
             default:break;
             }
             if(m_renaming&&tool!=Tool::Rename&&tool!=Tool::Terrarium)enabled=false;
-            box(r.x,r.y,r.w,r.h);
+            if(inHabitat()) {
+                const bool active=(tool==Tool::HabitatOrbit&&m_autoOrbit)||(tool==Tool::HabitatPan&&m_habitatPan)||(tool==Tool::Flare&&m_habitat.flares()&&m_view.hasFlares());
+                if(active) {
+                    color=tool==Tool::Flare?te::Color{210,154,255}:kWater;
+                    m_vectors->fillRect({r.x,r.y},{r.x+r.w,r.y+r.h},{16,34,48,230});
+                    m_vectors->drawRect({r.x,r.y},{r.x+r.w,r.y+r.h},2*u,color);
+                } else {
+                    box(r.x,r.y,r.w,r.h);
+                    if(tool==Tool::Terrarium||tool==Tool::Habitat||tool==Tool::Lineage)
+                        m_vectors->fillRect({r.x,r.y+r.h-3*u},{r.x+r.w,r.y+r.h}, {82,130,165,180});
+                }
+            } else box(r.x,r.y,r.w,r.h);
             const float size=std::min(24.f*u,r.w/(.63f*static_cast<float>(std::strlen(label)+1)));
             text({r.x+(r.w-size*.60f*std::strlen(label))*.5f,r.y+r.h*.5f+size*.35f},size/m_u,enabled?color:kDim,label);
         }
@@ -878,7 +1017,7 @@ private:
         const char* labels[ot::kWorldToolCount] = {m_paused ? "Resume" : "Pause", speed,
             m_has3d ? (m_3d ? "2D view" : "3D view") : "2D only", m_touchOrbit && m_3d ? "Orbit: on" : "Orbit: off",
             m_follow ? "Following" : "Follow", "Find critter", "Panel", m_lineUp.empty() ? "Line-up" : "World",
-            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off", favoriteA, favoriteB, "Breed pair", collected ? "[x] Collected!" : "Collect", terrarium};
+            "Reset view", "Deselect", "New world", isFullscreen() ? "Window" : "Fullscreen", m_feeding ? "Feed: on" : "Feed: off", favoriteA, favoriteB, "Breed pair", collected ? "[x] Collected!" : "Collect", terrarium, "Family tree"};
         for (int i = 0; i < ot::kWorldToolCount; ++i) {
             const auto tool = static_cast<Tool>(i);
             const auto r = ot::toolRect(tool, m_width, m_height);
@@ -886,7 +1025,8 @@ private:
             const bool enabled = ((tool != Tool::View && tool != Tool::LineUp) || m_has3d) &&
                                  (tool != Tool::Orbit || m_3d) && ((tool != Tool::Feed && tool != Tool::Breed && tool != Tool::Collect && favorite < 0) || m_lineUp.empty()) &&
                                  (tool != Tool::Breed || m_favorites.ready()) &&
-                                 (tool != Tool::Collect || selectedIndex >= 0 || collected);
+                                 (tool != Tool::Collect || selectedIndex >= 0 || collected) &&
+                                 (tool != Tool::Lineage || (selectedIndex >= 0 && m_lineUp.empty()));
             box(r.x, r.y, r.w, r.h);
             if (tool == Tool::Feed && m_feeding) m_vectors->drawRect({r.x, r.y}, {r.x + r.w, r.y + r.h}, 2.0f, {255,195,65});
             if (favorite >= 0 && m_favorites.get(static_cast<std::size_t>(favorite)))
@@ -1383,6 +1523,12 @@ private:
     ot::TerrariumStorage m_terrariumStorage;
     ot::TerrariumStorage::State m_storageState = ot::TerrariumStorage::State::Unavailable;
     ot::AquariumScreens m_screens;
+    ot::Screen m_lineageReturn=ot::Screen::World;
+    std::array<ot::BirthRecord,7> m_lineageNodes{};
+    ot::SpecimenName m_lineageName;
+    std::uint64_t m_lineageSeed=0;
+    std::size_t m_lineageFocus=0;
+    bool m_resumeHabitat=false;
     bool m_terrariumSaved = false, m_hudHidden = false;
     ot::TerrariumHabitat m_habitat;
     ot::Orbit m_habitatOrbit;

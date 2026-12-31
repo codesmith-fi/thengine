@@ -11,7 +11,7 @@
 
 namespace ottiaiset {
 
-enum class Screen { World, Collection, Habitat };
+enum class Screen { World, Collection, Habitat, Lineage };
 
 class ScreenHudLayer final : public thengine::GameStateLayer {
 public:

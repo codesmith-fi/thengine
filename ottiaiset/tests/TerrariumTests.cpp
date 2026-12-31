@@ -65,7 +65,7 @@ int main() {
     CHECK(c.critter.id == original.id && c.critter.genes == original.genes);
     CHECK(c.critter.parentA == 70 && c.critter.parentB == 71 && c.critter.assisted);
     CHECK(c.critter.generation == 4 && c.critter.children == 8);
-    CHECK(loaded.deserialize("OTTIAISET_TERRARIUM 4\n0\n").status == Terrarium::DecodeStatus::UnsupportedVersion);
+    CHECK(loaded.deserialize("OTTIAISET_TERRARIUM 5\n0\n").status == Terrarium::DecodeStatus::UnsupportedVersion);
     CHECK(!loaded.deserialize("OTTIAISET_TERRARIUM 1\n65\n"));
     CHECK(!loaded.deserialize(saved.substr(0, saved.size()/2)));
     CHECK(!loaded.deserialize(saved + "unexpected"));
@@ -106,6 +106,40 @@ int main() {
     SpecimenName draft;
     CHECK(draft.assign("Öä")); draft.popBack(); CHECK(draft.view()=="Ö");
     CHECK(draft.append("ttiäinen") && draft.view()=="Öttiäinen");
+    const std::string v3 = "OTTIAISET_TERRARIUM 3\n1 12\n"
+        "11 123 7 3 2 4 5 1 11.5 24.25 1 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1 0 0.1 0.2 0.3 0.4 0.5 0.6 50696572756d61746f\n";
+    CHECK(loaded.deserialize(v3).sourceVersion==3);
+    CHECK(loaded.at(0).name.view()=="Pierumato" && loaded.at(0).collectionId==11);
+    CHECK(!loaded.at(0).critter.inheritanceKnown && loaded.at(0).critter.parentA==4);
+    CHECK(loaded.at(0).ancestors[0].id==0);
+    // A full collection of two-generation trees fits the bounded save and
+    // remains intact across a world reset and serialization.
+    Terrarium pedigrees;
+    Specimen family=s;
+    family.critter.inheritanceKnown=true;
+    family.critter.fromB=1u<<kLegs;
+    family.critter.mutations=1u<<kHue;
+    for(std::size_t i=0;i<6;++i) {
+        auto& a=family.ancestors[i];
+        a.id=i<2?70+i:80+i;
+        a.genes=original.genes;
+        a.generation=i<2?3:2;
+        if(i<2) {a.parentA=82+2*i;a.parentB=83+2*i;a.inheritanceKnown=true;}
+    }
+    for(std::size_t i=0;i<Terrarium::kCapacity;++i) {
+        family.seed=10000+i;
+        CHECK(pedigrees.collect(family).status==Add::Added);
+    }
+    CHECK(pedigrees.rename(0,"Plörösuikkeli"));
+    auto familySave=pedigrees.serialize();
+    CHECK(familySave.size()<Terrarium::kMaxSaveBytes);
+    Terrarium restoredFamily;
+    CHECK(restoredFamily.deserialize(familySave));
+    CHECK(restoredFamily.serialize()==familySave && restoredFamily.at(0).name.view()=="Plörösuikkeli");
+    CHECK(restoredFamily.at(0).ancestors[5].id==85);
+    CHECK(restoredFamily.at(0).critter.fromB==(1u<<kLegs));
+    family.ancestors[0].id=999;
+    CHECK(restoredFamily.collect(family).status==Add::Invalid);
     // All habitat actions use protected copies. Friendly fire defaults off.
     TerrariumHabitat habitat;
     Terrarium pair;
@@ -128,6 +162,9 @@ int main() {
     CHECK(meal.predator.collectionId==1 && meal.prey.collectionId==2);
     CHECK(meal.predator.name.view()=="Pierumato" && meal.prey.name.view()=="Iivana Julma");
     CHECK(meal.prey.generation==prey.critter.generation);
+    CHECK(habitat.eatenAncestor(prey.seed,birthRecord(prey.critter))!=nullptr);
+    CHECK(habitat.eatenAncestor(prey.seed+1,birthRecord(prey.critter))==nullptr);
+    CHECK(habitat.eatenAncestor(prey.seed,birthRecord(hunter.critter))==nullptr);
     const auto headline=TerrariumHabitat::headline(meal);
     CHECK(std::string_view(headline.data())=="Pierumato just digested Iivana Julma and it was obviously delicious.");
     CHECK(pair.size()==1 && pair.at(0).collectionId==1 && habitat.size()==1);
@@ -218,6 +255,11 @@ int main() {
         CHECK(reader.load(restored,dir)==TerrariumStorage::State::Ready);
         CHECK(readAll(dir/"terrarium.txt.backup-v2")==v2);
         CHECK(restored.at(0).collectionId==11 && restored.at(0).name.empty());
+        CHECK(readAll(path)==restored.serialize());
+        std::ofstream(path,std::ios::trunc)<<v3;
+        CHECK(reader.load(restored,dir)==TerrariumStorage::State::Ready);
+        CHECK(readAll(dir/"terrarium.txt.backup-v3")==v3);
+        CHECK(restored.at(0).name.view()=="Pierumato" && restored.at(0).collectionId==11);
         CHECK(readAll(path)==restored.serialize());
         // A legacy filename is preserved when the new stable location is created.
         std::filesystem::remove(path);

@@ -15,8 +15,30 @@ template <class UInt> bool readUnsigned(std::istream& in, UInt& value) {
     const auto parsed = std::from_chars(token.data(), token.data() + token.size(), value);
     return parsed.ec == std::errc{} && parsed.ptr == token.data() + token.size();
 }
+constexpr std::uint32_t kGeneMask = (1u << kGeneCount) - 1;
+bool validBirth(const BirthRecord& r) {
+    return r.id && r.parentA != r.id && r.parentB != r.id && r.generation >= 0 &&
+        (!r.assisted || (r.parentA && r.parentB && r.parentA != r.parentB)) &&
+        !(r.fromB & ~kGeneMask) && !(r.mutations & ~kGeneMask) &&
+        (!r.fromB || r.parentB) &&
+        (!r.inheritanceKnown || r.parentA) &&
+        (r.inheritanceKnown || (!r.fromB && !r.mutations)) &&
+        std::all_of(r.genes.begin(),r.genes.end(),[](float x){return std::isfinite(x)&&x>=0&&x<=1;});
+}
+bool readInheritance(std::istream& in, bool& known, std::uint32_t& fromB, std::uint32_t& mutations) {
+    int k = 0;
+    if (!(in >> k) || (k != 0 && k != 1) || !readUnsigned(in,fromB) || !readUnsigned(in,mutations)) return false;
+    known = k != 0; return true;
+}
 bool valid(const Specimen& s) {
     const auto& c = s.critter;
+    if (!validBirth(birthRecord(c))) return false;
+    for (std::size_t i=0;i<s.ancestors.size();++i) {
+        const auto& r=s.ancestors[i];
+        if (!r.id) continue;
+        const auto parent=i<2?birthRecord(c):s.ancestors[(i-2)/2];
+        if (r.id != (i%2?parent.parentB:parent.parentA) || !validBirth(r)) return false;
+    }
     return c.id != 0 && !c.dead && c.generation >= 0 && c.children >= 0 &&
            c.parentA != c.id && c.parentB != c.id &&
            (!c.assisted || (c.parentA && c.parentB && c.parentA != c.parentB)) &&
@@ -97,6 +119,9 @@ Terrarium::AddResult Terrarium::collect(const Specimen& specimen) {
     snapshot.parentA = specimen.critter.parentA;
     snapshot.parentB = specimen.critter.parentB;
     snapshot.assisted = specimen.critter.assisted;
+    snapshot.inheritanceKnown = specimen.critter.inheritanceKnown;
+    snapshot.fromB = specimen.critter.fromB;
+    snapshot.mutations = specimen.critter.mutations;
     stored.critter = snapshot;
     return {AddStatus::Added, m_count++};
 }
@@ -125,6 +150,14 @@ std::string Terrarium::serialize() const {
         else {
             constexpr char hex[] = "0123456789abcdef";
             for (unsigned char ch : s.name.view()) out << hex[ch >> 4] << hex[ch & 15];
+        }
+        out << ' ' << c.inheritanceKnown << ' ' << c.fromB << ' ' << c.mutations;
+        for (const auto& a:s.ancestors) {
+            out << ' ' << a.id;
+            if (!a.id) continue;
+            out << ' ' << a.parentA << ' ' << a.parentB << ' ' << a.generation << ' ' << a.assisted
+                << ' ' << a.inheritanceKnown << ' ' << a.fromB << ' ' << a.mutations;
+            for (float g:a.genes) out << ' ' << g;
         }
         out << '\n';
     }
@@ -180,6 +213,21 @@ Terrarium::DecodeResult Terrarium::deserialize(std::string_view data) {
                     decoded[j] = static_cast<char>(a*16+b);
                 }
                 if (!s.name.assign({decoded.data(), encoded.size()/2})) return {Status::Invalid, version};
+            }
+        }
+        // V4 adds exact per-gene inheritance and up to six ancestor records.
+        // Old snapshots retain parent IDs but have no recorded gene attribution.
+        if (version >= 4) {
+            if (!readInheritance(in,c.inheritanceKnown,c.fromB,c.mutations)) return {Status::Invalid,version};
+            for (auto& a:s.ancestors) {
+                if (!readUnsigned(in,a.id)) return {Status::Invalid,version};
+                if (!a.id) continue;
+                int assisted = 0;
+                if (!readUnsigned(in,a.parentA) || !readUnsigned(in,a.parentB) ||
+                    !(in >> a.generation >> assisted) || (assisted!=0 && assisted!=1) ||
+                    !readInheritance(in,a.inheritanceKnown,a.fromB,a.mutations)) return {Status::Invalid,version};
+                a.assisted=assisted!=0;
+                for (auto& g:a.genes) if (!(in >> g)) return {Status::Invalid,version};
             }
         }
         if (version >= 2) {

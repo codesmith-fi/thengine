@@ -107,7 +107,7 @@ test('terrarium storage survives a new shell instance', async () => {
   assert.equal(first.module.writeTerrarium(save), true);
   const reopened = await startup({ gpu, storage });
   assert.equal(reopened.module.readTerrarium(), save);
-  assert.equal(reopened.module.writeTerrarium('x'.repeat(65537)), false);
+  assert.equal(reopened.module.writeTerrarium('x'.repeat(262145)), false);
   assert.equal(reopened.module.readTerrarium(), save);
 });
 test('storage denial or quota failure does not stop the shell', async () => {

@@ -43,7 +43,7 @@ public:
 
     [[nodiscard]] bool hasHabitat() const { return static_cast<bool>(m_cube); }
     [[nodiscard]] bool hasFlares() const { return static_cast<bool>(m_flare); }
-    void drawHabitat(const TerrariumHabitat& habitat, float aspect);
+    void drawHabitat(const TerrariumHabitat& habitat, float aspect,float time);
     [[nodiscard]] static thengine::Vector3 habitatPosition(const TerrariumHabitat::Agent& a);
     [[nodiscard]] static thengine::Vector3 position(const Terrain& terrain, const Critter& critter);
 
@@ -51,8 +51,8 @@ private:
     void critter(const Critter& c, Gait gait, float stride, const thengine::Matrix4x4& model);
 
     std::unique_ptr<thengine::g3d::MeshRenderer3D> m_meshes;
-    std::shared_ptr<thengine::g3d::Pipeline3D> m_skinned, m_water, m_instanced, m_flare, m_beam;
-    std::shared_ptr<thengine::g3d::Mesh3D> m_body, m_ground, m_sea, m_plant, m_floor, m_marker, m_cube, m_lamp, m_beamMesh;
+    std::shared_ptr<thengine::g3d::Pipeline3D> m_skinned, m_water, m_instanced, m_flare, m_beam, m_habitatWaterPipeline;
+    std::shared_ptr<thengine::g3d::Mesh3D> m_body, m_ground, m_sea, m_plant, m_floor, m_marker, m_cube, m_lamp, m_beamMesh, m_habitatGround, m_habitatWater;
     std::array<std::vector<thengine::g3d::MeshInstance3D>, 2> m_plants; // on land, in water
 #ifdef __EMSCRIPTEN__
     struct VisibleCritter {

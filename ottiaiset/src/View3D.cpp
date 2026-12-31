@@ -196,6 +196,65 @@ MeshData3D sheet(float width, float depth) {
     return data;
 }
 
+// A single deterministic shoreline shared by floor, water and critters.
+// The simulation's land/water movement limits leave this narrow beach clear.
+float habitatShore(float z) {
+    return 32.f*std::sin(z*.014f)+14.f*std::cos(z*.031f);
+}
+float habitatGround(float x,float z) {
+    const float d=x-habitatShore(z);
+    if(d<0) return 18.f-60.f*std::clamp(-d/115.f,0.f,1.f);
+    return 18.f+std::clamp(d/55.f,0.f,1.f)*(5.f+3.f*std::sin(x*.029f)*std::cos(z*.033f));
+}
+MeshData3D habitatTerrain(bool water) {
+    MeshData3D m;
+    constexpr int nx=48,nz=32;
+    const auto vertex=[&](Vector3 p,Vector3 n,Color c) {
+        Vertex3D v;v.position=p;v.normal=n;v.localPos=p;
+        v.r=c.r/255.f;v.g=c.g/255.f;v.b=c.b/255.f;
+        m.vertices.push_back(v);
+        return static_cast<std::uint32_t>(m.vertices.size()-1);
+    };
+    for(int j=0;j<=nz;++j) for(int i=0;i<=nx;++i) {
+        const float z=-250.f+500.f*j/nz;
+        const float shore=habitatShore(z);
+        // Keep the shoreline exactly on a grid column in the ground mesh.
+        const float x=water?-500.f+(shore+500.f)*i/nx:
+            i<=nx/2?-500.f+(shore+500.f)*i/(nx/2):shore+(500.f-shore)*(i-nx/2)/(nx/2);
+        const float d=x-shore;
+        const float y=water?18.f:habitatGround(x,z);
+        const float grain=.5f+.5f*std::sin(x*.071f+std::cos(z*.09f))*std::cos(z*.081f);
+        const auto channel=[](float v){return static_cast<std::uint8_t>(std::clamp(v,0.f,255.f));};
+        Color c{255,255,255};
+        if(!water) {
+            if(d<0) {
+                const float shallow=std::clamp(1+d/120.f,0.f,1.f);
+                c={channel(42+95*shallow+10*grain),channel(71+48*shallow+12*grain),channel(73+16*shallow)};
+            } else {
+                const float grass=std::clamp((d-12)/54.f,0.f,1.f);
+                c={channel(146-60*grass+24*grain),channel(120+4*grass+36*grain),channel(72-15*grass+15*grain)};
+            }
+        }
+        const Vector3 n=water?Vector3{0,1,0}:Vector3{habitatGround(x-1,z)-habitatGround(x+1,z),2,habitatGround(x,z-1)-habitatGround(x,z+1)}.normalized();
+        vertex({x,y,z},n,c);
+    }
+    for(int j=0;j<nz;++j)for(int i=0;i<nx;++i) {
+        const std::uint32_t a=j*(nx+1)+i,b=a+1,c=a+nx+1,d=c+1;
+        m.indices.insert(m.indices.end(),{a,c,b,b,c,d});
+    }
+    if(!water) {
+        const auto side=[&](std::uint32_t a,std::uint32_t b,Vector3 normal) {
+            const auto p=m.vertices[a].position,q=m.vertices[b].position;
+            const auto i=vertex(p,normal,{94,86,67}),j=vertex(q,normal,{94,86,67}),
+                k=vertex({p.x,-70,p.z},normal,{53,48,42}),l=vertex({q.x,-70,q.z},normal,{53,48,42});
+            m.indices.insert(m.indices.end(),{i,j,k,j,l,k,i,k,j,j,k,l});
+        };
+        for(int i=0;i<nx;++i) {side(i,i+1,{0,0,-1});side(nz*(nx+1)+i,nz*(nx+1)+i+1,{0,0,1});}
+        for(int j=0;j<nz;++j) {side(j*(nx+1),(j+1)*(nx+1),{-1,0,0});side(j*(nx+1)+nx,(j+1)*(nx+1)+nx,{1,0,0});}
+    }
+    return m;
+}
+
 std::shared_ptr<Mesh3D> upload(thengine::Renderer& r, MeshData3D data) {
     return Mesh3D::create(r, std::move(data.vertices), std::move(data.indices));
 }
@@ -219,6 +278,10 @@ bool View3D::load(thengine::Renderer& renderer) {
     options.blendMode = thengine::BlendMode::Alpha;
     options.depthWrite = false;
     m_water = m_meshes->createPipeline(plain, frag, options);
+    const auto ripple = thengine::Shader::loadFromFile(renderer, "assets/shaders/habitat_water.frag", 0, 2);
+    if (ripple) m_habitatWaterPipeline=m_meshes->createPipeline(plain,ripple,options);
+    m_habitatGround=upload(renderer,habitatTerrain(false));
+    m_habitatWater=upload(renderer,habitatTerrain(true));
     m_cube = upload(renderer, Primitives3D::createCube(1.0f));
     m_lamp = upload(renderer, Primitives3D::createCylinder(0.5f,1.0f,20,true));
     auto beamMesh=Primitives3D::createCone(1.0f,1.0f,24,false);
@@ -396,9 +459,9 @@ void View3D::draw(const Ecosystem& world, float ahead, float time, std::uint32_t
 }
 
 Vector3 View3D::habitatPosition(const TerrariumHabitat::Agent& a) {
-    return {a.critter.pos.x, a.wet ? -12.f : 20.f, a.critter.pos.y};
+    return {a.critter.pos.x, a.wet ? -12.f : habitatGround(a.critter.pos.x,a.critter.pos.y), a.critter.pos.y};
 }
-void View3D::drawHabitat(const TerrariumHabitat& habitat, float aspect) {
+void View3D::drawHabitat(const TerrariumHabitat& habitat, float aspect,float time) {
     StarLight3D sun;
     sun.position = {300,1400,600}; sun.ambientIntensity = .50f; sun.intensity=.50f;
     sun.ambientColor = {160,180,210};
@@ -417,24 +480,38 @@ void View3D::drawHabitat(const TerrariumHabitat& habitat, float aspect) {
             mat,transparent?m_water:nullptr);
     };
     solid({0,-100,0},{1000,60,520},{42,52,60});
-    solid({250,-25,0},{500,90,500},{113,125,70});
-    solid({-250,-55,0},{500,30,500},{95,104,79});
+    if(m_habitatGround) m_meshes->drawMesh(*m_habitatGround,Matrix4x4::identity());
+    else {solid({250,-25,0},{500,90,500},{113,125,70});solid({-250,-55,0},{500,30,500},{95,104,79});}
     // A rocky shoreline and scattered low-poly plants.
-    std::array<MeshInstance3D,45> scenery{};
+    std::array<MeshInstance3D,192> scenery{};
     std::size_t sceneryCount=0;
     const auto decoration=[&](Vector3 p,Vector3 scale,Color color) {
+        if(sceneryCount==scenery.size())return;
         auto& item=scenery[sceneryCount++];
         item.model=Matrix4x4::createTranslation(p.x,p.y,p.z)*Matrix4x4::createScale(scale.x,scale.y,scale.z);
         item.color=color;
     };
-    for(int i=0;i<18;++i) {
-        const float x=48+std::fmod(i*137.f,410.f), z=-205+std::fmod(i*91.f,410.f);
-        decoration({x,25,z},{13.f+i%4*4,9.f+i%3*5,15},{105,115,105});
-        if(i%2==0) {
-            decoration({x,50,z},{12,30,10},{75,145,67});
-            decoration({x+13,45,z+5},{15,15,8},{105,161,75});
-            decoration({x-13,45,z-5},{15,18,8},{64,128,60});
+    // Rocks gather along the banks and at the corners, not in a uniform grid.
+    for(int i=0;i<22;++i) {
+        const float z=-224+std::fmod(i*83.f,448.f);
+        const float x=(i%3==0)?habitatShore(z)-24.f: (i%2?465.f:habitatShore(z)+42.f);
+        const float y=habitatGround(x,z);
+        const float r=10.f+std::fmod(i*7.f,22.f);
+        decoration({x,y+r*.25f,z},{r,r*.68f,r*.85f},{103,114,106});
+        decoration({x+r*.7f,y+r*.1f,z-12},{r*.65f,r*.44f,r*.7f},{76,87,83});
+        if(i%3==0)continue;
+        for(int leaf=0;leaf<5;++leaf) {
+            const float a=leaf*2.39996f+i;
+            const float tall=25.f+std::fmod(i*7.f+leaf*11.f,29.f);
+            decoration({x+std::cos(a)*10,y+tall*.55f,z+std::sin(a)*10},
+                {5.f+leaf%2*4.f,tall,6.f},{static_cast<std::uint8_t>(55+leaf*9),static_cast<std::uint8_t>(113+leaf*9),65});
         }
+    }
+    for(int i=0;i<18;++i) {
+        const float x=110+std::fmod(i*113.f,325.f),z=-215+std::fmod(i*79.f,430.f);
+        const float y=habitatGround(x,z);
+        decoration({x,y+3,z},{12.f+i%4*3,5,9},{114,119,99});
+        if(i%3==0)decoration({x+9,y+8,z+4},{13,13,12},{69,126,56});
     }
     m_meshes->drawMeshInstanced(*m_plant,scenery.data(),static_cast<std::uint32_t>(sceneryCount),{},m_instanced);
     for(std::size_t i=0;i<habitat.size();++i) {
@@ -474,8 +551,10 @@ void View3D::drawHabitat(const TerrariumHabitat& habitat, float aspect) {
             }
         }
     }
-    Material3D water; water.baseColor={42,145,204,120}; water.specular=.7f;
-    m_meshes->drawMesh(*m_floor,Matrix4x4::createTranslation(-500,18,-250)*Matrix4x4::createScale(500,1,500),water,m_water,nullptr,0,2,nullptr,0,1,true);
+    Material3D water; water.baseColor={42,145,204,120}; water.specular=.7f;water.shininess=90;water.time=time;
+    if(m_habitatWater) m_meshes->drawMesh(*m_habitatWater,Matrix4x4::identity(),water,
+        m_habitatWaterPipeline?m_habitatWaterPipeline:m_water,nullptr,0,2,nullptr,0,1,true);
+    else m_meshes->drawMesh(*m_floor,Matrix4x4::createTranslation(-500,18,-250)*Matrix4x4::createScale(500,1,500),water,m_water,nullptr,0,2,nullptr,0,1,true);
     for(float z:{-260.f,260.f}) solid({0,0,z},{1010,175,3},{105,180,210,25},0,true);
     for(float x:{-505.f,505.f}) solid({x,0,0},{3,175,520},{105,180,210,25},0,true);
     m_meshes->end();

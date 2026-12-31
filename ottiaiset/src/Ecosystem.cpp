@@ -175,6 +175,7 @@ Ecosystem::Ecosystem() {
     m_plants.resize(kMaxPlants + kMaxFood);
     m_freePlants.reserve(kMaxPlants);
     m_history.resize(kHistory);
+    m_archive.resize(kBirthArchive);
     m_critterGrid.head.assign(kBucketColumns * kBucketRows, -1);
     m_critterGrid.next.assign(kMaxCritters, -1);
     m_plantGrid.head.assign(kBucketColumns * kBucketRows, -1);
@@ -196,6 +197,7 @@ void Ecosystem::reset(std::uint64_t seed, int founders) {
     m_time = 0.0;
     m_growth = m_sinceSample = 0.0f;
     m_nextId = 1;
+    std::fill(m_archive.begin(), m_archive.end(), BirthRecord{});
     m_births = 0;
     m_historyStart = m_historyCount = 0;
     grow(kMaxPlants / 2);
@@ -223,6 +225,7 @@ void Ecosystem::reset(std::uint64_t seed, int founders) {
         c.age = m_rng.range(0.0f, 20.0f);
         c.think = m_rng.range(0.0f, 0.3f);
         c.id = m_nextId++;
+        archive(c);
         m_critters.push_back(c);
     }
     record();
@@ -433,8 +436,9 @@ void Ecosystem::breed(std::size_t index) {
     });
 
     Critter child;
-    child.genes = mate >= 0 ? crossover(g, m_critters[static_cast<std::size_t>(mate)].genes, m_rng) : g;
-    mutate(child.genes, m_rng);
+    child.genes = mate >= 0 ? crossover(g, m_critters[static_cast<std::size_t>(mate)].genes, m_rng, &child.fromB) : g;
+    mutate(child.genes, m_rng, &child.mutations);
+    child.inheritanceKnown = true;
     child.body = buildBody(child.genes);
     const float gift = mother.energy * (0.2f + 0.4f * g[kCare]);
     mother.energy -= gift + 6.0f; // the six is the price of a birth
@@ -448,6 +452,7 @@ void Ecosystem::breed(std::size_t index) {
     child.think = m_rng.range(0.0f, 0.3f);
     ++mother.children;
     ++m_births;
+    archive(child);
     m_young.push_back(child);
 }
 
@@ -466,8 +471,9 @@ BreedResult Ecosystem::breedFavorites(std::uint32_t a, std::uint32_t b) {
     if (first.oxygen < 0.35f || second.oxygen < 0.35f) return {BreedStatus::LowOxygen};
 
     Critter child;
-    child.genes = crossover(first.genes, second.genes, m_assistedRng);
-    mutate(child.genes, m_assistedRng);
+    child.genes = crossover(first.genes, second.genes, m_assistedRng, &child.fromB);
+    mutate(child.genes, m_assistedRng, &child.mutations);
+    child.inheritanceKnown = true;
     child.body = buildBody(child.genes);
     // Each parent contributes energy; the birth itself costs another 3 each.
     const float giftA = first.energy * (0.2f + 0.15f * first.genes[kCare]);
@@ -488,10 +494,29 @@ BreedResult Ecosystem::breedFavorites(std::uint32_t a, std::uint32_t b) {
     first.assistedReadyAt = second.assistedReadyAt = m_time + kAssistedCooldown;
     ++first.children; ++second.children; ++m_births;
     // Called between simulation ticks; the vector was reserved to kMaxCritters.
+    archive(child);
     m_critters.push_back(child);
     return {BreedStatus::Success, child.id};
 }
 
+void Ecosystem::archive(const Critter& c) {
+    m_archive[c.id % kBirthArchive] = birthRecord(c);
+}
+BirthRecord Ecosystem::ancestor(std::uint32_t id) const {
+    if (!id) return {};
+    const auto& r = m_archive[id % kBirthArchive];
+    if (r.id == id) return r;
+    const int living = find(id);
+    return living >= 0 ? birthRecord(m_critters[static_cast<std::size_t>(living)]) : BirthRecord{};
+}
+Ancestors Ecosystem::ancestors(const Critter& c) const {
+    Ancestors a{};
+    a[0] = ancestor(c.parentA); a[1] = ancestor(c.parentB);
+    for (std::size_t i=0;i<2;++i) {
+        a[2+i*2] = ancestor(a[i].parentA); a[3+i*2] = ancestor(a[i].parentB);
+    }
+    return a;
+}
 void Ecosystem::step() {
     m_time += kTick;
     m_growth += kPlantsPerSecond * kTick;

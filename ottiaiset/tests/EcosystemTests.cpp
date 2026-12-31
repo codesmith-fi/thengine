@@ -133,6 +133,16 @@ int main(int argc, char** argv) {
         const auto& child = eco.critters().back();
         CHECK(child.id == result.childId && child.assisted && child.parentA == a && child.parentB == b);
         CHECK(child.genes == replay.critters().back().genes);
+        CHECK(child.inheritanceKnown && child.fromB == replay.critters().back().fromB);
+        CHECK(child.mutations == replay.critters().back().mutations);
+        const auto lineage=eco.ancestors(child);
+        CHECK(lineage[0].id==a && lineage[1].id==b);
+        CHECK(lineage[0].genes==beforeA.genes && lineage[1].genes==beforeB.genes);
+        for(std::size_t g=0;g<kGeneCount;++g) {
+            const float inherited=(child.fromB&(1u<<g))?beforeB.genes[g]:beforeA.genes[g];
+            CHECK((child.genes[g]!=inherited)==bool(child.mutations&(1u<<g)));
+        }
+        CHECK(eco.ancestor(child.id).genes==child.genes);
         CHECK(child.generation == 1 && child.age == 0);
         CHECK(child.energy > 0 && child.energy <= child.maxEnergy());
         for (float v : child.genes) CHECK(v >= 0 && v <= 1);

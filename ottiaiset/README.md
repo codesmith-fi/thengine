@@ -73,7 +73,7 @@ Names are retained with the collection.
 animated glass terrarium with land and water. Drag to rotate; right-drag or enable
 **Pan** to move; pinch or use the mouse wheel to zoom. **Cinema Drift** (O) starts a slow,
 automatic orbit and manual camera gestures stop it. Tap a creature to inspect it.
-**Collection** returns to the list. The wild simulation stays paused in either view. World, collection and habitat use
+**Collection** returns to the list. The wild simulation stays paused in either view. World, collection, habitat and family tree use
 separate engine GameStateManager states and HUD layers; each 3D scene clears color
 and depth before drawing to avoid previous-frame trails.
 
@@ -92,6 +92,22 @@ The wild world covers 3040 × 1680 units (about 38.5% more area). Both camera mo
 constrain the visible region to the terrain; the 3D view also maintains ground clearance.
 The same seed may generate a different terrain than older builds.
 
+**Family tree** (J) is available for a selected wild critter or collected specimen,
+including from the 3D habitat. Tap/click the child, a parent or a grandparent to
+inspect their genome. Each gene shows the actual source parent A/B, with an
+asterisk if mutated after inheritance. Birth records (including dead ancestors)
+are kept in a bounded 32,768-record archive in the wild world. Collection snapshots
+preserve up to two ancestral generations; unavailable information is labelled
+unknown rather than guessed. A matching ancestor from the session meal diary is
+marked "Meal logged". The simulation pauses in the tree and Back/Esc returns
+to the previous view, preserving habitat camera and friendly-fire state.
+
+The habitat uses a procedural undulating shoreline, colored terrain, rock and plant
+clusters and a dedicated lightweight water shader with animated normals, periodic
+droplet rings, depth color, shoreline foam and Fresnel-like grazing highlights.
+There is no reflection render pass or extra simulation. If the water shader is
+unavailable the habitat uses the standard translucent material.
+
 The collection survives new worlds and is saved immediately on collection/removal/rename.
 Native builds use the stable filename `terrarium.txt` in the game's writable preference directory
 (`codesmith/ottiaiset`); browser builds use versioned local storage for the game's
@@ -102,10 +118,12 @@ indicates that changes are session-only. An invalid or newer-schema save is not 
 
 ### Collection save compatibility
 
-The text save begins with `OTTIAISET_TERRARIUM <version>`; the current schema is **3**.
+The text save begins with `OTTIAISET_TERRARIUM <version>`; the current schema is **4**.
 Version 1 entries migrate to version 2 without changing their genes or metadata, gaining
 stable collection IDs that persist even if other specimens are removed. Version 3 adds
-optional UTF-8 names encoded as hex; old entries start unnamed without losing their IDs. A version 1 file/key
+optional UTF-8 names encoded as hex; old entries start unnamed without losing their IDs.
+Version 4 adds gene inheritance masks and ancestor snapshots. Versions 1–3 retain
+all existing data, including parent IDs, with unknown inheritance details. A version 1 file/key
 at the old versioned location is retained untouched when migrated to the stable location.
 Before upgrading an old schema already at the stable location, the original bytes are saved
 to a distinct versioned backup. If backup or migration fails, the original remains intact.
