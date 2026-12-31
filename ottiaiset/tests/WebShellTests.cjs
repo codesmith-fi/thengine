@@ -137,6 +137,20 @@ test('stable save key, legacy lookup and non-destructive migration backups', asy
   assert.equal(m.readLegacyTerrarium(), 'legacy');
 });
 
+test('V5 lighting save survives reload while preserving V4 backup', async () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const gpu = { requestAdapter: async () => ({}) };
+  const v4 = 'OTTIAISET_TERRARIUM 4\n0 1\n';
+  const v5 = 'OTTIAISET_TERRARIUM 5\n0 1\nLIGHTS 4 0 0 4 3 2 1\n';
+  const first = await startup({ gpu, storage });
+  assert.equal(first.module.writeTerrarium(v4), true);
+  assert.equal(first.module.backupTerrarium(4, v4), true);
+  assert.equal(first.module.writeTerrarium(v5), true);
+  const reopened = await startup({ gpu, storage });
+  assert.equal(reopened.module.readTerrarium(), v5);
+  assert.equal(values.get('ottiaiset.terrarium.backup.v4'), v4);
+});
 test('specimen name editor supports Finnish, validation, cancel and empty names', async () => {
   const r = await startup({ gpu: { requestAdapter: async () => ({}) } });
   const m = r.module, event = { preventDefault() {} };

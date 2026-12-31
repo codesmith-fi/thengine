@@ -69,6 +69,16 @@ Select a specimen and use **Rename** (N) to give it a name (up to 24 printable L
 characters, including Finnish letters). Save or cancel the edit; an empty name removes it.
 Names are retained with the collection.
 
+**Wish** (W) cycles optional breeding goals: blue with legs, reef glider, tiny
+grazer, giant hunter, or many legs. When selected, the bottom hint shows the
+exact gene thresholds, matching trait count (0–2) for the inspected creature
+and favorites A/B, best assisted offspring and successful birth attempts.
+A matching assisted birth marks the wish fulfilled and selects the newborn as
+usual, ready to collect. Natural births and failed breed commands do not count.
+The wishes do not influence genes, RNG, resources or reproduction. Progress is
+session-local per wish, retained when switching goals and reset on New world;
+cycling back to Off returns to passive observation. Collection saves are unchanged.
+
 **3D habitat** (V in the collection) brings all collected specimens into a shared,
 animated glass terrarium with land and water. Drag to rotate; right-drag or enable
 **Pan** to move; pinch or use the mouse wheel to zoom. **Cinema Drift** (O) starts a slow,
@@ -85,8 +95,13 @@ The session-only **Terrarium gossip** diary shows the three most recent confirme
 It survives leaving the habitat but not restarting the application. Add or remove up to four colored corner lights;
 **Light color** cycles the most recently added light through five colors. The lamps use
 the engine's dynamic cone lights and a dedicated colored terrarium flare shader (when available), with an
-optional **Abrams Approved / Flares: OFF** toggle. Lighting
-settings are retained for the session, not written to the collection file.
+optional **Abrams Approved / Flares: OFF** toggle. Lighting settings (lamp count, individual palette indices, next color and flares)
+are automatically saved with the collection and restored on the next launch.
+
+**Cinema Mode** (H) hides the habitat toolbar, labels, diary and inspector and starts
+a slow orbit. Drag, pan or zoom to take manual camera control. Use **Show HUD**, H or
+Esc to return, or O to resume the orbit. Cinema Mode is available only with Friendly
+Fire OFF, so a hidden warning cannot allow unexpected permanent losses.
 
 The wild world covers 3040 × 1680 units (about 38.5% more area). Both camera modes
 constrain the visible region to the terrain; the 3D view also maintains ground clearance.
@@ -118,12 +133,14 @@ indicates that changes are session-only. An invalid or newer-schema save is not 
 
 ### Collection save compatibility
 
-The text save begins with `OTTIAISET_TERRARIUM <version>`; the current schema is **4**.
+The text save begins with `OTTIAISET_TERRARIUM <version>`; the current schema is **5**.
 Version 1 entries migrate to version 2 without changing their genes or metadata, gaining
 stable collection IDs that persist even if other specimens are removed. Version 3 adds
 optional UTF-8 names encoded as hex; old entries start unnamed without losing their IDs.
 Version 4 adds gene inheritance masks and ancestor snapshots. Versions 1–3 retain
-all existing data, including parent IDs, with unknown inheritance details. A version 1 file/key
+all existing data, including parent IDs, with unknown inheritance details.
+Version 5 adds saved lighting settings; older collections receive the original
+default two lights and enabled flares. Friendly Fire is never persisted. A version 1 file/key
 at the old versioned location is retained untouched when migrated to the stable location.
 Before upgrading an old schema already at the stable location, the original bytes are saved
 to a distinct versioned backup. If backup or migration fails, the original remains intact.

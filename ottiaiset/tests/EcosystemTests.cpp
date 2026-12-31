@@ -3,6 +3,7 @@
 //   thengine_ottiaiset_tests --report SEED SECS  prints how a world develops
 #include "Ecosystem.h"
 #include "FavoritePair.h"
+#include "BreedingWishes.h"
 
 #include <chrono>
 #include <cstdio>
@@ -105,6 +106,42 @@ int main(int argc, char** argv) {
         CHECK(!pair.prune([](std::uint32_t) { return true; }));
         pair.clear();
         CHECK(pair.get(0) == 0 && pair.get(1) == 0);
+    }
+
+    // Wishes observe assisted births only; no rewards, RNG or genetic changes.
+    {
+        BreedingWishes wishes;
+        Critter child;
+        child.id=11;child.parentA=1;child.parentB=2;child.assisted=true;
+        child.genes[kHue]=.78f;child.genes[kLegs]=.10f;
+        const auto initial=child.genes;
+        CHECK(!wishes.active()&&!wishes.record(child));
+        wishes.cycle();
+        CHECK(wishes.current()==Wish::BlueLegs && wishTraits(Wish::BlueLegs,child.genes).score()==1);
+        CHECK(!wishes.record(child) && wishes.progress().births==1 && wishes.progress().best==1);
+        CHECK(!wishes.record(child) && wishes.progress().births==1);
+        CHECK(child.genes==initial);
+        child.id++;child.genes[kLegs]=.40f;child.assisted=false;
+        CHECK(!wishes.record(child) && wishes.progress().births==1);
+        child.assisted=true;
+        const auto genome=child.genes;
+        CHECK(wishes.record(child) && wishes.progress().achievedId==child.id && wishes.progress().births==2 && wishes.progress().best==2);
+        CHECK(!wishes.record(child) && child.genes==genome);
+        wishes.cycle();
+        CHECK(wishes.current()==Wish::ReefGlider && wishes.progress().births==0);
+        Genome g{};g[kFins]=.70f;g[kGills]=.70f;
+        CHECK(wishTraits(Wish::ReefGlider,g).matches());
+        g[kGills]=.69f;CHECK(!wishTraits(Wish::ReefGlider,g).matches());
+        g[kSize]=.35f;g[kDiet]=.35f;CHECK(wishTraits(Wish::TinyGrazer,g).matches());
+        g[kSize]=.70f;g[kDiet]=.70f;CHECK(wishTraits(Wish::GiantHunter,g).matches());
+        g[kLegs]=.80f;g[kLegLength]=.60f;CHECK(wishTraits(Wish::ManyLegs,g).matches());
+        g[kLegs]=.79f;CHECK(!wishTraits(Wish::ManyLegs,g).matches());
+        wishes.cycle();wishes.cycle();wishes.cycle();wishes.cycle();
+        CHECK(!wishes.active());
+        wishes.cycle();
+        CHECK(wishes.progress().achievedId==12);
+        wishes.reset();
+        CHECK(wishes.active() && wishes.progress().births==0 && !wishes.progress().achievedId);
     }
 
     // Assisted breeding is an explicit, bounded two-parent intervention.

@@ -65,7 +65,7 @@ int main() {
     CHECK(c.critter.id == original.id && c.critter.genes == original.genes);
     CHECK(c.critter.parentA == 70 && c.critter.parentB == 71 && c.critter.assisted);
     CHECK(c.critter.generation == 4 && c.critter.children == 8);
-    CHECK(loaded.deserialize("OTTIAISET_TERRARIUM 5\n0\n").status == Terrarium::DecodeStatus::UnsupportedVersion);
+    CHECK(loaded.deserialize("OTTIAISET_TERRARIUM 6\n0\n").status == Terrarium::DecodeStatus::UnsupportedVersion);
     CHECK(!loaded.deserialize("OTTIAISET_TERRARIUM 1\n65\n"));
     CHECK(!loaded.deserialize(saved.substr(0, saved.size()/2)));
     CHECK(!loaded.deserialize(saved + "unexpected"));
@@ -112,6 +112,36 @@ int main() {
     CHECK(loaded.at(0).name.view()=="Pierumato" && loaded.at(0).collectionId==11);
     CHECK(!loaded.at(0).critter.inheritanceKnown && loaded.at(0).critter.parentA==4);
     CHECK(loaded.at(0).ancestors[0].id==0);
+    // Frozen V4 fixture with a named specimen, attribution and one archived parent.
+    const std::string v4 = "OTTIAISET_TERRARIUM 4\n1 12\n"
+        "11 123 7 3 2 4 5 1 11.5 24.25 1 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1 0 0.1 0.2 0.3 0.4 0.5 0.6 50696572756d61746f 1 2 4 "
+        "4 0 0 0 0 0 0 0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1 0 0.1 0.2 0.3 0.4 0.5 0.6 0 0 0 0 0\n";
+    CHECK(loaded.deserialize(v4).sourceVersion==4);
+    CHECK(loaded.at(0).name.view()=="Pierumato" && loaded.at(0).collectionId==11);
+    CHECK(loaded.at(0).critter.inheritanceKnown && loaded.at(0).critter.fromB==2 && loaded.at(0).ancestors[0].id==4);
+    CHECK(loaded.lighting()==TerrariumLighting{});
+    TerrariumLighting custom=loaded.lighting();
+    custom.count=4;custom.colors={4,3,2,1};custom.nextColor=0;custom.flares=false;
+    CHECK(loaded.setLighting(custom));
+    CHECK(!loaded.setLighting(custom));
+    auto invalidLighting=custom;invalidLighting.colors[3]=5;
+    CHECK(!loaded.setLighting(invalidLighting));
+    const auto customSave=loaded.serialize();
+    CHECK(migratedReload.deserialize(customSave) && migratedReload.lighting()==custom);
+    CHECK(migratedReload.at(0).name.view()=="Pierumato" && migratedReload.at(0).ancestors[0].id==4);
+    for(const char* config:{"LIGHTS 5 0 1 0 1 2 3","LIGHTS 2 5 1 0 1 2 3",
+                            "LIGHTS 2 0 2 0 1 2 3","LIGHTS 2 0 1 0 1 2 5",
+                            "LIGHTS -1 0 1 0 1 2 3","LIGHTS 2 0 1 0 1"}) {
+        CHECK(!migratedReload.deserialize(std::string("OTTIAISET_TERRARIUM 5\n0 1\n")+config+"\n"));
+        CHECK(migratedReload.serialize()==customSave);
+    }
+    // Zero lights is a valid choice, including an otherwise empty collection.
+    Terrarium emptyLit;
+    auto dark=custom;dark.count=0;
+    CHECK(emptyLit.setLighting(dark));
+    Terrarium darkReload;
+    CHECK(darkReload.deserialize(emptyLit.serialize()) && darkReload.lighting()==dark && darkReload.size()==0);
+
     // A full collection of two-generation trees fits the bounded save and
     // remains intact across a world reset and serialization.
     Terrarium pedigrees;
@@ -193,6 +223,14 @@ int main() {
     habitat.cycleLight(); CHECK(habitat.light(habitat.lights()-1).r!=oldLight.r || habitat.light(habitat.lights()-1).g!=oldLight.g);
     for(int i=0;i<10;++i) habitat.removeLight();
     CHECK(habitat.lights()==0);
+    CHECK(pair.setLighting(custom));
+    habitat.reset(pair);
+    CHECK(habitat.lighting()==custom && !habitat.chaos());
+    habitat.removeLight(); habitat.cycleLight(); habitat.toggleFlares();
+    const auto editedLights=habitat.lighting();
+    CHECK(pair.setLighting(editedLights));
+    habitat.reset(pair);
+    CHECK(habitat.lighting()==editedLights && !habitat.chaos());
 
     // Every visible corner stays inside the world when zoomed, turned or panned.
     float minY=0,maxY=0;
@@ -261,6 +299,14 @@ int main() {
         CHECK(readAll(dir/"terrarium.txt.backup-v3")==v3);
         CHECK(restored.at(0).name.view()=="Pierumato" && restored.at(0).collectionId==11);
         CHECK(readAll(path)==restored.serialize());
+        std::ofstream(path,std::ios::trunc)<<v4;
+        CHECK(reader.load(restored,dir)==TerrariumStorage::State::Ready);
+        CHECK(readAll(dir/"terrarium.txt.backup-v4")==v4);
+        CHECK(restored.at(0).name.view()=="Pierumato" && restored.at(0).ancestors[0].id==4);
+        CHECK(restored.lighting()==TerrariumLighting{});
+        CHECK(restored.setLighting(custom) && reader.save(restored));
+        CHECK(reader.load(restored,dir)==TerrariumStorage::State::Ready);
+        CHECK(restored.lighting()==custom && restored.at(0).collectionId==11);
         // A legacy filename is preserved when the new stable location is created.
         std::filesystem::remove(path);
         const auto legacyPath = dir / "terrarium-v1.txt";

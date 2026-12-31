@@ -138,6 +138,9 @@ std::string Terrarium::serialize() const {
     out.imbue(std::locale::classic());
     out << kMagic << ' ' << kSaveVersion << '\n' << m_count << ' ' << m_nextId << '\n'
         << std::setprecision(std::numeric_limits<double>::max_digits10);
+    out << "LIGHTS " << m_lighting.count << ' ' << m_lighting.nextColor << ' ' << m_lighting.flares;
+    for(auto color:m_lighting.colors) out << ' ' << color;
+    out << '\n';
     for (std::size_t i = 0; i < m_count; ++i) {
         const auto& s = m_specimens[i];
         const auto& c = s.critter;
@@ -182,6 +185,19 @@ Terrarium::DecodeResult Terrarium::deserialize(std::string_view data) {
     std::uint64_t nextId = 1;
     if (version >= 2 && (!readUnsigned(in, nextId) || nextId == 0)) return {Status::Invalid, version};
     Terrarium loaded;
+    // V5 adds a bounded, validated cosmetic configuration before the specimens.
+    // V1–V4 receive the original default two lamps and enabled flares.
+    if(version>=5) {
+        std::string tag;
+        int flares=0;
+        auto& lights=loaded.m_lighting;
+        if(!(in>>tag)||tag!="LIGHTS"||!readUnsigned(in,lights.count)||
+            !readUnsigned(in,lights.nextColor)||!(in>>flares)||(flares!=0&&flares!=1))
+            return {Status::Invalid,version};
+        lights.flares=flares!=0;
+        for(auto& color:lights.colors) if(!readUnsigned(in,color)) return {Status::Invalid,version};
+        if(!lights.valid()) return {Status::Invalid,version};
+    }
     for (std::size_t i = 0; i < count; ++i) {
         Specimen s;
         auto& c = s.critter;

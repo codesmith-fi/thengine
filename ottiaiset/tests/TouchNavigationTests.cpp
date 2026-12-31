@@ -108,6 +108,33 @@ int main() {
         const auto rect=toolRect(tool,W,H,true,true);
         CHECK(toolAt({rect.x+rect.w/2,rect.y+rect.h/2},W,H,true,false,true)==tool);
     }
+    // Cinema Mode hides all toolbar hit targets, except the dedicated restore
+    // button. No invisible Friendly Fire buttons or world-pick fallthrough.
+    const auto cinema=toolRect(Tool::ToggleHud,W,H,true,true);
+    const auto fire=toolRect(Tool::Chaos,W,H,true,true);
+    const auto restoreRect=cinemaRestoreRect(W,H);
+    const Vector2 restore{restoreRect.x+restoreRect.w/2,restoreRect.y+restoreRect.h/2};
+    CHECK(toolAt({cinema.x+cinema.w/2,cinema.y+cinema.h/2},W,H,true,false,true)==Tool::ToggleHud);
+    CHECK(!toolAt({fire.x+fire.w/2,fire.y+fire.h/2},W,H,true,true,true));
+    CHECK(!inToolbar({fire.x+fire.w/2,fire.y+fire.h/2},W,H,true,true,true));
+    CHECK(toolAt(restore,W,H,true,true,true)==Tool::ToggleHud);
+    CHECK(inToolbar(restore,W,H,true,true,true));
+    auto cinemaUpdate=[&](std::span<const TouchPoint> t,bool hidden=true){
+        return nav.update(t,W,H,true,{},true,hidden,true);
+    };
+    a=point(44,restore.x,restore.y);
+    CHECK(!cinemaUpdate({&a,1}).tool); release(a);
+    auto cinemaResult=cinemaUpdate({&a,1});
+    CHECK(cinemaResult.tool==Tool::ToggleHud && !cinemaResult.pick);
+    a=point(45,restore.x,restore.y);
+    cinemaUpdate({&a,1});release(a);a.canceled=true;
+    CHECK(!cinemaUpdate({&a,1}).tool);
+    a=point(46,600,400);cinemaUpdate({&a,1});move(a,700,400);
+    CHECK(cinemaUpdate({&a,1}).drag.x>90);
+    release(a);CHECK(!cinemaUpdate({&a,1}).tool);
+    a=point(47,fire.x+fire.w/2,fire.y+fire.h/2);
+    cinemaUpdate({&a,1},false);release(a);
+    CHECK(!cinemaUpdate({&a,1}).tool); // no held contact through a mode switch
     for (int i = 0; i < kWorldToolCount; ++i) {
         r = toolRect(static_cast<Tool>(i), W, H);
         CHECK(r.y + r.h <= toolbarHeight(W, H));
@@ -135,7 +162,7 @@ int main() {
         for(const auto r:cards) CHECK(r.w>0 && r.h>0 && r.x>=0 && r.x+r.w<=size.x && r.y+r.h<size.y);
     }
     // Favorite slots use distinct controls and cannot activate on cancelled touches.
-    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB, Tool::Breed, Tool::Collect, Tool::Terrarium, Tool::Lineage}) {
+    for (auto tool : {Tool::FavoriteA, Tool::FavoriteB, Tool::Breed, Tool::Collect, Tool::Terrarium, Tool::Lineage, Tool::Wish}) {
         r = toolRect(tool, W, H);
         a = point(12, r.x + r.w / 2, r.y + r.h / 2);
         CHECK(!update({&a, 1}).tool); release(a);

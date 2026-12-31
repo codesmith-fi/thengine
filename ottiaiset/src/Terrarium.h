@@ -36,11 +36,25 @@ struct Specimen {
     Ancestors ancestors{};
 };
 
+// Persistent cosmetic settings. Friendly fire and camera state are deliberately
+// not saved; every fresh habitat begins in protected observation mode.
+struct TerrariumLighting {
+    static constexpr std::size_t kMaxLights=4, kColorCount=5;
+    std::size_t count=2, nextColor=2;
+    std::array<std::size_t,kMaxLights> colors{0,1,2,3};
+    bool flares=true;
+    [[nodiscard]] bool valid() const {
+        return count<=kMaxLights && nextColor<kColorCount &&
+            std::all_of(colors.begin(),colors.end(),[](std::size_t c){return c<kColorCount;});
+    }
+    bool operator==(const TerrariumLighting&) const = default;
+};
+
 class Terrarium {
 public:
     static constexpr std::size_t kCapacity = 64;
     static constexpr std::size_t kMaxSaveBytes = 262144;
-    static constexpr int kSaveVersion = 4;
+    static constexpr int kSaveVersion = 5;
     enum class AddStatus { Added, Duplicate, Full, Invalid };
     struct AddResult { AddStatus status; std::size_t index = 0; };
 
@@ -50,6 +64,11 @@ public:
     AddResult collect(const Specimen& specimen);
     bool rename(std::size_t index, std::string_view name);
     bool remove(std::size_t index);
+    [[nodiscard]] const TerrariumLighting& lighting() const { return m_lighting; }
+    bool setLighting(const TerrariumLighting& lighting) {
+        if(!lighting.valid() || lighting==m_lighting) return false;
+        m_lighting=lighting; return true;
+    }
     [[nodiscard]] std::string serialize() const;
     enum class DecodeStatus { Loaded, Invalid, UnsupportedVersion };
     struct DecodeResult {
@@ -65,6 +84,7 @@ private:
     std::array<Specimen, kCapacity> m_specimens{};
     std::size_t m_count = 0;
     std::uint64_t m_nextId = 1;
+    TerrariumLighting m_lighting;
 };
 
 } // namespace ottiaiset

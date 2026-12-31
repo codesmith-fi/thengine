@@ -64,10 +64,11 @@ public:
         }
         return nullptr;
     }
-    static constexpr std::size_t kMaxLights = 4;
+    static constexpr std::size_t kMaxLights = TerrariumLighting::kMaxLights;
     struct Lamp { float r,g,b; };
-    static constexpr std::array<Lamp,5> kColors{{{1,.79f,.48f},{.43f,.8f,1},{.8f,.45f,1},{.44f,1,.65f},{1,.35f,.45f}}};
+    static constexpr std::array<Lamp,TerrariumLighting::kColorCount> kColors{{{1,.79f,.48f},{.43f,.8f,1},{.8f,.45f,1},{.44f,1,.65f},{1,.35f,.45f}}};
     void reset(const Terrarium& collection) {
+        m_lighting=collection.lighting();
         m_count = collection.size(); m_chaos = false; m_time = 0; m_pendingCount = 0;
         for (std::size_t i=0;i<m_count;++i) {
             const auto& s = collection.at(i);
@@ -112,16 +113,18 @@ public:
     [[nodiscard]] std::size_t active() const {
         return std::count_if(m_agents.begin(),m_agents.begin()+m_count,[](const Agent& a){return a.active;});
     }
-    [[nodiscard]] std::size_t lights() const { return m_lights; }
-    [[nodiscard]] Lamp light(std::size_t i) const { return kColors[m_colors[i]]; }
-    void addLight() { if (m_lights<kMaxLights) { m_colors[m_lights]=m_nextColor; ++m_lights; } }
-    void removeLight() { if (m_lights) --m_lights; }
+    [[nodiscard]] std::size_t lights() const { return m_lighting.count; }
+    [[nodiscard]] Lamp light(std::size_t i) const { return kColors[m_lighting.colors[i]]; }
+    void addLight() { if (m_lighting.count<kMaxLights) { m_lighting.colors[m_lighting.count]=m_lighting.nextColor; ++m_lighting.count; } }
+    void removeLight() { if (m_lighting.count) --m_lighting.count; }
     void cycleLight() {
-        m_nextColor=(m_lights?m_colors[m_lights-1]+1:m_nextColor+1)%kColors.size();
-        if (m_lights) m_colors[m_lights-1]=m_nextColor;
+        auto& l=m_lighting;
+        l.nextColor=(l.count?l.colors[l.count-1]+1:l.nextColor+1)%kColors.size();
+        if (l.count) l.colors[l.count-1]=l.nextColor;
     }
-    [[nodiscard]] bool flares() const { return m_flares; }
-    void toggleFlares() { m_flares = !m_flares; }
+    [[nodiscard]] bool flares() const { return m_lighting.flares; }
+    void toggleFlares() { m_lighting.flares = !m_lighting.flares; }
+    [[nodiscard]] const TerrariumLighting& lighting() const { return m_lighting; }
     void step(float dt) {
         dt=std::clamp(dt,0.f,.05f); m_time+=dt;
         for (std::size_t i=0;i<m_count;++i) {
@@ -170,9 +173,9 @@ private:
     std::array<MealEvent,kLogCapacity> m_log{};
     std::size_t m_pendingCount=0,m_logCount=0,m_logNext=0;
     std::uint64_t m_mealSequence=0;
-    std::array<std::size_t,kMaxLights> m_colors{0,1,2,3};
-    std::size_t m_count=0,m_lights=2,m_nextColor=2;
+    TerrariumLighting m_lighting;
+    std::size_t m_count=0;
     float m_time=0;
-    bool m_chaos=false,m_flares=true;
+    bool m_chaos=false;
 };
 }

@@ -15,12 +15,12 @@
 namespace ottiaiset {
 using thengine::Vector2;
 enum class Tool { Pause, Speed, View, Orbit, Follow, Pick, Panel, LineUp, Home, Clear, NewWorld, Fullscreen,
-                  Feed, FavoriteA, FavoriteB, Breed, Collect, Terrarium, Lineage, PreviousPage, NextPage, Release, ToggleHud, Rename, Habitat, Chaos, AddLight, RemoveLight, LightColor, HabitatOrbit, HabitatPan, Flare, Count };
+                  Feed, FavoriteA, FavoriteB, Breed, Collect, Terrarium, Lineage, Wish, PreviousPage, NextPage, Release, ToggleHud, Rename, Habitat, Chaos, AddLight, RemoveLight, LightColor, HabitatOrbit, HabitatPan, Flare, Count };
 struct ToolRect { float x, y, w, h; };
-inline constexpr int kWorldToolCount = static_cast<int>(Tool::Lineage) + 1;
+inline constexpr int kWorldToolCount = static_cast<int>(Tool::Wish) + 1;
 inline constexpr int kToolCount = static_cast<int>(Tool::Count);
 inline constexpr std::array kGalleryTools{Tool::Terrarium, Tool::PreviousPage, Tool::NextPage, Tool::Rename, Tool::Release, Tool::Habitat, Tool::Lineage, Tool::Fullscreen};
-inline constexpr std::array kHabitatTools{Tool::Terrarium, Tool::Habitat, Tool::Lineage, Tool::Chaos, Tool::HabitatOrbit, Tool::HabitatPan, Tool::AddLight, Tool::RemoveLight, Tool::LightColor, Tool::Flare, Tool::Fullscreen};
+inline constexpr std::array kHabitatTools{Tool::Terrarium, Tool::Habitat, Tool::Lineage, Tool::Chaos, Tool::HabitatOrbit, Tool::HabitatPan, Tool::AddLight, Tool::RemoveLight, Tool::LightColor, Tool::Flare, Tool::ToggleHud, Tool::Fullscreen};
 inline constexpr std::array kLineageTools{Tool::Lineage, Tool::Fullscreen};
 inline float toolScale(float w, float h) { return std::min(w / 1200.0f, h / 900.0f); }
 inline float toolbarHeight(float w, float h, bool gallery = false) { return (gallery ? 80 : 144) * toolScale(w, h); }
@@ -29,6 +29,12 @@ inline ToolRect hudRect(float w, float h) {
     const float gap = 12*u, bh = std::min(h*0.25f, std::max(36.0f, 52*u));
     const float bw = std::min(w-2*gap, std::max(105.0f, 154*u));
     return {w - bw - gap, h - bh - std::max(12.0f, 44*u), bw, bh};
+}
+// Keep the only hidden-HUD exit away from mobile Chrome's bottom fullscreen hint.
+inline ToolRect cinemaRestoreRect(float w,float h) {
+    auto r=hudRect(w,h);
+    r.y=12*toolScale(w,h);
+    return r;
 }
 inline std::span<const Tool> galleryTools(bool habitat, bool lineage = false) {
     if (lineage) return kLineageTools;
@@ -53,6 +59,7 @@ inline bool contains(ToolRect r, Vector2 p) {
 }
 inline std::optional<Tool> toolAt(Vector2 p, float w, float h, bool gallery = false, bool hudHidden = false, bool habitat = false, bool lineage = false) {
     if (gallery) {
+        if(habitat&&hudHidden) return contains(cinemaRestoreRect(w,h),p)?std::optional<Tool>{Tool::ToggleHud}:std::nullopt;
         for (auto tool : galleryTools(habitat, lineage)) if (contains(toolRect(tool, w, h, true, habitat, lineage), p)) return tool;
     } else {
         if (contains(hudRect(w,h), p)) return Tool::ToggleHud;
@@ -64,7 +71,8 @@ inline std::optional<Tool> toolAt(Vector2 p, float w, float h, bool gallery = fa
     }
     return {};
 }
-inline bool inToolbar(Vector2 p, float w, float h, bool gallery = false, bool hudHidden = false) {
+inline bool inToolbar(Vector2 p, float w, float h, bool gallery = false, bool hudHidden = false, bool habitat = false) {
+    if(habitat&&hudHidden)return contains(cinemaRestoreRect(w,h),p);
     if (!gallery && contains(hudRect(w,h), p)) return true;
     return (gallery || !hudHidden) && p.y >= 0 && p.y < toolbarHeight(w, h, gallery);
 }
@@ -141,7 +149,7 @@ public:
         if (!focused || w <= 0 || h <= 0) { reset(); return out; }
         if (w != m_width || h != m_height || gallery != m_gallery || hudHidden != m_hudHidden || habitat != m_habitat || lineage != m_lineage) { reset(); m_width = w; m_height = h; m_gallery = gallery; m_hudHidden = hudHidden; m_habitat = habitat; m_lineage = lineage; }
         const auto blocked = [&](Vector2 p) {
-            return inToolbar(p, w, h, gallery, hudHidden) || std::any_of(panels.begin(), panels.end(), [&](ToolRect r) { return contains(r, p); });
+            return inToolbar(p, w, h, gallery, hudHidden, habitat) || std::any_of(panels.begin(), panels.end(), [&](ToolRect r) { return contains(r, p); });
         };
         for (auto& c : m_contacts) { c.prev = c.pos; c.wasDown = c.down; c.seen = false; }
         const float slop = std::max(3.0f, 9.0f * toolScale(w, h));
