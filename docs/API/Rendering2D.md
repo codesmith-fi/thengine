@@ -84,6 +84,14 @@ Uniforms use std140 layout; fragment samplers are set 2, bindings 0..3;
 the UBO is set 3, binding 0. Never sample the texture currently being written.
 This is illustrative: the named shader and data are supplied by the game.
 
+[ScreenEffect.h](../../engine/include/thengine/graphics/ScreenEffect.h)
+puts a CRT tube, black and white film or green terminal look on whatever is
+drawn between `begin(look, strength)` and `end(seconds)`, with
+`PostProcessBloom` usable inside. It needs `shaders/screen_effect.frag` in the
+game's assets. The build recompiles that shader when its source changes
+(`cmake/ThengineShaders.cmake`); a game that copies the engine's assets should
+make its copy target depend on `thengine_shaders`.
+
 [PostProcessBloom.h](../../engine/include/thengine/graphics/PostProcessBloom.h)
 wraps a scene with begin/end, configurable threshold, spread, intensity and
 enable flags. It also exposes screen blur/fade, gravitational lensing,
