@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
         }
         if (!smoke) editor.initializeAudio();
         unsigned frames = 0;
-        return thengine::ui::runImGuiWindow({"thengine MiniDAW", 1440, 900, smoke}, [&] {
+        return thengine::ui::runImGuiWindow({"thengine MiniDAW", 1440, 900, smoke, true}, [&] {
             return editor.frame() && (!smoke || ++frames < 3);
         });
     } catch (const std::exception& e) {

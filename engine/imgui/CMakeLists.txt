@@ -1,7 +1,7 @@
 include(FetchContent)
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG 6d910d5487d11ca567b61c7824b0c78c569d62f0 # v1.92.5
+    GIT_TAG 3912b3d9a9c1b3f17431aebafd86d2f40ee6e59c # v1.92.5-docking
 )
 FetchContent_MakeAvailable(imgui)
 
@@ -18,6 +18,7 @@ add_library(thengine_imgui STATIC
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlgpu3.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp
     ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
 )

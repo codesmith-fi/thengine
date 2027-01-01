@@ -10,6 +10,10 @@ struct ImGuiWindowOptions {
     int width = 1280;
     int height = 800;
     bool hidden = false;
+    /// Let ImGui windows leave the main window as separate desktop windows. Needs an
+    /// SDL GPU device and a platform that can position windows (not Wayland).
+    /// Otherwise they stay inside the main window.
+    bool detachableWindows = false;
 };
 
 /** Run an ImGui application on the calling thread. Available from thengine::imgui.
