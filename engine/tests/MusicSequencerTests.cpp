@@ -32,9 +32,10 @@ MusicSequence testScore() {
   return score;
 }
 
-int risingCrossings(const std::vector<std::int16_t> &pcm, std::size_t channel) {
+int risingCrossings(const std::vector<std::int16_t> &pcm, std::size_t channel,
+                    std::size_t start = kRate / 20, std::size_t end = kRate / 4) {
   int count = 0;
-  for (std::size_t frame = kRate / 20; frame < kRate / 4; ++frame) {
+  for (std::size_t frame = start; frame < end; ++frame) {
     if (pcm[2 * (frame - 1) + channel] <= 0 && pcm[2 * frame + channel] > 0) ++count;
   }
   return count;
@@ -145,6 +146,119 @@ double energy(const std::vector<std::int16_t> &pcm, double start, double end) {
   return total;
 }
 
+void renderDualOscillators() {
+  auto score = testScore();
+  score.tracks = {{0, .35f, -1, {{0, .5, 69, 1}}}};
+  const auto legacy = renderMusicLoop(score);
+  auto &instrument = score.instruments.front();
+  auto &osc = instrument.oscillators.emplace();
+  osc.b.partial = {.ratio = 2, .gain = .3f, .waveform = MusicWaveform::Pulse, .pulseWidth = .2f};
+  instrument.partials.clear();
+  CHECK(renderMusicLoop(score) == legacy);
+  osc.bEnabled = true;
+  const auto both = renderMusicLoop(score);
+  CHECK(both != legacy);
+  osc.a.partial.waveform = MusicWaveform::Triangle;
+  CHECK(renderMusicLoop(score) != both);
+  osc.a.partial.gain = 0;
+  osc.b.partial = {};
+  const auto tuned = renderMusicLoop(score);
+  CHECK(risingCrossings(tuned, 0) == 88);
+  osc.b.detuneCents = 100;
+  CHECK(risingCrossings(renderMusicLoop(score), 0) == 93);
+  osc.b.detuneCents = 0;
+
+  osc.bEnvelope = synth::Adsr{.attack = .15f, .decay = 0, .sustain = 1, .release = .4f};
+  const auto withEnvelope = renderMusicLoop(score);
+  CHECK(energy(withEnvelope, .02, .04) < .1 * energy(tuned, .02, .04));
+  CHECK(energy(withEnvelope, .75, .85) > 0 && energy(tuned, .75, .85) == 0);
+
+  auto &note = score.tracks.front().notes.front();
+  note.beat = 1.75;
+  auto rotated = withEnvelope;
+  std::rotate(rotated.begin(), rotated.begin() + kRate / 2, rotated.end());
+  CHECK(renderMusicLoop(score) == rotated);
+  note.beat = 0;
+  note.velocity = .5f;
+  const auto fixedBlend = renderMusicLoop(score);
+  osc.bVelocityAmount = 1;
+  const auto dynamicBlend = renderMusicLoop(score);
+  const double fixedEnergy = energy(fixedBlend, .2, .4);
+  const double dynamicEnergy = energy(dynamicBlend, .2, .4);
+  CHECK(dynamicEnergy > .24 * fixedEnergy && dynamicEnergy < .26 * fixedEnergy);
+
+  osc.bVelocityAmount = 1.1f;
+  bool rejected = false;
+  try {
+    (void)renderMusicLoop(score);
+  } catch (const std::invalid_argument &) {
+    rejected = true;
+  }
+  CHECK(rejected);
+}
+
+void renderOscillatorVibrato() {
+  auto score = testScore();
+  score.tracks = {{0, .35f, -1, {{0, .5, 69, 1}}}};
+  auto &osc = score.instruments.front().oscillators.emplace();
+  const auto dry = renderMusicLoop(score);
+  osc.a.vibrato = MusicVibrato{.waveform = MusicWaveform::Pulse, .rateHz = 1};
+  CHECK(renderMusicLoop(score) == dry);
+  osc.a.vibrato->depthCents = 200;
+  const auto slowPulse = renderMusicLoop(score);
+  CHECK(risingCrossings(slowPulse, 0) > 95);
+  osc.a.vibrato->rateHz = 10;
+  const auto fastPulse = renderMusicLoop(score);
+  CHECK(risingCrossings(fastPulse, 0) < 92);
+  osc.a.vibrato->pulseWidth = .2f;
+  CHECK(renderMusicLoop(score) != fastPulse);
+
+  std::vector<std::vector<std::int16_t>> waveforms{dry, fastPulse};
+  for (const auto waveform : {MusicWaveform::Sine, MusicWaveform::Triangle,
+                              MusicWaveform::Saw, MusicWaveform::Noise}) {
+    osc.a.vibrato->waveform = waveform;
+    auto pcm = renderMusicLoop(score);
+    CHECK(std::ranges::find(waveforms, pcm) == waveforms.end());
+    CHECK(pcm == renderMusicLoop(score));
+    waveforms.push_back(std::move(pcm));
+  }
+  osc.a.partial.gain = 0;
+  osc.bEnabled = true;
+  osc.b.vibrato = osc.a.vibrato;
+  CHECK(renderMusicLoop(score) != dry);
+  osc.b.vibrato.reset();
+  CHECK(renderMusicLoop(score) == dry);
+}
+
+void renderLegatoPortamento() {
+  auto score = testScore();
+  auto &instrument = score.instruments.front();
+  instrument.envelope.release = .001f;
+  score.tracks = {{0, .35f, -1, {{0, .5, 57, 1}, {.5, .6, 69, 1}}}};
+  const auto straight = renderMusicLoop(score);
+  instrument.portamento = {.enabled = true, .seconds = .3f};
+  const auto gliding = renderMusicLoop(score);
+  CHECK(risingCrossings(gliding, 0, .55 * kRate, .65 * kRate) < 33);
+  CHECK(risingCrossings(straight, 0, .55 * kRate, .65 * kRate) == 44);
+  CHECK(risingCrossings(gliding, 0, .9 * kRate, kRate) == 44);
+  instrument.oscillators.emplace();
+  CHECK(renderMusicLoop(score) == gliding);
+
+  auto &notes = score.tracks.front().notes;
+  notes[0].beat = 1.5;
+  notes[1].beat = 0;
+  auto wrapped = gliding;
+  std::rotate(wrapped.begin(), wrapped.begin() + kRate, wrapped.end());
+  CHECK(renderMusicLoop(score) == wrapped);
+  std::swap(notes[0], notes[1]);
+  CHECK(renderMusicLoop(score) == wrapped);
+
+  notes[1].duration = .4;
+  const auto detached = renderMusicLoop(score);
+  instrument.portamento.enabled = false;
+  CHECK(renderMusicLoop(score) == detached);
+}
+
 void renderIndependentFilterEnvelope() {
   auto score = testScore();
   score.tracks = {{0, .35f, -1, {{0, .75, 69, 1}}}};
@@ -225,6 +339,9 @@ int main() {
   renderTailsAcrossLoopBoundary();
   renderOptionalEffects();
   renderPartialWaveforms();
+  renderDualOscillators();
+  renderOscillatorVibrato();
+  renderLegatoPortamento();
   renderIndependentFilterEnvelope();
   checkDeviceDrivenPlayback();
 }

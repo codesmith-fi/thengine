@@ -97,6 +97,61 @@ There is no per-frame music refill. Continue calling `AudioManager::update`
 for device recovery. `setMusicVolume` and `getMusicVolume` use a 0–100
 range on a dedicated bus. Use `stopMusic` to release the loop.
 
+### Dual-oscillator patches
+
+Set `MusicInstrument::oscillators` to select A/B synthesis in place of its
+partial list. A and B each use a `MusicPartial` for waveform, ratio, gain
+and pulse width, plus `detuneCents` from −100 to +100 for pitched waveforms.
+B is disabled by default. A uses the instrument's amplitude ADSR. When
+enabled, B shares that ADSR unless `bEnvelope` supplies its own. Both use
+the note's gate. The combined signal passes through the instrument's voice
+filter, whose cutoff uses the filter ADSR or A's ADSR as before.
+
+Note velocity scales the whole note. `bVelocityAmount` also adjusts B's
+level relative to A, using `lerp(1, velocity, bVelocityAmount)`. A value
+of 0 keeps the blend fixed. At 1, a note with velocity 0.5 has half as much
+B relative to A as a note at full velocity.
+
+Either oscillator can add independent vibrato with `MusicVibrato`. Choose
+the same five waveforms as for the oscillator, a rate from 0.01 to 30 Hz
+and a peak frequency deviation from 0 to 200 cents. Pulse vibrato also
+accepts a duty cycle. Noise vibrato holds a deterministic random pitch offset
+for one cycle at a time. Modulation restarts at each note onset and continues
+through release. Omit the setting or use zero depth to bypass it. Unpitched
+noise oscillators ignore both vibrato and fine tuning.
+
+```cpp
+#include "thengine/audio/MusicSequencer.h"
+
+using namespace thengine::audio;
+
+MusicInstrument makeDualPatch() {
+    MusicInstrument patch;
+    patch.oscillators = MusicOscillators{
+        .a = {.partial = {1, .55f, MusicWaveform::Triangle}},
+        .b = {.partial = {1, .25f, MusicWaveform::Pulse, .3f}, .detuneCents = 7,
+              .vibrato = MusicVibrato{.waveform = MusicWaveform::Triangle,
+                                      .rateHz = 5, .depthCents = 12}},
+        .bEnabled = true,
+        .bEnvelope = synth::Adsr{.attack = .01f, .decay = .15f,
+                                 .sustain = .12f, .release = .12f},
+        .bVelocityAmount = .7f
+    };
+    return patch;
+}
+```
+
+### Portamento
+
+Set `patch.portamento = {.enabled = true, .seconds = .12f};` on either
+instrument type. A note glides in cents from the target pitch of the most
+recent earlier note on the same track whose gate overlaps or touches the new
+onset. The glide reaches the new pitch in the specified time (0.001–2 seconds).
+It also works across the loop boundary. Notes with the same onset do not
+glide from one another. Each note still starts its own envelopes, and
+overlapping voices remain polyphonic. Vibrato adds to the pitch glide on
+pitched oscillators.
+
 ## Synthesis effects
 
 [SynthEffects.h](../../engine/include/thengine/audio/SynthEffects.h) provides

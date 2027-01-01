@@ -10,6 +10,7 @@ namespace {
 
 constexpr double kRate = synth::kSampleRate;
 constexpr std::size_t kMaxPartials = 8;
+constexpr float kFilterRingOutSeconds = .1f;
 
 bool inRange(double value, double low, double high) noexcept {
   return value >= low && value <= high;
@@ -24,7 +25,45 @@ bool validEnvelope(const synth::Adsr &env) noexcept {
          inRange(env.sustain, 0, 1) && inRange(env.release, .001, 10);
 }
 
-void validate(const MusicSequence &sequence, double secondsPerBeat) {
+bool validWaveform(MusicWaveform waveform, float pulseWidth) noexcept {
+  return waveform >= MusicWaveform::Sine && waveform <= MusicWaveform::Noise &&
+         (waveform != MusicWaveform::Pulse || inRange(pulseWidth, .01f, .99f));
+}
+
+bool validPartial(const MusicPartial &partial) noexcept {
+  return validWaveform(partial.waveform, partial.pulseWidth) &&
+         (partial.waveform == MusicWaveform::Noise || inRange(partial.ratio, .1, 16)) &&
+         inRange(partial.gain, 0, 1);
+}
+
+bool validOscillator(const MusicOscillator &oscillator) noexcept {
+  const auto &vibrato = oscillator.vibrato;
+  return validPartial(oscillator.partial) && inRange(oscillator.detuneCents, -100, 100) &&
+         (!vibrato || (validWaveform(vibrato->waveform, vibrato->pulseWidth) &&
+                       inRange(vibrato->rateHz, .01f, 30) && inRange(vibrato->depthCents, 0, 200)));
+}
+
+bool filterEnabled(const synth::VoiceFilterSettings &settings) noexcept {
+  return settings.lowPassHz != 0.0f || settings.highPassHz != 0.0f;
+}
+
+const synth::VoiceFilterSettings &trackFilter(const MusicSequence &sequence,
+                                             const MusicLoopEffects &effects,
+                                             std::size_t instrument) noexcept {
+  return instrument < effects.filters.size() ? effects.filters[instrument]
+                                             : sequence.instruments[instrument].filter;
+}
+
+float voiceRelease(const MusicInstrument &instrument, bool filtered) noexcept {
+  float release = instrument.envelope.release;
+  if (const auto &osc = instrument.oscillators) {
+    if (osc->bEnabled && osc->bEnvelope) release = std::max(release, osc->bEnvelope->release);
+    if (filtered) release += kFilterRingOutSeconds;
+  }
+  return release;
+}
+
+void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, double secondsPerBeat) {
   if (!inRange(sequence.bpm, 20, 300) ||
       !inRange(sequence.loopBeats * secondsPerBeat, .05, 300) ||
       sequence.instruments.empty() || sequence.instruments.size() > 32 ||
@@ -33,18 +72,22 @@ void validate(const MusicSequence &sequence, double secondsPerBeat) {
   }
   for (const auto &instrument : sequence.instruments) {
     if (!validEnvelope(instrument.envelope) ||
-        (instrument.filterEnvelope && !validEnvelope(*instrument.filterEnvelope)) ||
-        instrument.partials.empty() || instrument.partials.size() > kMaxPartials) {
-      throw std::invalid_argument("Invalid music instrument envelope or partial count");
+        (instrument.filterEnvelope && !validEnvelope(*instrument.filterEnvelope))) {
+      throw std::invalid_argument("Invalid music instrument envelope");
+    }
+    if (instrument.portamento.enabled && !inRange(instrument.portamento.seconds, .001f, 2)) {
+      throw std::invalid_argument("Invalid music portamento time");
     }
     (void)synth::VoiceFilter(instrument.filter);
-    for (const auto &partial : instrument.partials) {
-      if (partial.waveform < MusicWaveform::Sine || partial.waveform > MusicWaveform::Noise ||
-          (partial.waveform != MusicWaveform::Noise && !inRange(partial.ratio, .1, 16)) ||
-          !inRange(partial.gain, 0, 1) ||
-          (partial.waveform == MusicWaveform::Pulse && !inRange(partial.pulseWidth, .01f, .99f))) {
-        throw std::invalid_argument("Invalid music instrument partial");
+    if (const auto &osc = instrument.oscillators) {
+      if (!validOscillator(osc->a) || !validOscillator(osc->b) ||
+          (osc->bEnvelope && !validEnvelope(*osc->bEnvelope)) ||
+          !inRange(osc->bVelocityAmount, 0, 1)) {
+        throw std::invalid_argument("Invalid music oscillator settings");
       }
+    } else if (instrument.partials.empty() || instrument.partials.size() > kMaxPartials ||
+               !std::ranges::all_of(instrument.partials, validPartial)) {
+      throw std::invalid_argument("Invalid music instrument partials");
     }
   }
 
@@ -58,6 +101,9 @@ void validate(const MusicSequence &sequence, double secondsPerBeat) {
     }
     notes += track.notes.size();
     const auto &instrument = sequence.instruments[track.instrument];
+    const auto release = voiceRelease(instrument, filterEnabled(trackFilter(sequence, effects, track.instrument)));
+    const auto sourceCount = instrument.oscillators ? 1u + instrument.oscillators->bEnabled
+                                                    : instrument.partials.size();
     for (const auto &note : track.notes) {
       if (!inRange(note.beat, 0, sequence.loopBeats) || note.beat == sequence.loopBeats ||
           !inRange(note.duration * secondsPerBeat, 1 / kRate,
@@ -65,8 +111,7 @@ void validate(const MusicSequence &sequence, double secondsPerBeat) {
           note.pitch < 0 || note.pitch > 127 || !inRange(note.velocity, 0, 1)) {
         throw std::invalid_argument("Invalid music note timing, pitch or velocity");
       }
-      voiceWork += (note.duration * secondsPerBeat + instrument.envelope.release)
-                   * static_cast<double>(instrument.partials.size());
+      voiceWork += (note.duration * secondsPerBeat + release) * static_cast<double>(sourceCount);
     }
   }
   if (notes == 0 || voiceWork > 128 * sequence.loopBeats * secondsPerBeat) {
@@ -87,11 +132,9 @@ double polyBlep(double cycle, double step) noexcept {
   return 0.0;
 }
 
-float partialSample(const MusicPartial &partial, double step, std::size_t frame,
-                    synth::LfsrNoise &noise) noexcept {
-  if (step == 0.0 && partial.waveform != MusicWaveform::Noise) return 0.0f;
-  const double phase = step * frame;
-  switch (partial.waveform) {
+float pitchedSample(MusicWaveform waveform, float pulseWidth, double step, double phase) noexcept {
+  if (step == 0.0 || step >= synth::kTwoPi * .5) return 0.0f;
+  switch (waveform) {
   case MusicWaveform::Sine:
     return synth::sine(phase);
   case MusicWaveform::Triangle:
@@ -102,53 +145,167 @@ float partialSample(const MusicPartial &partial, double step, std::size_t frame,
   }
   case MusicWaveform::Pulse: {
     const double cycle = synth::cyclePosition(phase);
-    const double edge = cycle - partial.pulseWidth;
+    const double edge = cycle - pulseWidth;
     const double width = step / synth::kTwoPi;
     const double sample = edge < 0.0 ? 1.0 : -1.0;
     return static_cast<float>(sample + polyBlep(cycle, width) -
                               polyBlep(edge < 0.0 ? edge + 1.0 : edge, width));
   }
   case MusicWaveform::Noise:
-    return noise.next();
+    break;
   }
   return 0.0f;
 }
 
+struct OscillatorVoice {
+  double step = 0.0;
+  synth::LfsrNoise noise{};
+  const MusicVibrato *vibrato = nullptr;
+  double phase = 0.0;
+  double vibratoStep = 0.0;
+  synth::LfsrNoise vibratoNoise{};
+  std::size_t noiseCycle = 0;
+  float heldNoise = 0.0f;
+
+  float sample(const MusicPartial &partial, std::size_t frame, bool glide, float glideCents) noexcept {
+    if (partial.waveform == MusicWaveform::Noise) return partial.gain * noise.next();
+    if (!vibrato && !glide) {
+      return partial.gain * pitchedSample(partial.waveform, partial.pulseWidth, step, step * frame);
+    }
+
+    const float cents = glideCents + (vibrato ? vibratoCents(frame) : 0.0f);
+    const double tunedStep = step * std::exp2(cents / 1200.0);
+    const float output = pitchedSample(partial.waveform, partial.pulseWidth, tunedStep, phase);
+    phase += tunedStep;
+    if (phase >= synth::kTwoPi) phase = std::fmod(phase, synth::kTwoPi);
+    return partial.gain * output;
+  }
+
+private:
+  float vibratoCents(std::size_t frame) noexcept {
+    const double lfoPhase = vibratoStep * frame;
+    float modulation;
+    if (vibrato->waveform == MusicWaveform::Noise) {
+      const auto cycle = static_cast<std::size_t>(lfoPhase / synth::kTwoPi);
+      if (frame == 0 || cycle != noiseCycle) {
+        noiseCycle = cycle;
+        heldNoise = vibratoNoise.next();
+      }
+      modulation = heldNoise;
+    } else {
+      modulation = pitchedSample(vibrato->waveform, vibrato->pulseWidth, vibratoStep, lfoPhase);
+    }
+
+    return vibrato->depthCents * modulation;
+  }
+};
+
+OscillatorVoice prepareOscillator(const MusicPartial &partial, double frequency,
+                                  int pitch, std::size_t index) noexcept {
+  OscillatorVoice voice;
+  if (partial.waveform == MusicWaveform::Noise) {
+    voice.noise = synth::LfsrNoise(static_cast<std::uint16_t>(0xACE1u + 251u * pitch + 997u * index));
+  } else {
+    voice.step = synth::kTwoPi * (frequency * partial.ratio) / kRate;
+  }
+  return voice;
+}
+
+OscillatorVoice prepareOscillator(const MusicOscillator &oscillator, double frequency,
+                                  int pitch, std::size_t index) noexcept {
+  const double tuned = frequency * std::exp2(oscillator.detuneCents / 1200.0);
+  auto voice = prepareOscillator(oscillator.partial, tuned, pitch, index);
+  if (oscillator.vibrato && oscillator.vibrato->depthCents != 0.0f &&
+      oscillator.partial.waveform != MusicWaveform::Noise) {
+    voice.vibrato = &*oscillator.vibrato;
+    voice.vibratoStep = synth::kTwoPi * voice.vibrato->rateHz / kRate;
+    voice.vibratoNoise = synth::LfsrNoise(static_cast<std::uint16_t>(0xB4C1u + 251u * pitch + 997u * index));
+  }
+  return voice;
+}
+
+std::vector<float> portamentoOffsets(const MusicTrack &track, double secondsPerBeat,
+                                    std::size_t loopFrames) {
+  struct TimedNote {
+    std::size_t index;
+    std::size_t onset;
+    std::size_t gate;
+  };
+  std::vector<TimedNote> order;
+  order.reserve(track.notes.size());
+  std::size_t longestGate = 0;
+  for (std::size_t i = 0; i < track.notes.size(); ++i) {
+    const auto &note = track.notes[i];
+    const auto gate = frames(note.duration * secondsPerBeat);
+    order.push_back({i, frames(note.beat * secondsPerBeat) % loopFrames, gate});
+    longestGate = std::max(longestGate, gate);
+  }
+  std::stable_sort(order.begin(), order.end(), [](const TimedNote &a, const TimedNote &b) {
+    return a.onset < b.onset;
+  });
+  std::vector<float> offsets(order.size());
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    const auto &current = order[i];
+    for (std::size_t ago = 1; ago < order.size(); ++ago) {
+      const auto &previous = order[(i + order.size() - ago) % order.size()];
+      if (previous.onset == current.onset) continue;
+      const auto elapsed = (current.onset + loopFrames - previous.onset) % loopFrames;
+      if (elapsed > longestGate) break;
+      if (elapsed <= previous.gate && track.notes[previous.index].velocity > 0) {
+        offsets[current.index] = 100.0f * (track.notes[previous.index].pitch - track.notes[current.index].pitch);
+        break;
+      }
+    }
+  }
+  return offsets;
+}
+
 void mixNote(std::vector<synth::StereoFrame> &mix, const MusicNote &note,
              const MusicInstrument &instrument, double secondsPerBeat,
-             float left, float right, const synth::VoiceFilterSettings &settings) {
+             float left, float right, const synth::VoiceFilterSettings &settings, float startCents) {
   const double frequency = 440.0 * std::exp2((note.pitch - 69) / 12.0);
-  std::array<double, kMaxPartials> steps{};
-  std::array<synth::LfsrNoise, kMaxPartials> noise;
-  for (std::size_t i = 0; i < instrument.partials.size(); ++i) {
-    if (instrument.partials[i].waveform == MusicWaveform::Noise) {
-      noise[i] = synth::LfsrNoise(static_cast<std::uint16_t>(0xACE1u + 251u * note.pitch + 997u * i));
-      continue;
+  const auto &osc = instrument.oscillators;
+  const bool bEnabled = osc && osc->bEnabled;
+  const float bVelocityGain = bEnabled ? std::lerp(1.0f, note.velocity, osc->bVelocityAmount) : 0.0f;
+  std::array<OscillatorVoice, kMaxPartials> voices{};
+  if (osc) {
+    voices[0] = prepareOscillator(osc->a, frequency, note.pitch, 0);
+    if (bEnabled) voices[1] = prepareOscillator(osc->b, frequency, note.pitch, 1);
+  } else {
+    for (std::size_t i = 0; i < instrument.partials.size(); ++i) {
+      voices[i] = prepareOscillator(instrument.partials[i], frequency, note.pitch, i);
     }
-    const double hertz = frequency * instrument.partials[i].ratio;
-    if (hertz < kRate * .5) steps[i] = synth::kTwoPi * hertz / kRate;
   }
 
   const auto gate = frames(note.duration * secondsPerBeat);
   const float gateSeconds = static_cast<float>(gate / kRate);
-  const auto length = gate + frames(instrument.envelope.release);
+  const bool filtered = filterEnabled(settings);
+  const auto length = gate + frames(voiceRelease(instrument, filtered));
   synth::VoiceFilter filter(settings);
-  const bool filtered = settings.lowPassHz != 0.0f || settings.highPassHz != 0.0f;
   std::size_t position = frames(note.beat * secondsPerBeat) % mix.size();
+  const bool glide = startCents != 0.0f;
   for (std::size_t frame = 0; frame < length; ++frame) {
-    float wave = 0;
-    for (std::size_t i = 0; i < instrument.partials.size(); ++i) {
-      const auto &partial = instrument.partials[i];
-      wave += partial.gain * partialSample(partial, steps[i], frame, noise[i]);
-    }
     const float time = static_cast<float>(frame / kRate);
     const float envelope = instrument.envelope.level(time, gateSeconds);
+    const float glideCents = glide ? startCents * std::max(0.0f, 1.0f - time / instrument.portamento.seconds) : 0.0f;
+    float wave = 0;
+    if (osc) {
+      wave = voices[0].sample(osc->a.partial, frame, glide, glideCents) * envelope;
+      if (bEnabled) {
+        const float bEnvelope = osc->bEnvelope ? osc->bEnvelope->level(time, gateSeconds) : envelope;
+        wave += voices[1].sample(osc->b.partial, frame, glide, glideCents) * bEnvelope * bVelocityGain;
+      }
+    } else {
+      for (std::size_t i = 0; i < instrument.partials.size(); ++i) {
+        wave += voices[i].sample(instrument.partials[i], frame, glide, glideCents);
+      }
+    }
     if (filtered) {
       const float filterLevel = instrument.filterEnvelope
           ? instrument.filterEnvelope->level(time, gateSeconds) : envelope;
       wave = filter.process(wave, filterLevel);
     }
-    const float sample = wave * note.velocity * envelope;
+    const float sample = osc ? wave * note.velocity : wave * note.velocity * envelope;
     mix[position].left += sample * left;
     mix[position].right += sample * right;
     if (++position == mix.size()) position = 0;
@@ -164,7 +321,7 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence) {
 std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
                                          const MusicLoopEffects &effects) {
   const double secondsPerBeat = 60.0 / sequence.bpm;
-  validate(sequence, secondsPerBeat);
+  validate(sequence, effects, secondsPerBeat);
   if (effects.filters.size() > sequence.instruments.size() ||
       effects.delays.size() > sequence.tracks.size()) {
     throw std::invalid_argument("Music effects refer to missing instruments or tracks");
@@ -179,15 +336,17 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
     for (std::size_t i = 0; i < sequence.tracks.size(); ++i) {
       const auto &track = sequence.tracks[i];
       const auto &instrument = sequence.instruments[track.instrument];
-      const auto filter = track.instrument < effects.filters.size() ? effects.filters[track.instrument]
-          : instrument.filter;
+      const auto &filter = trackFilter(sequence, effects, track.instrument);
       const bool delayed = i < effects.delays.size() && effects.delays[i].wet != 0.0f;
       if (delayed) scratch.assign(mix.size(), {});
       auto &target = delayed ? scratch : mix;
       float left, right;
       synth::constantPowerGains(track.pan, left, right);
-      for (const auto &note : track.notes) {
-        mixNote(target, note, instrument, secondsPerBeat, left * track.gain, right * track.gain, filter);
+      const auto offsets = instrument.portamento.enabled ? portamentoOffsets(track, secondsPerBeat, mix.size())
+                                                         : std::vector<float>{};
+      for (std::size_t n = 0; n < track.notes.size(); ++n) {
+        mixNote(target, track.notes[n], instrument, secondsPerBeat, left * track.gain, right * track.gain,
+                filter, offsets.empty() ? 0.0f : offsets[n]);
       }
       if (!delayed) continue;
       synth::applyLoopDelay(scratch, effects.delays[i]);

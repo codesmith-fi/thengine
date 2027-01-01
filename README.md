@@ -74,7 +74,7 @@ device; a web build does not automatically make a game's controls touch-friendly
 ### Audio, Input, UI & Networking
 - **Audio** — `AudioManager` / `AudioSystem` with Ogg Vorbis and WAV support.
 - **Procedural audio** — SDL-free synthesis primitives (`thengine/audio/Synth.h`: oscillators, noise, filters, envelopes), per-play gain and pitch, and four loop channels with their own ambient volume.
-- **Synthesized music** — A multitrack loop sequencer with sine, triangle, saw, pulse and noise per partial, ADSR-controlled voice filters, track delay, master reverb and a dedicated music volume. [Music sequencer guide](docs/API/AudioNetworking.md#synthesized-music)
+- **Synthesized music** — A multitrack loop sequencer with additive partials or dual-oscillator patches, five waveforms, vibrato, legato portamento, ADSR-controlled voice filters, track delay, master reverb and a dedicated music volume. [Music sequencer guide](docs/API/AudioNetworking.md#synthesized-music)
 - **Input** — unified keyboard, mouse (including relative mouse mode), multi-touch (including cancellation and canvas edges), gamepad, raw joystick, clipboard, and IME text input. See [Input API](docs/API/Input.md).
 - **Core & Navigation** — `Game` lifecycle and configurable high pixel density, layered `GameStateManager` / `GameState`, `ContentManager`, `FpsCounter`, `DebugLogger`, and A* `Pathfinder`.
 - **UI Toolkit** — modern `ui::UIComponent`-based controls, progress bars, `NavigableMenu`, vector frames (`UIVectorFrame`), word-wrap text layout, floating/anchored callouts, and HUD notifications (alerts, toasts, rolling feeds, status banners, dialogs). Legacy `UIManager`, windows and buttons remain for compatibility.

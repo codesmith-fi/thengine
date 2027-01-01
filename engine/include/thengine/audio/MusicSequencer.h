@@ -18,11 +18,39 @@ struct MusicPartial {
   float pulseWidth = 0.5f; ///< Pulse duty cycle, from 0.01 to 0.99.
 };
 
+struct MusicVibrato {
+  MusicWaveform waveform = MusicWaveform::Sine;
+  float rateHz = 5.0f; ///< 0.01 to 30 Hz.
+  float depthCents = 0.0f; ///< Peak pitch deviation, from 0 to 200 cents.
+  float pulseWidth = 0.5f; ///< Duty cycle for pulse vibrato, from 0.01 to 0.99.
+};
+
+struct MusicOscillator {
+  MusicPartial partial{};
+  float detuneCents = 0.0f; ///< -100 to +100 cents. Ignored for noise.
+  std::optional<MusicVibrato> vibrato{}; ///< Applies to pitched oscillators.
+};
+
+struct MusicOscillators {
+  MusicOscillator a{};
+  MusicOscillator b{};
+  bool bEnabled = false;
+  std::optional<synth::Adsr> bEnvelope{}; ///< Uses A's amplitude envelope when absent.
+  float bVelocityAmount = 0.0f; ///< 0: fixed blend, 1: scale B by note velocity again.
+};
+
+struct MusicPortamento {
+  bool enabled = false;
+  float seconds = 0.08f; ///< Legato glide time, from 0.001 to 2 seconds.
+};
+
 struct MusicInstrument {
   synth::Adsr envelope;
   std::vector<MusicPartial> partials{{}};
   synth::VoiceFilterSettings filter{};
   std::optional<synth::Adsr> filterEnvelope{}; ///< Uses the amplitude envelope when absent.
+  std::optional<MusicOscillators> oscillators{}; ///< When set, selects A/B synthesis in place of partials.
+  MusicPortamento portamento{};
 };
 
 struct MusicNote {
