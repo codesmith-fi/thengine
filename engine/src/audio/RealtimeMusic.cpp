@@ -11,7 +11,7 @@
 namespace thengine::audio {
 namespace {
 
-constexpr std::size_t kMaxVoices = 16;
+constexpr std::size_t kMaxVoices = 64;
 constexpr std::size_t kMaxTracks = 32;
 constexpr std::uint32_t kQueueSize = 64;
 constexpr std::size_t kMaxSimultaneousOnsets = 32;
@@ -33,6 +33,10 @@ struct Channel {
   float targetRight = 0;
   std::uint32_t remaining = 0;
   float pan = 0;
+  bool manual = false;
+  std::optional<detail::MixCurve> gainCurve, panCurve;
+  std::optional<synth::Delay> delay;
+  synth::StereoFrame dry{};
 
   void set(MusicTrackMix mix, std::uint32_t ramp) noexcept {
     pan = mix.pan;
@@ -61,10 +65,24 @@ struct Channel {
 };
 
 struct PreparedPatch {
+  explicit PreparedPatch(MusicInstrument patch)
+      : instrument(std::move(patch)), stepper(instrument.pitchSequencer), filter(instrument.filter),
+        sources(instrument.oscillators ? 1u + instrument.oscillators->bEnabled : instrument.partials.size()),
+        filtered(detail::filterEnabled(instrument.filter)) {}
+
+  MusicInstrument instrument;
   MusicPitchStepper stepper;
   synth::VoiceFilter filter;
   std::size_t sources;
   bool filtered;
+};
+
+constexpr std::uint32_t kPatchQueueSize = 8;
+constexpr std::uint32_t kFadeFrames = 192; // Four milliseconds at 48 kHz.
+
+struct PatchChange {
+  std::size_t index = 0;
+  std::unique_ptr<PreparedPatch> patch;
 };
 
 struct Event {
@@ -78,6 +96,18 @@ struct Event {
 
 struct VoiceSlot {
   detail::MusicVoice voice;
+  const Event *event = nullptr;
+  bool incoming = false;
+
+  void trigger(const PreparedPatch &patch, const Event &onset, std::uint64_t time) noexcept {
+    incoming = false;
+    event = &onset;
+    track = onset.track;
+    sources = patch.sources;
+    started = time;
+    voice.start(onset.note, patch.instrument, patch.filter, patch.stepper, onset.gate, time,
+                patch.instrument.portamento.enabled ? onset.glide : 0.f, onset.seed, patch.filtered);
+  }
   std::size_t track = 0;
   std::size_t sources = 0;
   std::uint64_t started = 0;
@@ -89,9 +119,14 @@ struct RealtimeMusic::Impl {
   MusicSequence score;
   RealtimeMusicOptions options;
   std::vector<Event> events;
-  std::vector<PreparedPatch> patches;
+  std::vector<std::unique_ptr<PreparedPatch>> patches;
+  std::array<PatchChange, kPatchQueueSize> changes{};
+  std::atomic<std::uint32_t> changeRead{0}, changeWrite{0}, rendered{0};
+  std::uint32_t fading = 0;
+  std::vector<VoiceSlot> tails;
+  std::size_t tailCount = 0;
   std::array<Channel, kMaxTracks> channels{};
-  std::array<VoiceSlot, kMaxVoices> voices{};
+  std::vector<VoiceSlot> voices;
   std::optional<synth::Reverb> reverb;
   std::array<MixCommand, kQueueSize> queue{};
   std::atomic<std::uint32_t> read{0};
@@ -104,38 +139,52 @@ struct RealtimeMusic::Impl {
   std::uint64_t clock = 0;
 
   Impl(MusicSequence sequence, RealtimeMusicOptions settings)
-      : score(std::move(sequence)), options(settings) {
+      : score(std::move(sequence)), options(std::move(settings)) {
     if (options.trackCapacity < 1 || options.trackCapacity > kMaxTracks ||
-        score.tracks.size() > options.trackCapacity || score.instruments.size() > 16 ||
+        score.tracks.size() > options.trackCapacity || options.instrumentCapacity > 32 ||
+        score.instruments.size() > options.instrumentCapacity ||
+        options.delays.size() > score.tracks.size() || options.automation.size() > score.tracks.size() ||
         options.voiceLimit < 1 || options.voiceLimit > kMaxVoices ||
-        options.oscillatorLimit < 1 || options.oscillatorLimit > 32) {
+        options.oscillatorLimit < 1 || options.oscillatorLimit > 128) {
       throw std::invalid_argument("Invalid real-time music capacity");
     }
+    voices.resize(options.voiceLimit);
+    tails.resize(options.voiceLimit);
     const double secondsPerBeat = 60.0 / score.bpm;
     detail::validate(score, {}, secondsPerBeat);
     loopFrames = detail::frames(musicLoopBeats(score) * secondsPerBeat);
     if (options.reverb.wet != 0.0f) reverb.emplace(options.reverb);
 
-    for (const auto &patch : score.instruments) {
-      const auto count = patch.oscillators ? 1u + patch.oscillators->bEnabled : patch.partials.size();
-      if (count > options.oscillatorLimit) {
+    for (auto &patch : score.instruments) {
+      auto prepared = std::make_unique<PreparedPatch>(std::move(patch));
+      if (prepared->sources > options.oscillatorLimit)
         throw std::invalid_argument("Music patch exceeds the oscillator budget");
-      }
-      patches.push_back({MusicPitchStepper(patch.pitchSequencer), synth::VoiceFilter(patch.filter),
-                         count, detail::filterEnabled(patch.filter)});
+      patches.push_back(std::move(prepared));
     }
     for (std::size_t trackIndex = 0; trackIndex < score.tracks.size(); ++trackIndex) {
       const auto &track = score.tracks[trackIndex];
-      channels[trackIndex].set({track.gain, track.pan}, 0);
-      const auto offsets = score.instruments[track.instrument].portamento.enabled
-          ? detail::portamentoOffsets(track, secondsPerBeat, loopFrames) : std::vector<float>{};
+      auto &channel = channels[trackIndex];
+      channel.set({track.gain, track.pan}, 0);
+      if (trackIndex < options.delays.size() && options.delays[trackIndex].wet != 0)
+        channel.delay.emplace(options.delays[trackIndex]);
+      if (trackIndex < options.automation.size()) {
+        const auto &lane = options.automation[trackIndex];
+        detail::validateAutomation(lane, musicLoopBeats(score));
+        if (!lane.gain.empty() || !lane.pan.empty()) {
+          channel.gainCurve.emplace(detail::MixCurve{lane.gain, track.gain, secondsPerBeat});
+          channel.panCurve.emplace(detail::MixCurve{lane.pan, track.pan, secondsPerBeat});
+        }
+      }
+      // Portamento can be enabled live, so retain the potential legato offsets.
+      const auto offsets = detail::portamentoOffsets(track, secondsPerBeat, loopFrames);
       for (std::size_t i = 0; i < track.notes.size(); ++i) {
         const auto &note = track.notes[i];
         if (note.velocity == 0.0f) continue;
+        const auto seed = options.deriveNoiseSeed
+            ? deriveMusicSeed(options.seed, static_cast<std::uint32_t>(trackIndex), static_cast<std::uint32_t>(i))
+            : 0u;
         events.push_back({note, detail::frames(note.beat * secondsPerBeat) % loopFrames,
-                          detail::frames(note.duration * secondsPerBeat), trackIndex,
-                          offsets.empty() ? 0.0f : offsets[i], deriveMusicSeed(options.seed, static_cast<std::uint32_t>(trackIndex),
-                                          static_cast<std::uint32_t>(i))});
+                          detail::frames(note.duration * secondsPerBeat), trackIndex, offsets[i], seed});
       }
     }
     std::stable_sort(events.begin(), events.end(), [](const Event &a, const Event &b) {
@@ -165,10 +214,12 @@ struct RealtimeMusic::Impl {
     while (head != tail) {
       const auto &cmd = queue[head % kQueueSize];
       auto &out = channels[cmd.track];
+      out.manual = true;
       if (cmd.incoming == kMaxTracks) {
         out.set(cmd.mix, cmd.ramp);
       } else {
         auto &in = channels[cmd.incoming];
+        in.manual = true;
         out.set({0, out.pan, true}, cmd.ramp);
         in.set({cmd.mix.gain, in.pan}, cmd.ramp);
       }
@@ -177,10 +228,57 @@ struct RealtimeMusic::Impl {
     read.store(head, std::memory_order_release);
   }
 
+  bool enqueuePatch(std::size_t index, MusicInstrument instrument) {
+    if (index >= patches.size()) return false;
+    detail::validateInstrument(instrument);
+    const auto tail = changeWrite.load(std::memory_order_relaxed);
+    if (tail - changeRead.load(std::memory_order_acquire) == kPatchQueueSize) {
+      dropped.fetch_add(1, std::memory_order_relaxed);
+      return false;
+    }
+    auto patch = std::make_unique<PreparedPatch>(std::move(instrument));
+    if (patch->sources > options.oscillatorLimit) return false;
+    // Only the producer destroys retired patches and their vector storage.
+    changes[tail % kPatchQueueSize] = {index, std::move(patch)};
+    changeWrite.store(tail + 1, std::memory_order_release);
+    return true;
+  }
+
+  void applyPatch() noexcept {
+    const auto head = changeRead.load(std::memory_order_relaxed);
+    if (fading || head == changeWrite.load(std::memory_order_acquire)) return;
+    auto &change = changes[head % kPatchQueueSize];
+    auto &patch = patches[change.index];
+    patch.swap(change.patch);
+    tailCount = 0;
+    const auto slots = std::span(voices);
+    std::size_t sources = 0;
+    for (auto &slot : slots) slot.incoming = false;
+    for (const auto &slot : slots)
+      if (slot.voice.active() && score.tracks[slot.track].instrument != change.index) sources += slot.sources;
+    for (auto &slot : slots) {
+      if (!slot.voice.active() || score.tracks[slot.track].instrument != change.index) continue;
+      auto &old = tails[tailCount++];
+      old = slot;
+      if (sources + patch->sources > options.oscillatorLimit) {
+        slot.voice.stop();
+        stolen.fetch_add(1, std::memory_order_relaxed);
+        continue;
+      }
+      slot.trigger(*patch, *old.event, old.started);
+      slot.voice.resume(old.voice, clock);
+      slot.incoming = true;
+      if (slot.voice.active()) sources += patch->sources;
+    }
+    // Old voices reference the retired patch until the last fade sample.
+    if (tailCount) fading = kFadeFrames;
+    else changeRead.store(head + 1, std::memory_order_release);
+  }
+
   void start(const Event &event) noexcept {
     const auto patchId = score.tracks[event.track].instrument;
-    const auto &patch = patches[patchId];
-    const auto slots = std::span(voices).first(options.voiceLimit);
+    const auto &patch = *patches[patchId];
+    const auto slots = std::span(voices);
     std::size_t sources = 0;
     VoiceSlot *available = nullptr;
     for (auto &slot : slots) {
@@ -201,27 +299,48 @@ struct RealtimeMusic::Impl {
       if (!available) available = victim;
       stolen.fetch_add(1, std::memory_order_relaxed);
     }
-    available->track = event.track;
-    available->sources = patch.sources;
-    available->started = clock;
-    available->voice.start(event.note, score.instruments[patchId], patch.filter, patch.stepper,
-                           event.gate, clock, event.glide, event.seed, patch.filtered);
+    available->trigger(patch, event, clock);
   }
 
   synth::StereoFrame next() noexcept {
+    if (position == loopFrames) return {};
     while (nextEvent < events.size() && events[nextEvent].onset == position) {
       start(events[nextEvent++]);
     }
-    for (auto &channel : std::span(channels).first(score.tracks.size())) channel.advance();
-    synth::StereoFrame bus{};
-    for (auto &slot : std::span(voices).first(options.voiceLimit)) {
+    const auto activeChannels = std::span(channels).first(score.tracks.size());
+    for (auto &channel : activeChannels) {
+      if (!channel.manual && channel.gainCurve) {
+        if (!position) channel.gainCurve->next = channel.panCurve->next = 0;
+        channel.set({channel.gainCurve->at(position), channel.panCurve->at(position)}, 0);
+      }
+      channel.advance();
+      channel.dry = {};
+    }
+    auto mix = [&](VoiceSlot &slot, float gain) {
+      const auto sample = slot.voice.next() * gain;
+      auto &channel = channels[slot.track];
+      channel.dry.left += sample * channel.left;
+      channel.dry.right += sample * channel.right;
+    };
+    const float outgoing = static_cast<float>(fading) / kFadeFrames;
+    const auto head = changeRead.load(std::memory_order_relaxed);
+    for (auto &slot : std::span(voices)) {
       if (!slot.voice.active()) continue;
-      const auto sample = slot.voice.next();
-      bus.left += sample * channels[slot.track].left;
-      bus.right += sample * channels[slot.track].right;
+      mix(slot, slot.incoming ? 1 - outgoing : 1);
+    }
+    if (fading) {
+      for (auto &old : std::span(tails).first(tailCount))
+        if (old.voice.active()) mix(old, outgoing);
+      if (!--fading) changeRead.store(head + 1, std::memory_order_release);
+    }
+    synth::StereoFrame bus{};
+    for (auto &channel : activeChannels) {
+      const auto signal = channel.delay ? channel.delay->process(channel.dry) : channel.dry;
+      bus.left += signal.left;
+      bus.right += signal.right;
     }
     ++clock;
-    if (++position == loopFrames) {
+    if (++position == loopFrames && options.loop) {
       position = 0;
       nextEvent = 0;
     }
@@ -233,13 +352,23 @@ struct RealtimeMusic::Impl {
 };
 
 RealtimeMusic::RealtimeMusic(MusicSequence sequence, RealtimeMusicOptions options)
-    : impl_(std::make_unique<Impl>(std::move(sequence), options)) {}
+    : impl_(std::make_unique<Impl>(std::move(sequence), std::move(options))) {}
 
 RealtimeMusic::~RealtimeMusic() = default;
 
 void RealtimeMusic::render(std::span<synth::StereoFrame> output) noexcept {
   impl_->applyCommands();
+  if (!output.empty()) impl_->applyPatch();
   for (auto &frame : output) frame = impl_->next();
+  impl_->rendered.store(static_cast<std::uint32_t>(impl_->position), std::memory_order_relaxed);
+}
+
+bool RealtimeMusic::setInstrument(std::size_t index, MusicInstrument instrument) {
+  return impl_->enqueuePatch(index, std::move(instrument));
+}
+
+std::uint32_t RealtimeMusic::frame() const noexcept {
+  return impl_->rendered.load(std::memory_order_relaxed);
 }
 
 bool RealtimeMusic::setTrackMix(std::size_t track, MusicTrackMix mix, std::uint32_t rampFrames) noexcept {

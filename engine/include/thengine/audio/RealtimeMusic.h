@@ -8,11 +8,16 @@
 namespace thengine::audio {
 
 struct RealtimeMusicOptions {
-  std::size_t trackCapacity = 4; ///< 1–32 mixer channels, independent of the 16 patch slots.
-  std::size_t voiceLimit = 16; ///< 1–16 concurrent notes.
-  std::size_t oscillatorLimit = 32; ///< 1–32 concurrent sources, counting additive partials.
+  std::size_t trackCapacity = 4; ///< 1–32 mixer channels.
+  std::size_t voiceLimit = 16; ///< 1–64 concurrent notes.
+  std::size_t oscillatorLimit = 32; ///< 1–128 concurrent sources, counting additive partials.
   std::uint32_t seed = 0; ///< Derives deterministic noise streams per track and note.
   synth::ReverbSettings reverb{}; ///< One master effect, bypassed at zero wet gain.
+  bool loop = true;
+  std::size_t instrumentCapacity = 16; ///< 1–32 prepared patches.
+  std::vector<synth::DelaySettings> delays{}; ///< Optional delay by track index.
+  std::vector<MusicTrackAutomation> automation{}; ///< Optional gain and pan curves by track index.
+  bool deriveNoiseSeed = true; ///< False uses the original offline noise sequence.
 };
 
 struct MusicTrackMix {
@@ -41,6 +46,12 @@ public:
 
   /// Overwrite a block of 48 kHz stereo frames, continuing the same sample clock.
   void render(std::span<synth::StereoFrame> output) noexcept;
+
+  /// Prepare on the producer thread. Throws for invalid synthesis settings.
+  /// False on invalid index, excess sources or full queue. Includes held notes.
+  bool setInstrument(std::size_t index, MusicInstrument instrument);
+  /// Rendered 48 kHz frames in this cycle. A one-shot stops at its length.
+  [[nodiscard]] std::uint32_t frame() const noexcept;
 
   /// False for invalid arguments or a full queue. Ramp length is in 48 kHz frames.
   /// A later update starts from the channel's current gain, including during a ramp.

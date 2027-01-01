@@ -29,6 +29,8 @@ public:
                              int sampleRate = synth::kSampleRate);
   /** Position the cursor for a note beginning at this index on the shared sample clock. */
   void noteOn(std::uint64_t absoluteSample = 0) noexcept;
+  /// Resume a held note, using its age for key sync or the current transport otherwise.
+  void resume(std::uint64_t absoluteSample, std::uint64_t age) noexcept;
   /** Return the multiplier for the current sample, then advance by one sample. */
   [[nodiscard]] double nextMultiplier() noexcept;
   [[nodiscard]] bool active() const noexcept { return size_ != 0; }

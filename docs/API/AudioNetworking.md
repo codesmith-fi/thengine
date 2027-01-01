@@ -348,7 +348,9 @@ zero for an immediate mix change at the next render block. The direct
 `RealtimeMusic` transport exposes the same controls through `setTrackMix`
 and `crossfade`.
 
-Playback allows up to 16 concurrent notes and 32 sources, including
+The defaults are 16 concurrent notes and 32 sources. Set `voiceLimit` up to
+64, `oscillatorLimit` up to 128 and `instrumentCapacity` up to 32 at setup.
+The source budget counts all oscillators, including
 additive partials. Set lower limits for constrained devices. A new
 note that exceeds either budget replaces the oldest released voice first,
 then the oldest held voice. A score can schedule up to 32 note starts on
@@ -356,6 +358,31 @@ one sample. `realtimeMusicStats` reports stolen voices, queue saturation
 and callback deadline overruns. The deadline counter measures music work
 against the device buffer's duration. Hardware underrun telemetry depends
 on the device backend.
+
+#### Live instrument changes
+
+On the producer thread call `player.setInstrument(index, patch)` or
+`audio.setRealtimeMusicInstrument(index, patch)` with the original instrument
+index. Both take ownership by value. Invalid synthesis settings throw
+`std::invalid_argument`. A missing player, invalid index, oversized patch or
+full eight-entry queue returns false. Retry the latest edit later. Preparation
+and reclamation happen on the producer. The renderer takes at most one patch
+per block, crossfading held notes over 192 frames before accepting another.
+Temporary fade voices can double synthesis work. All tracks sharing the patch
+change together. This API has no sample timestamp.
+
+`RealtimeMusic::frame()` and `AudioManager::getRealtimeMusicFrame()` report
+rendered frames at 48 kHz, wrapping each cycle or holding at the end with
+`loop=false`. A missing player reports zero. Options accept per-track
+`delays` and gain/pan `automation`. A manual mix command overrides that
+track's curves. Set `deriveNoiseSeed=false` for legacy offline noise.
+`MusicPitchStepper::resume(clock, age)` uses sample counts for global and
+note-relative steps. `synth::VoiceFilter::resumeFrom(previous)` copies active
+stage history and LFO phase for compatible rates without retaining references.
+`AudioManager::initializeWithBufferFrames(512)` requests a shorter buffer.
+Valid requests are 256, 512, 1024 and 2048 frames. Invalid requests or device
+failure return false. Already-open devices retain their settings. Actual
+buffer sizes depend on the backend, including after device recovery.
 
 ## Synthesis effects
 
@@ -396,7 +423,7 @@ nothing. `reset` clears the effect history while retaining its buffers.
 The optional `MusicLoopEffects` argument to `renderMusicLoop` overrides
 filter settings by instrument index and adds delays by track index, then runs
 the master reverb. Unlisted instruments use their own filter settings. Real-time score playback
-uses the instrument filters and the master reverb from `RealtimeMusicOptions`.
+uses the instrument filters, track delays and the master reverb from `RealtimeMusicOptions`.
 Invalid values throw `std::invalid_argument`. Device-independent tests cover
 filter response, echo spacing, reverb decay and loop boundaries.
 

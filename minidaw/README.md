@@ -44,10 +44,14 @@ soundtrack suggests a `.minidaw.json` path for the editable project.
   for auditioning. A starts at C3 and Q at C4. **Velocity** controls
   preview strength. **Load as new** assigns a preset to the selected track.
 - The mixer has per-track gain, pan, mute and solo, plus track delay and master
-  reverb under **Effects**. **Play** renders a snapshot in a worker and plays
-  it on the device clock. Stop and play again to hear arrangement or mixer edits.
-  The master volume takes effect during playback. The playhead follows PCM
-  frames queued by the device callback.
+  reverb under **Effects**. **Play** starts live synthesis on the device clock.
+  Instrument edits, undo and redo affect held and future notes on every track
+  using the same instrument. A 4 ms crossfade smooths changes. Master volume
+  also updates live. Restart for arrangement, routing, mixer or effect changes.
+  The playhead can lead output by the device buffer. MiniDAW requests 512 frames
+  and allows 32 voices and 128 sources. If live playback is unavailable or
+  more than 32 notes start on one sample, a buffered preview requires a restart
+  for edits. Live output clips at full scale, so leave headroom for resonance.
 
 ## Instrument editor
 

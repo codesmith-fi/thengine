@@ -56,9 +56,14 @@ MusicPitchStepper::MusicPitchStepper(const MusicPitchSequencer &settings, int sa
 }
 
 void MusicPitchStepper::noteOn(std::uint64_t absoluteSample) noexcept {
+  resume(absoluteSample, 0);
+}
+
+void MusicPitchStepper::resume(std::uint64_t absoluteSample, std::uint64_t age) noexcept {
   phase_ = 0;
   step_ = 0;
-  if (!active() || keySync_) return;
+  if (!active()) return;
+  if (keySync_) absoluteSample = age;
 
   const auto lastStep = period_ * (size_ - 1);
   if (!loop_ && absoluteSample >= (lastStep + increment_ - 1) / increment_) {

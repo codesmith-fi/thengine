@@ -197,6 +197,73 @@ void meterAndPingPong() {
   CHECK(stepper.nextMultiplier() == 2 && stepper.nextMultiplier() == 2);
 }
 
+void livePatches() {
+  auto song = score();
+  song.loopBeats = 1;
+  song.tracks.resize(1);
+  song.tracks[0].notes = {{0, .8, 69, 1}};
+  auto &patch = song.instruments.front();
+  patch.envelope.delay = .02f;
+  patch.pitchSequencer = {true, 20, {0, 7}};
+  RealtimeMusic live(song), reference(song);
+  std::array<synth::StereoFrame, 3200> prelude;
+  render(live, prelude);
+  render(reference, prelude);
+  CHECK(live.frame() == prelude.size());
+  CHECK(!live.setInstrument(1, patch));
+  patch.partials[0].gain *= .5f;
+  CHECK(live.setInstrument(0, patch));
+  std::array<synth::StereoFrame, 512> actual, expected;
+  render(live, actual);
+  render(reference, expected);
+  CHECK(live.frame() == prelude.size() + actual.size());
+  CHECK(actual.front().left == expected.front().left);
+  // A retrigger would spend this entire block in the attack delay.
+  for (std::size_t i = 192; i < actual.size(); ++i)
+    CHECK(std::abs(actual[i].left - expected[i].left * .5f) < .00001f);
+  patch.partials[0].gain = 0;
+  CHECK(live.setInstrument(0, patch));
+  render(live, actual);
+  CHECK(std::ranges::all_of(std::span(actual).subspan(192), [](auto f) { return f.left == 0; }));
+  patch.oscillators.emplace();
+  patch.oscillators->a.vibrato.emplace();
+  patch.filter = {.lowPassHz = 400, .lfoOctaves = 1};
+  for (int i = 0; i < 8; ++i) CHECK(live.setInstrument(0, patch));
+  CHECK(!live.setInstrument(0, patch));
+  CHECK(live.stats().droppedCommands == 1);
+  for (int i = 0; i < 32; ++i) {
+    for (int block = 0; block < 3; ++block) render(live, std::span(actual).first(64));
+    patch.oscillators->a.detuneCents = static_cast<float>(i);
+    CHECK(live.setInstrument(0, patch));
+  }
+  CHECK(std::ranges::any_of(std::span(actual).first(64), [](auto f) { return std::abs(f.left) > .001f; }));
+  patch.filter.resonance = 2;
+  try {
+    (void)live.setInstrument(0, patch);
+    CHECK(false);
+  } catch (const std::invalid_argument &) {}
+}
+
+void previewEffects() {
+  auto song = score();
+  song.tracks.resize(1);
+  song.tracks[0].notes.front().duration = .02;
+  MusicTrackAutomation lane{{{0, .2f, true}, {.02, .8f}}, {{0, -.5f}}};
+  synth::DelaySettings echo{.seconds = .05f, .feedback = 0, .wet = .5f};
+  RealtimeMusic player(song, {.loop = false, .delays = {echo}, .automation = {lane}});
+  const auto offline = renderMusicLoop(song, {.delays = {echo}, .automation = {lane}});
+  std::array<synth::StereoFrame, kRate / 10> data;
+  render(player, data);
+  for (std::size_t i = 0; i < data.size(); ++i) {
+    CHECK(std::abs(synth::floatToS16(data[i].left) - offline[2 * i]) <= 1);
+    CHECK(std::abs(synth::floatToS16(data[i].right) - offline[2 * i + 1]) <= 1);
+  }
+  CHECK(player.frame() == data.size());
+  render(player, data);
+  CHECK(player.frame() == data.size());
+  CHECK(std::ranges::all_of(data, [](auto f) { return f.left == 0 && f.right == 0; }));
+}
+
 void deviceFormats() {
   RealtimeMusic reference(score());
   std::array<synth::StereoFrame, 250> expected;
@@ -227,9 +294,12 @@ void deviceCallback() {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   CHECK(audio.realtimeMusicStats().stolenVoices > 0);
+  CHECK(audio.setRealtimeMusicInstrument(0, score().instruments.front()));
   CHECK(audio.crossfadeRealtimeMusic(0, 1, .5f));
   for (int i = 0; i < 16; ++i) CHECK(audio.playRealtimeMusic(score()));
   CHECK(audio.playMusicLoop({1, 1, 0, 0}));
+  CHECK(!audio.setRealtimeMusicInstrument(0, score().instruments.front()));
+  CHECK(audio.getRealtimeMusicFrame() == 0);
   CHECK(!audio.setRealtimeMusicTrackMix(0, {}));
   audio.stopMusic();
 }
@@ -242,6 +312,8 @@ int main() {
   seedAndBlockSize();
   mixerAndBudget();
   meterAndPingPong();
+  livePatches();
+  previewEffects();
   deviceFormats();
   deviceCallback();
 }

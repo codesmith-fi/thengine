@@ -15,7 +15,7 @@ namespace thengine::audio::detail {
 class RealtimeMusicOutput {
 public:
   RealtimeMusicOutput(MusicSequence score, RealtimeMusicOptions options)
-      : player(std::move(score), options) {}
+      : player(std::move(score), std::move(options)) {}
 
   void mix(float *buffer, int count, int channels, int rate, float gain) noexcept {
     if (channels <= 0 || count < channels || rate < 8000 || rate > 192000) return;

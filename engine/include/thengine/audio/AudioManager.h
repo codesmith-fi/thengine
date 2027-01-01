@@ -54,6 +54,8 @@ public:
 
   /** Open the default playback device (S16LE stereo @ 48 kHz). Safe if no device. */
   bool initialize();
+  /// Request 256, 512, 1024 or 2048 frames when opening the device. Actual size depends on the backend.
+  bool initializeWithBufferFrames(int frames);
   void shutdown() noexcept;
   [[nodiscard]] bool isInitialized() const noexcept;
 
@@ -235,6 +237,9 @@ public:
    * Returns false if the audio device or its postmix callback is unavailable.
    */
   bool playRealtimeMusic(MusicSequence score, RealtimeMusicOptions options = {});
+  /// Main-thread updates to a running transport. See RealtimeMusic::setInstrument.
+  bool setRealtimeMusicInstrument(std::size_t index, MusicInstrument instrument);
+  [[nodiscard]] std::uint32_t getRealtimeMusicFrame() const noexcept;
   bool setRealtimeMusicTrackMix(std::size_t track, MusicTrackMix mix,
                                 std::uint32_t rampFrames = 480) noexcept;
   bool crossfadeRealtimeMusic(std::size_t outgoing, std::size_t incoming, float incomingGain,

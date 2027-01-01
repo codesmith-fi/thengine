@@ -62,6 +62,28 @@ float voiceRelease(const MusicInstrument &instrument, bool filtered) noexcept {
   return release;
 }
 
+void validateInstrument(const MusicInstrument &instrument) {
+  if (!validEnvelope(instrument.envelope) ||
+      (instrument.filterEnvelope && !validEnvelope(*instrument.filterEnvelope))) {
+    throw std::invalid_argument("Invalid music instrument envelope");
+  }
+  if (instrument.portamento.enabled && !inRange(instrument.portamento.seconds, .001f, 2)) {
+    throw std::invalid_argument("Invalid music portamento time");
+  }
+  (void)synth::VoiceFilter(instrument.filter);
+  (void)MusicPitchStepper(instrument.pitchSequencer);
+  if (const auto &osc = instrument.oscillators) {
+    if (!validOscillator(osc->a) || !validOscillator(osc->b) ||
+        (osc->bEnvelope && !validEnvelope(*osc->bEnvelope)) ||
+        !inRange(osc->bVelocityAmount, 0, 1)) {
+      throw std::invalid_argument("Invalid music oscillator settings");
+    }
+  } else if (instrument.partials.empty() || instrument.partials.size() > kMaxPartials ||
+             !std::ranges::all_of(instrument.partials, validPartial)) {
+    throw std::invalid_argument("Invalid music instrument partials");
+  }
+}
+
 void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, double secondsPerBeat) {
   const double loopBeats = musicLoopBeats(sequence);
   if (!inRange(sequence.bpm, 20, 300) ||
@@ -70,27 +92,7 @@ void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, do
       sequence.tracks.empty() || sequence.tracks.size() > 32) {
     throw std::invalid_argument("Invalid music loop tempo, length or track count");
   }
-  for (const auto &instrument : sequence.instruments) {
-    if (!validEnvelope(instrument.envelope) ||
-        (instrument.filterEnvelope && !validEnvelope(*instrument.filterEnvelope))) {
-      throw std::invalid_argument("Invalid music instrument envelope");
-    }
-    if (instrument.portamento.enabled && !inRange(instrument.portamento.seconds, .001f, 2)) {
-      throw std::invalid_argument("Invalid music portamento time");
-    }
-    (void)synth::VoiceFilter(instrument.filter);
-    (void)MusicPitchStepper(instrument.pitchSequencer);
-    if (const auto &osc = instrument.oscillators) {
-      if (!validOscillator(osc->a) || !validOscillator(osc->b) ||
-          (osc->bEnvelope && !validEnvelope(*osc->bEnvelope)) ||
-          !inRange(osc->bVelocityAmount, 0, 1)) {
-        throw std::invalid_argument("Invalid music oscillator settings");
-      }
-    } else if (instrument.partials.empty() || instrument.partials.size() > kMaxPartials ||
-               !std::ranges::all_of(instrument.partials, validPartial)) {
-      throw std::invalid_argument("Invalid music instrument partials");
-    }
-  }
+  for (const auto &instrument : sequence.instruments) validateInstrument(instrument);
 
   std::size_t notes = 0;
   double voiceWork = 0;
@@ -166,13 +168,14 @@ float OscillatorVoice::sample(const MusicPartial &partial, std::size_t frame, bo
   float width = partial.pulseWidth;
   if (pwmDepth > 0)
     width = std::clamp(width + pwmDepth * static_cast<float>(std::sin(pwmStep * frame)), .01f, .99f);
-  if (!vibrato && !varyingPitch) {
+  if (!vibrato && !varyingPitch && !runningPhase) {
     raw = pitchedSample(partial.waveform, width, step, step * frame);
     return partial.gain * raw;
   }
 
   const double vibratoMultiplier = vibrato ? std::exp2(vibratoCents(frame) / 1200.0) : 1.0;
   const double tunedStep = step * pitchMultiplier * vibratoMultiplier;
+  runningPhase = true;
   lastStep = tunedStep;
   raw = pitchedSample(partial.waveform, width, tunedStep, phase);
   phase += tunedStep;
@@ -304,6 +307,29 @@ void MusicVoice::start(const MusicNote &note, const MusicInstrument &patch,
   frame_ = 0;
 }
 
+// Called immediately after start() with a new patch. Preserve elapsed gate
+// time and oscillator continuity without replaying the note from its onset.
+void MusicVoice::resume(const MusicVoice &old, std::uint64_t clock) noexcept {
+  frame_ = old.frame_;
+  pitchStepper_.resume(clock, frame_);
+  if (filtered_ && old.filtered_) {
+    filter_.resumeFrom(old.filter_);
+    if (separateFilters_) filterB_.resumeFrom(old.separateFilters_ ? old.filterB_ : old.filter_);
+  }
+  const auto count = instrument_->oscillators ? 1u + instrument_->oscillators->bEnabled
+                                               : instrument_->partials.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    auto &source = voices_[i];
+    const auto &prior = old.voices_[i];
+    source.phase = prior.runningPhase ? prior.phase : std::fmod(prior.step * frame_, synth::kTwoPi);
+    source.runningPhase = true;
+    source.noise = prior.noise;
+    source.vibratoNoise = prior.vibratoNoise;
+    source.noiseCycle = prior.noiseCycle;
+    source.heldNoise = prior.heldNoise;
+  }
+}
+
 float MusicVoice::next() noexcept {
   const auto &instrument = *instrument_;
   const auto &osc = instrument.oscillators;
@@ -345,10 +371,7 @@ float MusicVoice::next() noexcept {
   return osc ? wave * velocity_ : wave * velocity_ * envelope;
 }
 
-// Automation applies to the mixed dry track, including any wrapped releases.
-void applyTrackAutomation(std::span<synth::StereoFrame> dry, const MusicTrack &track,
-                          const MusicTrackAutomation &automation, double secondsPerBeat,
-                          double loopBeats) {
+void validateAutomation(const MusicTrackAutomation &automation, double loopBeats) {
   const auto validatePoints = [loopBeats](const auto &points, float minimum) {
     double previous = -1;
     for (const auto &point : points) {
@@ -361,26 +384,25 @@ void applyTrackAutomation(std::span<synth::StereoFrame> dry, const MusicTrack &t
   };
   validatePoints(automation.gain, 0);
   validatePoints(automation.pan, -1);
+}
 
-  struct Curve {
-    const std::vector<MusicMixPoint> &points;
-    float fallback;
-    double secondsPerBeat;
-    std::size_t next = 0;
+float MixCurve::at(std::size_t frame) noexcept {
+  while (next < points.size() && frames(points[next].beat * secondsPerBeat) <= frame) ++next;
+  if (next == 0) return fallback;
+  const auto &last = points[next - 1];
+  if (!last.linearToNext || next == points.size()) return last.value;
+  const auto start = frames(last.beat * secondsPerBeat);
+  const auto end = frames(points[next].beat * secondsPerBeat);
+  return std::lerp(last.value, points[next].value, static_cast<float>(frame - start) / (end - start));
+}
 
-    float at(std::size_t frame) {
-      while (next < points.size() && frames(points[next].beat * secondsPerBeat) <= frame) ++next;
-      if (next == 0) return fallback;
-      const auto &last = points[next - 1];
-      if (!last.linearToNext || next == points.size()) return last.value;
-      const auto start = frames(last.beat * secondsPerBeat);
-      const auto end = frames(points[next].beat * secondsPerBeat);
-      return std::lerp(last.value, points[next].value, static_cast<float>(frame - start) / (end - start));
-    }
-  };
-
-  Curve gain{automation.gain, track.gain, secondsPerBeat};
-  Curve pan{automation.pan, track.pan, secondsPerBeat};
+// Automation applies to the mixed dry track, including any wrapped releases.
+void applyTrackAutomation(std::span<synth::StereoFrame> dry, const MusicTrack &track,
+                          const MusicTrackAutomation &automation, double secondsPerBeat,
+                          double loopBeats) {
+  validateAutomation(automation, loopBeats);
+  MixCurve gain{automation.gain, track.gain, secondsPerBeat};
+  MixCurve pan{automation.pan, track.pan, secondsPerBeat};
   for (std::size_t frame = 0; frame < dry.size(); ++frame) {
     const float mono = dry[frame].left * gain.at(frame);
     float left, right;

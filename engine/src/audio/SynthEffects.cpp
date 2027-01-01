@@ -181,6 +181,17 @@ float VoiceFilter::StateVariable::process(float input, float g, float damping, b
   return bandPass ? b : l;
 }
 
+void VoiceFilter::resumeFrom(const VoiceFilter &previous) noexcept {
+  if (previous.radiansPerHz_ != radiansPerHz_ || previous.bypass_ || bypass_) return;
+  phase_ = previous.phase_;
+  if (settings_.highPassHz && previous.settings_.highPassHz) highPass_ = previous.highPass_;
+  if (settings_.lowPassHz && previous.settings_.lowPassHz) {
+    lowPass_ = previous.lowPass_;
+    if (resonance_ && previous.resonance_) lp_ = previous.lp_;
+  }
+  if (settings_.bandPassHz && previous.settings_.bandPassHz) bp_ = previous.bp_;
+}
+
 float VoiceFilter::process(float sample, float envelopeLevel) noexcept {
   if (bypass_) return sample;
   float scale = scale_;

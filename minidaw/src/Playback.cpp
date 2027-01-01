@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -18,19 +19,58 @@ bool ready(std::future<Output>& job) {
 
 } // namespace
 
-bool Playback::initialize() { return audio_.initialize(); }
+bool Playback::initialize() { return audio_.initializeWithBufferFrames(512); }
 
-void Playback::play(Score score, bool loop) {
+void Playback::play(Score score, bool loop, const Json& instruments) {
     if (scoreJob_.valid()) throw std::runtime_error("Wait for the current render to finish.");
-    audio_.stopMusic();
-    playing_ = false;
+    stop();
+    RealtimeMusicOptions options;
+    options.loop = loop;
+    options.trackCapacity = 32;
+    options.instrumentCapacity = 32;
+    options.voiceLimit = 32;
+    options.oscillatorLimit = 128;
+    options.deriveNoiseSeed = score.effects.noiseSeed.has_value();
+    options.seed = score.effects.noiseSeed.value_or(0);
+    options.reverb = score.effects.reverb;
+    options.delays = score.effects.delays;
+    options.automation = score.effects.automation;
+    try {
+        live_ = audio_.playRealtimeMusic(score.sequence, std::move(options));
+    } catch (const std::invalid_argument&) {
+        // Scores above the simultaneous-onset limit still support buffered playback.
+        live_ = false;
+    }
+    if (live_) {
+        submitted_ = instruments;
+        playing_ = true;
+        bpm_ = score.sequence.bpm;
+        loop_ = loop;
+        length_ = std::llround(musicLoopBeats(score.sequence) * (60.0 / bpm_) * synth::kSampleRate);
+        return;
+    }
     scoreJob_ = std::async(std::launch::async, [score = std::move(score), loop] {
         return Rendered{renderMusicLoop(score.sequence, score.effects), score.sequence.bpm, loop};
     });
     rendering_ = true;
 }
 
+void Playback::syncInstruments(const Json& instruments) {
+    if (!live_) return;
+    // Keep the original compileScore order even when new IDs sort before old ones.
+    std::size_t index = 0;
+    for (auto& entry : submitted_.items()) {
+        auto current = instruments.find(entry.key());
+        if (current != instruments.end() && *current != entry.value()) {
+            if (!audio_.setRealtimeMusicInstrument(index, decodeInstrument(*current))) return;
+            entry.value() = *current;
+        }
+        ++index;
+    }
+}
+
 void Playback::stop() {
+    live_ = false;
     rendering_ = false;
     playing_ = false;
     audio_.stopMusic();
@@ -61,7 +101,8 @@ void Playback::update() {
             error_ = e.what();
         }
     }
-    if (playing_ && !loop_ && audio_.getMusicBufferFrame() >= length_) playing_ = false;
+    if (playing_ && !loop_ && (live_ ? audio_.getRealtimeMusicFrame() : audio_.getMusicBufferFrame()) >= length_)
+        stop();
 }
 
 void Playback::audition(MusicInstrument patch, int pitch, float velocity) {
@@ -88,7 +129,10 @@ void Playback::setVolume(int volume) {
     audio_.setMusicVolume(volume);
     audio_.setSfxVolume(volume);
 }
-double Playback::beat() const { return audio_.getMusicBufferFrame() * bpm_ / (60.0 * 48000.0); }
+double Playback::beat() const {
+    const auto frame = live_ ? audio_.getRealtimeMusicFrame() : audio_.getMusicBufferFrame();
+    return frame * bpm_ / (60.0 * synth::kSampleRate);
+}
 std::string Playback::takeError() { return std::exchange(error_, {}); }
 
 } // namespace minidaw

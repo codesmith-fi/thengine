@@ -43,6 +43,8 @@ class VoiceFilter {
 public:
   explicit VoiceFilter(VoiceFilterSettings settings = {}, int sampleRate = kSampleRate);
   void noteOn(int pitch, float velocity, FilterRouting routing = {}) noexcept;
+  /// Continue a previous filter's LFO phase and active stages at the same sample rate.
+  void resumeFrom(const VoiceFilter &previous) noexcept;
   [[nodiscard]] float process(float sample, float envelopeLevel = 0.0f) noexcept;
   void reset() noexcept;
 

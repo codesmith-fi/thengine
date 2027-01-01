@@ -218,6 +218,7 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
 
 struct AudioManager::Impl {
   SDL_AudioDeviceID deviceId = 0;
+  const char *bufferHint = "2048";
   MusicLoopStream music;
   std::unique_ptr<detail::RealtimeMusicOutput> realtimeMusic;
   std::atomic<detail::RealtimeMusicOutput *> realtimeInCallback{nullptr};
@@ -648,7 +649,7 @@ struct AudioManager::Impl {
       deviceId = 0;
     }
 
-    SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "2048",
+    SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, bufferHint,
                             SDL_HINT_OVERRIDE);
     const SDL_AudioSpec spec = makeDeviceSpec();
     deviceId = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
@@ -719,7 +720,10 @@ AudioManager::AudioManager() : m_impl(std::make_unique<Impl>()) {}
 
 AudioManager::~AudioManager() { shutdown(); }
 
-bool AudioManager::initialize() {
+bool AudioManager::initialize() { return initializeWithBufferFrames(2048); }
+
+bool AudioManager::initializeWithBufferFrames(int frames) {
+  if (frames != 256 && frames != 512 && frames != 1024 && frames != 2048) return false;
   if (m_impl->initialized) {
     return true;
   }
@@ -742,7 +746,8 @@ bool AudioManager::initialize() {
   }
   m_impl->subsystemOwned = true;
 
-  SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "2048",
+  m_impl->bufferHint = frames == 256 ? "256" : frames == 512 ? "512" : frames == 1024 ? "1024" : "2048";
+  SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, m_impl->bufferHint,
                           SDL_HINT_OVERRIDE);
 
   const SDL_AudioSpec spec = makeDeviceSpec();
@@ -1018,12 +1023,22 @@ std::uint32_t AudioManager::getMusicBufferFrame() const noexcept {
 
 bool AudioManager::playRealtimeMusic(MusicSequence score, RealtimeMusicOptions options) {
   if (!m_impl->initialized || !m_impl->postmixInstalled) return false;
-  auto prepared = std::make_unique<detail::RealtimeMusicOutput>(std::move(score), options);
+  auto prepared = std::make_unique<detail::RealtimeMusicOutput>(std::move(score), std::move(options));
   m_impl->stopRealtimeMusic();
   m_impl->music.stop();
   m_impl->realtimeMusic = std::move(prepared);
   m_impl->realtimeInCallback.store(m_impl->realtimeMusic.get());
   return true;
+}
+
+bool AudioManager::setRealtimeMusicInstrument(std::size_t index, MusicInstrument instrument) {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.setInstrument(index, std::move(instrument));
+}
+
+std::uint32_t AudioManager::getRealtimeMusicFrame() const noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live ? live->player.frame() : 0;
 }
 
 bool AudioManager::setRealtimeMusicTrackMix(std::size_t track, MusicTrackMix mix,

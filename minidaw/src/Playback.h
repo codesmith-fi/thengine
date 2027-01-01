@@ -11,7 +11,9 @@ namespace minidaw {
 class Playback {
 public:
     bool initialize();
-    void play(Score score, bool loop);
+    void play(Score score, bool loop, const Json& instruments);
+    void syncInstruments(const Json& instruments);
+    [[nodiscard]] bool live() const { return live_; }
     void stop();
     void update();
     void audition(thengine::audio::MusicInstrument patch, int pitch, float velocity);
@@ -30,6 +32,8 @@ private:
     thengine::audio::AudioManager audio_;
     std::future<Rendered> scoreJob_;
     std::future<std::vector<std::int16_t>> noteJob_;
+    Json submitted_;
+    bool live_ = false;
     bool playing_ = false;
     bool rendering_ = false;
     bool loop_ = true;

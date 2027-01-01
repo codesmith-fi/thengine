@@ -169,8 +169,8 @@ void Editor::toolbar() {
     if (ImGui::Button("Play")) runAction([&] {
         auto score = compileScore(project_, true);
         playback_.setVolume(project_.at("volume").get<int>());
-        playback_.play(std::move(score), loop_);
-        status_ = "Rendering preview…";
+        playback_.play(std::move(score), loop_, project_.at("instruments"));
+        status_ = playback_.live() ? "" : "Buffered preview. Restart playback to hear instrument edits.";
     });
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -654,7 +654,6 @@ void Editor::automation(Json& pattern) {
 bool Editor::frame() {
     playback_.update();
     if (auto warning = playback_.takeError(); !warning.empty()) status_ = warning;
-    if (playback_.playing() && status_ == "Rendering preview…") status_.clear();
     const auto* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -671,6 +670,7 @@ bool Editor::frame() {
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
     ImGui::End();
     runAction([&] { inspector(); });
+    if (playback_.live()) runAction([&] { playback_.syncInstruments(project_.at("instruments")); });
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
     return true;
