@@ -7,6 +7,7 @@
 #include <utility>
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace minidaw {
 namespace {
@@ -480,30 +481,110 @@ void Editor::inspector() {
 }
 
 void Editor::mixer() {
+    constexpr float stripWidth = 80, gap = 4, effectsWidth = 410;
     const Changed changed = [this] { record(); };
     auto& tracks = project_.at("tracks");
     ImGui::SeparatorText("Mixer");
-    if (ImGui::BeginChild("Channel strips", {0, 147}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+    const float height = std::clamp(ImGui::GetContentRegionAvail().y - (status_.empty() ? 0 : 24), 242.f, 340.f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, {0.105f, .139f, .19f, 1});
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, {.29f, .78f, .69f, 1});
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7);
+
+    // Draws the strip and its heading. Returns true when the heading or empty space is clicked.
+    const auto strip = [&](ImVec2 p, float stripHeight, ImU32 color, const char* number, const char* name,
+                           bool selected) {
+        auto* d = ImGui::GetWindowDrawList();
+        const ImVec2 end{p.x + stripWidth, p.y + stripHeight};
+        d->AddRectFilled(p, end, IM_COL32(34, 45, 61, 255), 5);
+        d->AddRectFilled(p, end, (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, selected ? 90 : 40), 5);
+        d->AddRectFilled(p, {end.x, p.y + 36}, color, 5, ImDrawFlags_RoundCornersTop);
+        d->PushClipRect({p.x + 6, p.y}, {end.x - 4, p.y + 36}, true);
+        d->AddText({p.x + 6, p.y + 2}, IM_COL32(255, 255, 255, 170), number);
+        d->AddText({p.x + 6, p.y + 17}, IM_COL32_WHITE, name);
+        d->PopClipRect();
+        if (selected) d->AddRect(p, end, IM_COL32(242, 207, 123, 255), 5, 0, 1.5f);
+        ImGui::SetCursorScreenPos(p);
+        ImGui::SetNextItemAllowOverlap();
+        const bool clicked = ImGui::InvisibleButton("strip", {stripWidth, stripHeight});
+        if (ImGui::IsItemHovered() && ImGui::GetIO().MousePos.y < p.y + 36) ImGui::SetTooltip("%s", name);
+        return clicked;
+    };
+
+    constexpr auto flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {6, 6});
+    if (ImGui::BeginChild("Master strip", {stripWidth + 12, height}, ImGuiChildFlags_Borders, flags)) {
+        const auto p = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetContentRegionAvail().y;
+        strip(p, h, IM_COL32(72, 88, 108, 255), "Master", "Volume", false);
+        int volume = project_.at("volume").get<int>();
+        float level = static_cast<float>(volume) / 100;
+        const auto apply = [&](int next) {
+            if (next == volume) return;
+            record();
+            project_["volume"] = volume = next;
+            playback_.setVolume(next);
+        };
+        ImGui::SetCursorScreenPos({p.x, p.y + 42});
+        if (fader("volume", level, stripWidth, h - 72)) apply(static_cast<int>(std::lround(level * 100)));
+        ImGui::SetCursorScreenPos({p.x + 10, p.y + h - 26});
+        ImGui::SetNextItemWidth(stripWidth - 20);
+        int typed = volume;
+        if (ImGui::DragInt("##level", &typed, .3f, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) apply(typed);
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    const float channels = std::max(180.f, ImGui::GetContentRegionAvail().x - effectsWidth - 8);
+    if (ImGui::BeginChild("Channel strips", {channels, height}, ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_HorizontalScrollbar)) {
+        const auto origin = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetContentRegionAvail().y;
+        const bool solo = std::ranges::any_of(tracks, [](const Json& t) { return t.value("solo", false); });
         for (std::size_t i = 0; i < tracks.size(); ++i) {
-            if (i != 0) ImGui::SameLine();
             ImGui::PushID(static_cast<int>(i));
-            if (ImGui::BeginChild("Channel", {185, 125}, ImGuiChildFlags_Borders)) {
-                auto& track = tracks.at(i);
-                const auto label = track.value("name", track.at("instrument").get<std::string>());
-                if (ImGui::Selectable(label.c_str(), track_ == i)) selectClip(i, 0);
-                slider(track, "gain", "Gain", .6f, 0, 1, changed, "%.2f");
-                slider(track, "pan", "Pan", 0, -1, 1, changed, "%.2f");
-                flag(track, "mute", "Mute", false, changed);
-                ImGui::SameLine();
-                flag(track, "solo", "Solo", false, changed);
+            auto& track = tracks.at(i);
+            const ImVec2 p{origin.x + static_cast<float>(i) * (stripWidth + gap), origin.y};
+            const auto name = track.value("name", track.at("instrument").get<std::string>());
+            const auto number = std::to_string(i + 1);
+            if (strip(p, h, trackColor(i), number.c_str(), name.c_str(), track_ == i)) selectClip(i, 0);
+
+            ImGui::SetCursorScreenPos({p.x + (stripWidth - 36) / 2, p.y + 40});
+            float pan = track.value("pan", 0.f);
+            if (panKnob(pan)) { record(); track["pan"] = pan; }
+
+            const bool muted = track.value("mute", false), soloed = track.value("solo", false);
+            ImGui::SetCursorScreenPos({p.x + 10, p.y + 80});
+            if (lamp("M", muted, IM_COL32(240, 112, 104, 255), "Mute")) { record(); track["mute"] = !muted; }
+            ImGui::SetCursorScreenPos({p.x + stripWidth - 38, p.y + 80});
+            if (lamp("S", soloed, IM_COL32(242, 207, 123, 255), "Solo")) { record(); track["solo"] = !soloed; }
+
+            // Silent tracks look dimmed, also when another track's solo silences them.
+            const bool silent = muted || (solo && !soloed);
+            ImGui::SetCursorScreenPos({p.x, p.y + 104});
+            float gain = track.value("gain", .6f);
+            if (fader("gain", gain, stripWidth, h - 134)) { record(); track["gain"] = gain; }
+            ImGui::SetCursorScreenPos({p.x + 10, p.y + h - 26});
+            ImGui::SetNextItemWidth(stripWidth - 20);
+            if (ImGui::DragFloat("##value", &gain, .003f, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+                record();
+                track["gain"] = gain;
             }
-            ImGui::EndChild();
+            if (silent)
+                ImGui::GetWindowDrawList()->AddRectFilled({p.x + 1, p.y + 102}, {p.x + stripWidth - 1, p.y + h - 2},
+                                                          IM_COL32(18, 22, 31, 150), 5);
             ImGui::PopID();
         }
     }
     ImGui::EndChild();
-    if (ImGui::TreeNode("Effects")) {
-        if (!tracks.empty() && ImGui::TreeNode("Selected Track Delay")) {
+    ImGui::PopStyleVar();
+    ImGui::SameLine();
+
+    if (ImGui::BeginChild("Effects", {0, height}, ImGuiChildFlags_Borders)) {
+        const auto origin = ImGui::GetCursorPos();
+        ImGui::PushItemWidth(100);
+        ImGui::BeginGroup();
+        ImGui::TextUnformatted("Selected Track Delay");
+        if (!tracks.empty()) {
             auto& track = tracks.at(track_);
             if (!track.contains("delay")) {
                 if (ImGui::Button("Enable Delay")) { record(); track["delay"] = {{"wet", .18}}; }
@@ -513,22 +594,26 @@ void Editor::mixer() {
                 slider(delay, "seconds", "Time (s)", .35f, .005f, 2, changed);
                 slider(delay, "feedback", "Feedback", .25f, 0, .8f, changed);
             }
-            ImGui::TreePop();
         }
-        if (ImGui::TreeNode("Master Reverb")) {
-            if (!project_.contains("reverb")) {
-                if (ImGui::Button("Enable Reverb")) { record(); project_["reverb"] = {{"wet", .15}}; }
-            } else {
-                auto& reverb = project_.at("reverb");
-                slider(reverb, "wet", "Wet##reverb", 0, 0, 1, changed);
-                slider(reverb, "size", "Room Size", 1, .5f, 2, changed);
-                slider(reverb, "decaySeconds", "Decay (s)", 2, .2f, 8, changed);
-                slider(reverb, "dampingHz", "Damping (Hz)", 4200, 20, 20000, changed, "%.0f");
-            }
-            ImGui::TreePop();
+        ImGui::EndGroup();
+        ImGui::SetCursorPos({origin.x + 190, origin.y});
+        ImGui::BeginGroup();
+        ImGui::TextUnformatted("Master Reverb");
+        if (!project_.contains("reverb")) {
+            if (ImGui::Button("Enable Reverb")) { record(); project_["reverb"] = {{"wet", .15}}; }
+        } else {
+            auto& reverb = project_.at("reverb");
+            slider(reverb, "wet", "Wet##reverb", 0, 0, 1, changed);
+            slider(reverb, "size", "Room Size", 1, .5f, 2, changed);
+            slider(reverb, "decaySeconds", "Decay (s)", 2, .2f, 8, changed);
+            slider(reverb, "dampingHz", "Damping (Hz)", 4200, 20, 20000, changed, "%.0f");
         }
-        ImGui::TreePop();
+        ImGui::EndGroup();
+        ImGui::PopItemWidth();
     }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
 }
 
 } // namespace minidaw

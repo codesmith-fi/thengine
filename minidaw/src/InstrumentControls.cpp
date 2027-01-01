@@ -2,6 +2,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <string_view>
@@ -174,5 +175,96 @@ void filterGraph(const Json& filter) {
     d->AddText({p.x + 6, p.y + 63}, mint, "20 Hz    Base");
     d->AddText({p.x + 115, p.y + 63}, amber, "Envelope peak");
     d->AddText({p.x + width - 53, p.y + 63}, mint, "20 kHz");
+}
+
+unsigned trackColor(std::size_t track) {
+    constexpr std::array colors{IM_COL32(59, 113, 152, 255), IM_COL32(61, 123, 107, 255),
+                                IM_COL32(115, 93, 158, 255), IM_COL32(150, 106, 66, 255)};
+    return colors[track % colors.size()];
+}
+
+bool fader(const char* id, float& value, float width, float height) {
+    constexpr float capHeight = 22;
+    const auto p = ImGui::GetCursorScreenPos();
+    const float top = p.y + capHeight / 2, travel = height - capHeight;
+    const float x = p.x + width / 2;
+    ImGui::InvisibleButton(id, {width, height});
+    const float mouse = ImGui::GetIO().MousePos.y;
+    auto* grab = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetItemID());
+    if (ImGui::IsItemActivated()) {
+        // Keep the cap under the pointer. A click outside the cap moves it there.
+        const float offset = mouse - (top + travel * (1 - value));
+        *grab = std::abs(offset) <= capHeight / 2 ? offset : 0;
+    }
+    bool edited = false;
+    if (ImGui::IsItemActive()) {
+        const float next = std::clamp(1 - (mouse - *grab - top) / travel, 0.f, 1.f);
+        // Ignore the rounding error of a cap that has not moved.
+        edited = std::abs(next - value) * travel > .01f;
+        if (edited) value = next;
+    }
+    const bool lit = ImGui::IsItemActive() || ImGui::IsItemHovered();
+    const float y = top + travel * (1 - value);
+    auto* d = ImGui::GetWindowDrawList();
+    for (int i = 0; i <= 10; ++i) {
+        const float tick = top + travel * i / 10, length = i % 5 ? 4.f : 8.f;
+        for (const float side : {-1.f, 1.f})
+            d->AddLine({x + side * 9, tick}, {x + side * (9 + length), tick}, IM_COL32(67, 84, 105, 255));
+    }
+    d->AddRectFilled({x - 3, top}, {x + 3, top + travel}, panel, 3);
+    d->AddRectFilled({x - 1.5f, y}, {x + 1.5f, top + travel}, mint, 1.5f);
+    const ImVec2 low{x - 13, y - capHeight / 2}, high{x + 13, y + capHeight / 2};
+    d->AddRectFilled({low.x + 1, low.y + 2}, {high.x + 1, high.y + 2}, IM_COL32(0, 0, 0, 110), 4);
+    d->AddRectFilled(low, high, lit ? IM_COL32(222, 231, 242, 255) : IM_COL32(184, 197, 214, 255), 4);
+    d->AddRectFilled({low.x, y}, high, IM_COL32(0, 0, 0, 38), 4, ImDrawFlags_RoundCornersBottom);
+    d->AddLine({low.x + 3, y}, {high.x - 3, y}, IM_COL32(24, 34, 47, 255), 2);
+    return edited;
+}
+
+bool panKnob(float& pan) {
+    constexpr float size = 36;
+    const auto p = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("pan", {size, size});
+    const bool active = ImGui::IsItemActive(), hovered = ImGui::IsItemHovered();
+    const float before = pan;
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) pan = 0;
+    else if (active) {
+        const auto& io = ImGui::GetIO();
+        pan = std::clamp(pan - io.MouseDelta.y * (io.KeyShift ? .001f : .01f), -1.f, 1.f);
+    }
+    if (active || hovered) {
+        const int percent = static_cast<int>(std::lround(std::abs(pan) * 100));
+        if (percent == 0) ImGui::SetTooltip("Pan: center\nDrag vertically. Shift for fine adjustment.");
+        else ImGui::SetTooltip("Pan: %d%% %s\nDouble-click to center.", percent, pan < 0 ? "left" : "right");
+    }
+    auto* d = ImGui::GetWindowDrawList();
+    const ImVec2 center{p.x + size / 2, p.y + size / 2};
+    constexpr float middle = 4.712389f;
+    const float angle = middle + 2.36f * pan;
+    d->AddCircleFilled(center, 12, active || hovered ? IM_COL32(66, 86, 108, 255) : IM_COL32(49, 65, 83, 255));
+    d->PathArcTo(center, 16, middle - 2.36f, middle + 2.36f);
+    d->PathStroke(IM_COL32(67, 84, 105, 255), 0, 3);
+    if (pan != 0) {
+        d->PathArcTo(center, 16, std::min(middle, angle), std::max(middle, angle));
+        d->PathStroke(mint, 0, 3);
+    }
+    d->AddLine(center, {center.x + 11 * std::cos(angle), center.y + 11 * std::sin(angle)}, mint, 2);
+    return pan != before;
+}
+
+bool lamp(const char* label, bool on, unsigned color, const char* tooltip) {
+    constexpr float width = 28, height = 20;
+    const auto p = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton(label, {width, height});
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered) ImGui::SetTooltip("%s", tooltip);
+    auto* d = ImGui::GetWindowDrawList();
+    const ImVec2 end{p.x + width, p.y + height};
+    d->AddRectFilled(p, end, on ? color : panel, 4);
+    d->AddRect(p, end, hovered ? mint : IM_COL32(67, 84, 105, 255), 4);
+    const auto text = ImGui::CalcTextSize(label);
+    d->AddText({p.x + (width - text.x) / 2, p.y + (height - text.y) / 2},
+               on ? IM_COL32(20, 26, 36, 255) : IM_COL32(167, 186, 211, 255), label);
+    return clicked;
 }
 } // namespace minidaw

@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "InstrumentControls.h"
 
 #include "imgui.h"
 #include "misc/cpp/imgui_stdlib.h"
@@ -15,8 +16,6 @@ constexpr ImU32 kGrid = IM_COL32(62, 76, 96, 140);
 constexpr ImU32 kHead = IM_COL32(242, 207, 123, 255);
 constexpr ImU32 kNote = IM_COL32(164, 140, 239, 255);
 constexpr ImU32 kCurve = IM_COL32(101, 202, 180, 255);
-constexpr std::array kTrackColors{IM_COL32(59, 113, 152, 255), IM_COL32(61, 123, 107, 255),
-    IM_COL32(115, 93, 158, 255), IM_COL32(150, 106, 66, 255)};
 
 constexpr float kKeyWidth = 48;
 double quantize(double beat, double step) { return std::floor(beat / step + 1e-6) * step; }
@@ -250,12 +249,6 @@ void Editor::toolbar() {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    int volume = project_.at("volume").get<int>();
-    ImGui::SetNextItemWidth(130);
-    if (ImGui::SliderInt("Master", &volume, 0, 100)) {
-        record(); project_["volume"] = volume; playback_.setVolume(volume);
-    }
-    ImGui::SameLine();
     if (project_.dump() != saved_) ImGui::TextColored({1, .77f, .43f, 1}, "Unsaved");
 
     if (ImGui::GetContentRegionAvail().x > 1320) ImGui::SameLine();
@@ -392,7 +385,7 @@ void Editor::arrangement() {
                 const float x = start.x + clip.at("beat").get<float>() * arrangementScale_;
                 const auto& pattern = patterns.at(id);
                 const float right = x + pattern.at("length").get<float>() * arrangementScale_ - 2;
-                const auto color = kTrackColors[t % kTrackColors.size()];
+                const auto color = trackColor(t);
                 draw->AddRectFilled({x, y + 2}, {right, y + row - 2}, color, 3);
                 draw->PushClipRect({x, y + 2}, {right, y + row - 2}, true);
                 draw->AddText({x + 5, y + 3}, IM_COL32_WHITE, id.c_str());
@@ -535,7 +528,9 @@ void Editor::pianoRoll() {
         if (ImGui::Button("Delete Note")) { record(); notes.erase(notes.begin() + note_); note_ = -1; }
     }
 
-    if (ImGui::BeginChild("Roll scroll", {0, 300}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+    // Give up some rows in a short window so that the mixer faders stay visible.
+    const float height = std::clamp(ImGui::GetContentRegionAvail().y - 325, 220.f, 300.f);
+    if (ImGui::BeginChild("Roll scroll", {0, height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         constexpr float row = 12;
         constexpr int count = 24;
         const auto cursor = ImGui::GetCursorScreenPos();

@@ -60,8 +60,12 @@ Closing the window with unsaved changes asks for confirmation first.
   **Audition C4** button is held, up to 16 at once. Instrument edits apply
   from the next key press. **Velocity** controls
   preview strength. **Load as new** assigns a preset to the selected track.
-- The mixer has per-track gain, pan, mute and solo, plus track delay and master
-  reverb under **Effects**. **Play** starts live synthesis on the device clock.
+- The mixer has a vertical volume fader for the master and each track. Drag the
+  cap or click the slot, or type a value in the box below by double-clicking it.
+  Each track also has a pan knob, **M** (mute) and **S** (solo). Drag the knob
+  vertically, with Shift for fine adjustment, and double-click it to center.
+  Click a strip to select its track. Silent tracks are dimmed. Selected track
+  delay and master reverb are on the right. **Play** starts live synthesis on the device clock.
   Instrument edits, undo and redo affect held and future notes on every track
   using the same instrument. A 4 ms crossfade smooths changes. Master volume
   also updates live. Restart for arrangement, routing, mixer or effect changes.
