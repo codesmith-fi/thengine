@@ -149,4 +149,22 @@ std::string usePreset(Json& project, std::size_t track, const Json& preset) {
     return name;
 }
 
+void dropUnusedPreset(Json& project, const Json& bank, const std::string& name) {
+    auto& instruments = project.at("instruments");
+    if (!instruments.contains(name) ||
+        std::ranges::any_of(project.at("tracks"), [&](const Json& track) { return track.at("instrument") == name; }))
+        return;
+    for (const auto& group : bank.at("groups"))
+        for (const auto& preset : group.at("presets")) {
+            // The song numbers an instrument when its name is taken.
+            const auto wanted = preset.at("name").get<std::string>();
+            const bool named = name == wanted || (name.starts_with(wanted + " ") &&
+                name.find_first_not_of("0123456789", wanted.size() + 1) == std::string::npos);
+            if (named && usablePreset(preset) && preset.at("instrument") == instruments.at(name)) {
+                instruments.erase(name);
+                return;
+            }
+        }
+}
+
 } // namespace minidaw

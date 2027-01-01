@@ -45,5 +45,8 @@ std::size_t movePreset(Json& bank, std::size_t group, std::size_t preset, std::s
 /// Gives the track the preset's sound and returns the name of the song's instrument. An
 /// instrument with the same name and sound is reused, otherwise the song gets a new one.
 std::string usePreset(Json& project, std::size_t track, const Json& preset);
+/// Removes a song instrument that no track plays when the bank has it unchanged, so presets
+/// that were only tried do not pile up in the song. Edited instruments stay.
+void dropUnusedPreset(Json& project, const Json& bank, const std::string& name);
 
 } // namespace minidaw

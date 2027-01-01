@@ -40,7 +40,9 @@ void Editor::useSelectedPreset() {
     if (!bank_.preset || project_.at("tracks").empty() || recorder_ || countingTrack_) return;
     const auto& preset = bank_.data.at("groups").at(bank_.preset->first).at("presets").at(bank_.preset->second);
     auto next = project_;
+    const auto previous = next.at("tracks").at(track_).at("instrument").get<std::string>();
     const auto name = usePreset(next, track_, preset);
+    dropUnusedPreset(next, bank_.data, previous);
     // Not a drag, so the next edit gets an undo step of its own.
     lastEditItem_ = 0;
     record();

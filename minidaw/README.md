@@ -98,7 +98,8 @@ them to restore the default layout. Under Wayland the desktop places the main wi
   left, and **All** lists every preset. **Search by name** filters the list.
   Select a preset and press **Use on** the track, or double-click it: the song
   gets its own copy, so later changes to the bank or the song do not affect each
-  other. **Add from song** stores an instrument of the open song, and **Add from
+  other. The song holds only the presets you use: one that you replace before
+  changing it leaves the song when no other track plays it. **Add from song** stores an instrument of the open song, and **Add from
   file** a file made with **Save preset**. While **All** is shown, new presets go
   to the group **General**. Presets can be renamed, moved and deleted, and
   groups added, renamed and deleted. Deleting a preset, or a group that has

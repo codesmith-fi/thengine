@@ -73,6 +73,14 @@ void model(const std::filesystem::path& folder) {
     CHECK(usePreset(project, 0, star) == "Star Pad 2" && project.at("instruments").at("Star Pad") == patch(.1));
     (void)compileScore(project);
 
+    // A tried preset leaves the song when no track plays it. Edited and shared ones stay.
+    project["tracks"][0]["instrument"] = "sine";
+    dropUnusedPreset(project, bank, "Star Pad 2");
+    dropUnusedPreset(project, bank, "Star Pad"); // Edited above.
+    dropUnusedPreset(project, bank, "sine");     // Still played.
+    CHECK(!project.at("instruments").contains("Star Pad 2"));
+    CHECK(project.at("instruments").contains("Star Pad") && project.at("instruments").contains("sine"));
+
     removePreset(bank, strings, 0);
     removePresetGroup(bank, strings);
     CHECK(bank.at("groups").size() == 1);
