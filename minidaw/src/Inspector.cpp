@@ -343,16 +343,6 @@ void Editor::openInstrument() {
 }
 
 void Editor::instrumentBar() {
-    if (ImGui::Button("+ Instrument")) {
-        record();
-        const auto id = nextId(project_["instruments"], "instrument-");
-        project_["instruments"][id] = {{"envelope", defaultEnvelope()},
-                                       {"partials", Json::array({Json::array({1, .6})})}};
-        activeInstrument_ = id;
-        openInstrument();
-        if (!project_.at("tracks").empty()) project_["tracks"][track_]["instrument"] = id;
-    }
-    ImGui::SameLine();
     ImGui::SetNextItemWidth(120);
     auto& instruments = project_.at("instruments");
     if (ImGui::BeginCombo("##instrument", activeInstrument_.c_str())) {
@@ -367,6 +357,16 @@ void Editor::instrumentBar() {
     }
     ImGui::SameLine();
     if (ImGui::Button("Edit instrument")) openInstrument();
+    ImGui::SameLine();
+    if (ImGui::Button("New Instrument")) {
+        record();
+        const auto id = nextId(project_["instruments"], "instrument-");
+        project_["instruments"][id] = {{"envelope", defaultEnvelope()},
+                                       {"partials", Json::array({Json::array({1, .6})})}};
+        activeInstrument_ = id;
+        openInstrument();
+        if (!project_.at("tracks").empty()) project_["tracks"][track_]["instrument"] = id;
+    }
 }
 
 void Editor::inspector() {
