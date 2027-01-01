@@ -5,6 +5,14 @@ synthesis, sequencer and effects. A new project starts with one track. Its
 Dear ImGui window uses the optional `thengine::imgui` target. The editor uses
 thengine's public window and audio services.
 
+## Typing values
+
+Right-click or Ctrl+click a slider, a drag field or an envelope knob to type its value;
+drag fields and knobs also open on double-click. Enter, Tab or a click elsewhere stores
+the number, limited to the range of the control, which a tooltip shows. Escape, or text
+that is not a number, keeps the old value. A comma works as the decimal separator.
+The mixer keeps its own controls.
+
 ## Build and run
 
 From the repository root:
