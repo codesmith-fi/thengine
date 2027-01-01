@@ -28,7 +28,10 @@ public:
 
 private:
     void toolbar();
-    void arrangement();
+    /// The track panel and its splitter. `footer` is the height of the messages below the editor.
+    void arrangement(float footer);
+    void splitter(float visible, float largest);
+    void patternList();
     void pianoRoll();
     void instrumentBar();
     void inspector();
@@ -61,6 +64,10 @@ private:
     void selectClip(std::size_t track, int clip);
     void selectPattern(const std::string& id);
     [[nodiscard]] double loopBeats() const;
+    /// Show a pattern, on a clip that plays it when there is one.
+    void showPattern(const std::string& id);
+    /// Keep the selection valid after the project is replaced.
+    void reselect();
 
     Json project_;
     std::vector<Json> undo_;
@@ -103,6 +110,11 @@ private:
     int bottomPitch_ = 45;
     float zoom_ = 60.0f;
     float arrangementScale_ = 24.0f;
+    float trackHeight_ = 252.0f; ///< Set with the splitter and saved with the windows.
+    float resizeStart_ = 0.0f;
+    bool resizing_ = false;
+    std::size_t shownTrack_ = 0;
+    std::string listedPattern_;
     double snap_ = .25;
 
     bool openFilePanel_ = false;

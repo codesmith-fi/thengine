@@ -43,6 +43,14 @@ bool shown(const char* name) {
     return window && window->WasActive;
 }
 
+// Height of the track panel, a child of the main window.
+float trackPanelHeight() {
+    for (const auto* window : GImGui->Windows)
+        if (window->WasActive && std::string_view(window->Name).find("Arrangement scroll") != std::string_view::npos)
+            return window->Size.y;
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -80,6 +88,15 @@ int main(int argc, char** argv) {
     launch(folder, [&](Editor& editor) { editor.open(project); }, [&] {
         CHECK(ImGui::GetMainViewport()->Size.x == 1200 && ImGui::GetMainViewport()->Size.y == 800);
         CHECK(shown("Mixer") && !shown(instrument));
+    });
+
+    // The splitter position is kept, and only a larger window shows more than fits.
+    const auto session = R"({"formatVersion":1,"mixer":false,"instruments":[],"project":"","trackHeight":)";
+    write(folder / "session.json", std::string(session) + "180}");
+    launch(folder, nothing, [&] { CHECK(trackPanelHeight() == 180); });
+    write(folder / "session.json", std::string(session) + "3000}");
+    launch(folder, nothing, [&] {
+        CHECK(trackPanelHeight() > 180 && trackPanelHeight() < ImGui::GetMainViewport()->Size.y - 220);
     });
 
     // Damaged files give the defaults, and a newer session file is left alone.

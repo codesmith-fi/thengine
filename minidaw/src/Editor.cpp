@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <string_view>
+#include <tuple>
 
 namespace minidaw {
 namespace {
@@ -18,6 +19,10 @@ constexpr ImU32 kNote = IM_COL32(164, 140, 239, 255);
 constexpr ImU32 kCurve = IM_COL32(101, 202, 180, 255);
 
 constexpr float kKeyWidth = 48;
+constexpr float kPatternListWidth = 176;
+constexpr float kMinTrackHeight = 96;
+constexpr float kMinEditorHeight = 220;
+constexpr float kSplitterHeight = 8;
 double quantize(double beat, double step) { return std::floor(beat / step + 1e-6) * step; }
 const char* noteName(int pitch) {
     constexpr std::array names{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -36,6 +41,13 @@ void grid(ImDrawList* draw, ImVec2 origin, float height, float scale, double len
             draw->AddText({x + 5, origin.y + 4}, IM_COL32(147, 161, 181, 255),
                           std::to_string(static_cast<int>(std::round(barIndex)) + 1).c_str());
     }
+}
+
+// Orders "pattern-2" before "pattern-10".
+auto naturalKey(const std::string& id) {
+    const auto last = id.find_last_not_of("0123456789");
+    const auto split = last == std::string::npos ? 0 : last + 1;
+    return std::tuple(id.substr(0, split), id.size() - split, id.substr(split));
 }
 
 // Explain a lane that the instrument cannot express. Null when it is audible.
@@ -130,7 +142,7 @@ void Editor::undo() {
     redo_.push_back(std::move(project_));
     project_ = std::move(undo_.back());
     undo_.pop_back();
-    selectClip(track_, clip_);
+    reselect();
 }
 
 void Editor::redo() {
@@ -139,7 +151,7 @@ void Editor::redo() {
     undo_.push_back(std::move(project_));
     project_ = std::move(redo_.back());
     redo_.pop_back();
-    selectClip(track_, clip_);
+    reselect();
 }
 
 void Editor::runAction(const std::function<void()>& action) {
@@ -178,6 +190,35 @@ void Editor::selectClip(std::size_t track, int clip) {
     clip_ = clips.empty() ? -1 : std::clamp(clip, 0, static_cast<int>(clips.size()) - 1);
     activePattern_.clear();
     if (clip_ >= 0) selectPattern(clips.at(clip_).at("pattern").get<std::string>());
+}
+
+void Editor::showPattern(const std::string& id) {
+    const auto& tracks = project_.at("tracks");
+    const auto plays = [&](std::size_t t, int c) {
+        return tracks.at(t).at("clips").at(c).at("pattern") == id;
+    };
+    // Stay on the current clip or track when it plays the pattern.
+    if (track_ < tracks.size() && clip_ >= 0 && plays(track_, clip_)) {
+        selectPattern(id);
+        return;
+    }
+    for (std::size_t i = 0; i <= tracks.size(); ++i) {
+        const auto t = i == 0 ? track_ : i - 1;
+        if (t >= tracks.size()) continue;
+        for (int c = 0; c < static_cast<int>(tracks.at(t).at("clips").size()); ++c)
+            if (plays(t, c)) {
+                selectClip(t, c);
+                return;
+            }
+    }
+    clip_ = -1;
+    selectPattern(id);
+}
+
+void Editor::reselect() {
+    const auto unplaced = clip_ < 0 ? activePattern_ : std::string();
+    selectClip(track_, clip_);
+    if (project_.at("patterns").contains(unplaced)) showPattern(unplaced);
 }
 
 void Editor::audition(int pitch, const std::string& instrument, int key) {
@@ -462,7 +503,7 @@ void Editor::toolbar() {
     }
 }
 
-void Editor::arrangement() {
+void Editor::arrangement(float footer) {
     auto& tracks = project_.at("tracks");
     ImGui::TextUnformatted("Arrangement");
     ImGui::SameLine();
@@ -494,9 +535,11 @@ void Editor::arrangement() {
     });
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(clip_ < 0);
+    ImGui::BeginDisabled(activePattern_.empty());
     if (ImGui::Button("Copy Pattern")) patternClipboard_ = project_.at("patterns").at(activePattern_);
+    ImGui::EndDisabled();
     ImGui::SameLine();
+    ImGui::BeginDisabled(clip_ < 0);
     if (ImGui::Button("Make Unique")) { record(); selectPattern(makeUnique(project_, track_, clip_)); }
     ImGui::SameLine();
     if (ImGui::Button("Cut Clip")) {
@@ -517,7 +560,13 @@ void Editor::arrangement() {
         record(); project_.erase("loopBars"); project_["loopBeats"] = std::clamp(beats, 1.0f, 1500.0f);
     }
 
-    if (ImGui::BeginChild("Arrangement scroll", {0, 193}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+    // The tracks take the height set with the splitter, as far as the window allows.
+    const bool oneControlRow = ImGui::GetContentRegionAvail().x > 1060;
+    const float controls = ImGui::GetFrameHeightWithSpacing() * (oneControlRow ? 1.0f : 2.0f);
+    const float largest = std::max(kMinTrackHeight, ImGui::GetContentRegionAvail().y - footer - controls -
+        kSplitterHeight - 2 * ImGui::GetStyle().ItemSpacing.y - kMinEditorHeight);
+    const float visible = std::clamp(trackHeight_, kMinTrackHeight, largest);
+    if (ImGui::BeginChild("Arrangement scroll", {0, visible}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         constexpr float label = 104;
         constexpr float row = 33;
         constexpr float ruler = 23;
@@ -530,9 +579,21 @@ void Editor::arrangement() {
                                ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
         grid(draw, start, height, arrangementScale_, loopBeats(), 1, barBeats(project_), true);
         const auto mouse = ImGui::GetMousePos();
-        const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        const float scroll = ImGui::GetScrollY();
+        // The ruler stays on top of the scrolled tracks and takes their clicks.
+        const bool onRuler = scroll > 0 && mouse.y < origin.y + scroll + ruler;
+        const bool hovered = ImGui::IsItemHovered() && !onRuler;
+        const bool click = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
         const bool dbl = click && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-        const bool destination = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+        const bool destination = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+        // Bring a newly selected track into view.
+        if (shownTrack_ != track_) {
+            shownTrack_ = track_;
+            const float top = row * static_cast<float>(track_);
+            const float room = visible - ruler - 2 * ImGui::GetStyle().WindowPadding.y - ImGui::GetStyle().ScrollbarSize;
+            if (top < scroll) ImGui::SetScrollY(top);
+            else if (top + row > scroll + room) ImGui::SetScrollY(top + row - room);
+        }
         const auto& patterns = project_.at("patterns");
         bool hit = false;
         for (std::size_t t = 0; t < tracks.size(); ++t) {
@@ -588,6 +649,13 @@ void Editor::arrangement() {
                 }
             }
         }
+        if (scroll > 0) {
+            const auto corner = ImGui::GetWindowPos();
+            const float top = origin.y + scroll;
+            draw->AddRectFilled({corner.x + 1, corner.y + 1}, {corner.x + ImGui::GetWindowWidth() - 1, top + ruler},
+                                ImGui::GetColorU32(ImGuiCol_WindowBg));
+            grid(draw, {start.x, top}, ruler, arrangementScale_, loopBeats(), 1, barBeats(project_), true);
+        }
         if (playback_.playing()) {
             const auto x = start.x + static_cast<float>(playback_.beat()) * arrangementScale_;
             draw->AddLine({x, start.y}, {x, start.y + height}, kHead, 2);
@@ -637,6 +705,7 @@ void Editor::arrangement() {
         auto& clips = tracks.at(track_).at("clips");
         auto& clip = clips.at(clip_);
         float start = clip.at("beat").get<float>();
+        if (oneControlRow) ImGui::SameLine(0, 24);
         ImGui::SetNextItemWidth(95);
         if (ImGui::DragFloat("Start", &start, .05f, 0, static_cast<float>(loopBeats()), "%.2f")) {
             record(); clip["beat"] = start;
@@ -658,11 +727,60 @@ void Editor::arrangement() {
             ImGui::EndCombo();
         }
     }
+    splitter(visible, largest);
+}
+
+void Editor::splitter(float visible, float largest) {
+    const auto position = ImGui::GetCursorScreenPos();
+    const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+    ImGui::InvisibleButton("##splitter", {width, kSplitterHeight});
+    resizing_ = ImGui::IsItemActive();
+    if (ImGui::IsItemActivated()) resizeStart_ = visible;
+    // A plain click keeps a height that a small window only shows in part.
+    if (resizing_ && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0))
+        trackHeight_ = std::clamp(resizeStart_ + ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0).y,
+                                  kMinTrackHeight, largest);
+    const bool hot = resizing_ || ImGui::IsItemHovered();
+    if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    auto* draw = ImGui::GetWindowDrawList();
+    const float middle = position.y + kSplitterHeight / 2;
+    draw->AddLine({position.x, middle}, {position.x + width, middle}, hot ? kHead : kGrid, hot ? 2.0f : 1.0f);
+    draw->AddRectFilled({position.x + width / 2 - 24, middle - 3}, {position.x + width / 2 + 24, middle + 3},
+                        hot ? kHead : IM_COL32(100, 116, 140, 255), 3);
+}
+
+void Editor::patternList() {
+    ImGui::TextUnformatted("Patterns");
+    ImGui::Separator();
+    if (ImGui::BeginChild("Pattern names")) {
+        std::map<std::string, int> uses;
+        for (const auto& track : project_.at("tracks"))
+            for (const auto& clip : track.at("clips")) ++uses[clip.at("pattern").get<std::string>()];
+        std::vector<std::string> ids;
+        for (const auto& entry : project_.at("patterns").items()) ids.push_back(entry.key());
+        std::ranges::sort(ids, {}, naturalKey);
+        const bool changed = listedPattern_ != activePattern_;
+        listedPattern_ = activePattern_;
+        std::string picked;
+        for (const auto& id : ids) {
+            const int count = uses[id];
+            const bool selected = id == activePattern_;
+            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            if (ImGui::Selectable(id.c_str(), selected)) picked = id;
+            if (selected && changed && !ImGui::IsItemVisible()) ImGui::SetScrollHereY();
+            if (count == 1) continue;
+            const auto note = count ? "x" + std::to_string(count) : std::string("unused");
+            ImGui::SameLine(right - ImGui::CalcTextSize(note.c_str()).x);
+            ImGui::TextDisabled("%s", note.c_str());
+        }
+        if (!picked.empty()) showPattern(picked);
+    }
+    ImGui::EndChild();
 }
 
 void Editor::pianoRoll() {
     if (activePattern_.empty()) {
-        ImGui::TextDisabled("Select a clip to edit its pattern.");
+        ImGui::TextDisabled("Select a clip or a pattern to edit it.");
         return;
     }
     auto& pattern = project_.at("patterns").at(activePattern_);
@@ -703,8 +821,7 @@ void Editor::pianoRoll() {
     constexpr float row = 12;
     // Show more rows in a tall window, after leaving room for the automation lanes below.
     const auto lanes = pattern.contains("automation") ? pattern.at("automation").size() : 0;
-    const float spare = ImGui::GetContentRegionAvail().y - 32 - 108 * static_cast<float>(lanes) -
-                        (status_.empty() ? 0 : 24);
+    const float spare = ImGui::GetContentRegionAvail().y - 32 - 108 * static_cast<float>(lanes);
     const int count = std::clamp(static_cast<int>((spare - 24) / row), 24, 60);
     const float height = std::max(300.f, 24 + row * static_cast<float>(count));
     bottomPitch_ = std::min(bottomPitch_, 128 - count);
@@ -831,7 +948,9 @@ void Editor::automation(Json& pattern) {
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Remove Lane")) remove = i;
-        const auto& instrument = project_.at("tracks").at(track_).at("instrument").get_ref<const std::string&>();
+        const auto& tracks = project_.at("tracks");
+        const auto instrument = tracks.empty() ? activeInstrument_
+                                               : tracks.at(track_).at("instrument").get<std::string>();
         if (const auto* reason = inactiveReason(*target, project_.at("instruments").at(instrument))) {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", reason);
@@ -902,6 +1021,7 @@ void Editor::automation(Json& pattern) {
 
 Json Editor::session() const {
     Json result = {{"formatVersion", 1}, {"mixer", mixerOpen_}, {"instruments", Json::array()},
+                   {"trackHeight", trackHeight_},
                    {"project", path_.empty() ? path_ : std::filesystem::absolute(path_).lexically_normal().string()}};
     for (const auto& entry : windows_) result["instruments"].push_back(entry.first);
     return result;
@@ -919,6 +1039,7 @@ void Editor::restoreSession(const std::filesystem::path& file) {
             return;
         }
         mixerOpen_ = previous.at("mixer").get<bool>();
+        trackHeight_ = std::clamp(previous.value("trackHeight", trackHeight_), kMinTrackHeight, 4000.0f);
         if (previous.at("project") == session().at("project"))
             for (const auto& id : previous.at("instruments"))
                 if (project_.at("instruments").contains(id.get<std::string>()))
@@ -929,7 +1050,7 @@ void Editor::restoreSession(const std::filesystem::path& file) {
 }
 
 void Editor::saveSession() {
-    if (sessionFile_.empty()) return;
+    if (sessionFile_.empty() || resizing_) return; // Write once the splitter is released.
     auto current = session();
     if (current == session_) return;
     session_ = std::move(current);
@@ -975,7 +1096,17 @@ bool Editor::frame() {
     keys();
     runAction([&] { toolbar(); });
     ImGui::Separator();
-    runAction([&] { arrangement(); pianoRoll(); });
+    runAction([&] {
+        // Keep room below the panels for the messages.
+        const float line = ImGui::GetTextLineHeightWithSpacing();
+        const float footer = (status_.empty() ? 0 : line) + (playback_.problem().empty() ? 0 : line);
+        arrangement(footer);
+        if (ImGui::BeginChild("Pattern list", {kPatternListWidth, -footer}, ImGuiChildFlags_Borders)) patternList();
+        ImGui::EndChild();
+        ImGui::SameLine();
+        if (ImGui::BeginChild("Pattern view", {0, -footer})) pianoRoll();
+        ImGui::EndChild();
+    });
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
     if (!playback_.problem().empty())
         ImGui::TextWrapped("Playing the last version that works. %s", playback_.problem().c_str());

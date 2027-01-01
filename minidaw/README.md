@@ -47,6 +47,12 @@ them to restore the default layout. Under Wayland the desktop places the main wi
   same source. **Make Unique** changes the selected clip to an independent copy.
   Set **Place at** to the destination beat, or right-click the destination on
   the arrangement.
+- The **Patterns** list beside the piano roll shows every pattern of the song.
+  Select one to edit it. The arrangement follows to a clip that plays it. A
+  number tells how many clips share a pattern, and **unused** marks a pattern
+  that no clip plays.
+- Drag the bar under the track panel to divide the window between the tracks
+  and the pattern editor. The height is kept for the next run.
 - **Copy Pattern** snapshots the selected pattern. **Paste Pattern** makes an
   independent editable pattern at the destination. **Cut Clip** copies its
   pattern and removes only that placement. **Cut Track** copies and removes
