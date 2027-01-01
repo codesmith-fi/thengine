@@ -14,6 +14,9 @@ struct ImGuiWindowOptions {
     /// SDL GPU device and a platform that can position windows (not Wayland).
     /// Otherwise they stay inside the main window.
     bool detachableWindows = false;
+    /// Called when the user asks to close the window. Return false to keep
+    /// running, for example to confirm first in the frame callback. Unset closes.
+    std::function<bool()> closeRequested{};
 };
 
 /** Run an ImGui application on the calling thread. Available from thengine::imgui.

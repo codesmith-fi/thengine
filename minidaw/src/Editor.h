@@ -16,6 +16,8 @@ public:
     Editor();
     void open(const std::filesystem::path& path);
     bool frame();
+    /// True when it is safe to close now. Otherwise the next frames ask the user.
+    bool requestClose();
     void initializeAudio();
     void openInstrument();
 
@@ -35,6 +37,7 @@ private:
     /// Sound a note until the key stays up, or the mouse button when no key is given.
     void audition(int pitch, const std::string& instrument, int key = 0);
     void releaseNotes();
+    void exitConfirmation();
     void selectClip(std::size_t track, int clip);
     void selectPattern(const std::string& id);
     [[nodiscard]] double loopBeats() const;
@@ -76,6 +79,8 @@ private:
 
     bool openFilePanel_ = false;
     bool fileConfirmation_ = false;
+    bool exitRequested_ = false;
+    bool exitConfirmed_ = false;
     int fileAction_ = 0;
     unsigned lastEditItem_ = 0;
     int lastEditFrame_ = -2;

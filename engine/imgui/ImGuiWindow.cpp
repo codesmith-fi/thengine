@@ -138,8 +138,9 @@ int runImGuiWindow(const ImGuiWindowOptions& options, const std::function<bool()
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL3_ProcessEvent(&event);
-            if (event.type == SDL_EVENT_QUIT ||
-                (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == windowId)) return 0;
+            if ((event.type == SDL_EVENT_QUIT ||
+                 (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == windowId)) &&
+                (!options.closeRequested || options.closeRequested())) return 0;
         }
         if (gpu) ImGui_ImplSDLGPU3_NewFrame();
         else ImGui_ImplSDLRenderer3_NewFrame();

@@ -20,6 +20,8 @@ export an Emberborn soundtrack. The file panel takes a path, and the export
 writes a sibling file with the `.soundtrack.json` suffix. Importing an Emberborn
 soundtrack suggests a `.minidaw.json` path for the editable project.
 
+Closing the window with unsaved changes asks for confirmation first.
+
 ## Edit a score
 
 - Select a clip in the arrangement to edit its source pattern. Double-click empty

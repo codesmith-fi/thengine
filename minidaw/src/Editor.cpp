@@ -729,6 +729,28 @@ void Editor::automation(Json& pattern) {
     if (remove >= 0) { record(); lanes.erase(lanes.begin() + remove); }
 }
 
+bool Editor::requestClose() {
+    exitRequested_ = project_.dump() != saved_;
+    return !exitRequested_;
+}
+
+void Editor::exitConfirmation() {
+    constexpr const char* title = "Exit MiniDAW";
+    if (exitRequested_ && !ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
+    const auto* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowViewport(view->ID);
+    ImGui::SetNextWindowPos(view->GetCenter(), ImGuiCond_Appearing, {.5f, .5f});
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted("Unsaved changes, are you sure you want to exit?");
+    if (ImGui::Button("Exit")) exitConfirmed_ = true;
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        exitRequested_ = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 bool Editor::frame() {
     playback_.update();
     if (auto warning = playback_.takeError(); !warning.empty()) status_ = warning;
@@ -750,9 +772,10 @@ bool Editor::frame() {
     ImGui::End();
     runAction([&] { inspector(); });
     if (playback_.live()) runAction([&] { playback_.syncInstruments(project_.at("instruments")); });
+    exitConfirmation();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
-    return true;
+    return !exitConfirmed_;
 }
 
 } // namespace minidaw
