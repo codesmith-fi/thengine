@@ -10,6 +10,7 @@ that way before glslang turns the shader into SPIR-V and naga into WGSL.
 
 Needs glslangValidator and naga (cargo install naga-cli).
 """
+import os
 import pathlib
 import re
 import shutil
@@ -18,7 +19,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-NAGA = shutil.which("naga") or str(pathlib.Path.home() / ".cargo/bin/naga")
+NAGA = os.environ.get("NAGA") or shutil.which("naga") or str(pathlib.Path.home() / ".cargo/bin/naga")
 SAMPLER = re.compile(
     r"layout\s*\(\s*set\s*=\s*(\d+)\s*,\s*binding\s*=\s*(\d+)\s*\)\s*uniform\s+"
     r"(sampler2DArray|sampler2D|samplerCube)\s+(\w+)\s*;")
@@ -42,7 +43,7 @@ def convert(source, out, scratch):
                     [NAGA, "--keep-coordinate-space", str(spv), str(out)]):
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode != 0:
-            print(f"FAILED {source.relative_to(ROOT)}\n{result.stdout}{result.stderr}")
+            print(f"FAILED {source}\n{result.stdout}{result.stderr}")
             return False
     # Native backends allow implicit-derivative sampling in any branch; WGSL
     # rejects it unless told otherwise.
@@ -57,7 +58,8 @@ def main():
     ok = True
     with tempfile.TemporaryDirectory() as temp:
         for folder in folders:
-            for source in sorted(folder.rglob("*")):
+            # A single shader file may be named instead of a folder.
+            for source in [folder] if folder.is_file() else sorted(folder.rglob("*")):
                 if source.suffix in (".vert", ".frag"):
                     assets = next(p for p in source.parents if p.name == "assets")
                     out = assets.with_name("assets_web") / source.relative_to(assets)
