@@ -1,5 +1,6 @@
 #pragma once
 
+#include "thengine/audio/LiveInstrument.h"
 #include "thengine/audio/RealtimeMusic.h"
 
 #include <algorithm>
@@ -7,14 +8,17 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <concepts>
 #include <utility>
 
 namespace thengine::audio::detail {
 
 // The synth runs at a fixed rate even when SDL switches output formats.
-class RealtimeMusicOutput {
+template <class Player> class DeviceOutput {
 public:
-  RealtimeMusicOutput(MusicSequence score, RealtimeMusicOptions options)
+  DeviceOutput() = default;
+  DeviceOutput(MusicSequence score, RealtimeMusicOptions options)
+    requires std::same_as<Player, RealtimeMusic>
       : player(std::move(score), std::move(options)) {}
 
   void mix(float *buffer, int count, int channels, int rate, float gain) noexcept {
@@ -52,7 +56,7 @@ public:
     }
   }
 
-  RealtimeMusic player;
+  Player player;
   std::atomic<std::uint32_t> overruns{0};
 
 private:
@@ -71,5 +75,8 @@ private:
   std::int64_t phase_ = 0;
   int rate_ = 0;
 };
+
+using RealtimeMusicOutput = DeviceOutput<RealtimeMusic>;
+using LiveInstrumentOutput = DeviceOutput<LiveInstrument>;
 
 } // namespace thengine::audio::detail

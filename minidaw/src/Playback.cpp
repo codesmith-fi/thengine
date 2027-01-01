@@ -93,36 +93,12 @@ void Playback::update() {
             if (start) error_ = e.what();
         }
     }
-    if (ready(noteJob_)) {
-        try {
-            const auto mono = noteJob_.get();
-            audio_.playBuffer(mono.data(), mono.size(), .7f);
-        } catch (const std::exception& e) {
-            error_ = e.what();
-        }
-    }
     if (playing_ && !loop_ && (live_ ? audio_.getRealtimeMusicFrame() : audio_.getMusicBufferFrame()) >= length_)
         stop();
 }
 
-void Playback::audition(MusicInstrument patch, int pitch, float velocity) {
-    if (noteJob_.valid()) return;
-    noteJob_ = std::async(std::launch::async, [patch = std::move(patch), pitch, velocity] {
-        MusicSequence score;
-        score.bpm = 60;
-        const double gate = std::clamp<double>(patch.envelope.delay + patch.envelope.attack + .18, .35, 10.5);
-        auto tail = patch.envelope.release;
-        if (patch.oscillators && patch.oscillators->bEnabled && patch.oscillators->bEnvelope)
-            tail = std::max(tail, patch.oscillators->bEnvelope->release);
-        score.loopBeats = gate + tail + .15;
-        score.instruments.push_back(patch);
-        score.tracks = {{0, .8f, -1.0f, {{0, gate, pitch, velocity}}}};
-        const auto stereo = renderMusicLoop(score);
-        std::vector<std::int16_t> mono;
-        mono.reserve(stereo.size() / 2);
-        for (std::size_t i = 0; i < stereo.size(); i += 2) mono.push_back(stereo[i]);
-        return mono;
-    });
+std::uint32_t Playback::noteOn(const MusicInstrument& patch, int pitch, float velocity) {
+    return audio_.startLiveNote(patch, pitch, velocity);
 }
 
 void Playback::setVolume(int volume) {

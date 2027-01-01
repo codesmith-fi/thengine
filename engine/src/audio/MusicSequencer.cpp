@@ -309,6 +309,15 @@ void MusicVoice::start(const MusicNote &note, const MusicInstrument &patch,
   frame_ = 0;
 }
 
+void MusicVoice::release() noexcept {
+  constexpr std::size_t kShortestGate = 480;
+  const auto gate = std::max(frame_, kShortestGate);
+  if (gate >= gate_) return;
+  length_ -= gate_ - gate;
+  gate_ = gate;
+  gateSeconds_ = static_cast<float>(gate / kRate);
+}
+
 // Called immediately after start() with a new patch. Preserve elapsed gate
 // time and oscillator continuity without replaying the note from its onset.
 void MusicVoice::resume(const MusicVoice &old, std::uint64_t clock) noexcept {

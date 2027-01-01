@@ -411,6 +411,17 @@ Valid requests are 256, 512, 1024 and 2048 frames. Invalid requests or device
 failure return false. Already-open devices retain their settings. Actual
 buffer sizes depend on the backend, including after device recovery.
 
+#### Held notes
+
+`LiveInstrument` plays notes with no predetermined length. `noteOn` copies the
+instrument and returns an ID, and `noteOff(id)` starts the release from the
+current envelope level. Up to 16 notes sound at once. A held note renders like
+a sequencer note on a centred track with gain 0.8. With portamento enabled, a
+note glides from the most recently held one.
+
+`AudioManager::startLiveNote` and `stopLiveNote` play the same notes on the
+device over any music, at the music volume.
+
 ## Synthesis effects
 
 [SynthEffects.h](../../engine/include/thengine/audio/SynthEffects.h) provides

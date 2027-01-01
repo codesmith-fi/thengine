@@ -16,7 +16,9 @@ public:
     [[nodiscard]] bool live() const { return live_; }
     void stop();
     void update();
-    void audition(thengine::audio::MusicInstrument patch, int pitch, float velocity);
+    /// Returns an ID for noteOff, or zero when nothing started.
+    std::uint32_t noteOn(const thengine::audio::MusicInstrument& patch, int pitch, float velocity);
+    void noteOff(std::uint32_t id) { audio_.stopLiveNote(id); }
     void setVolume(int volume);
     [[nodiscard]] double beat() const;
     [[nodiscard]] bool playing() const { return playing_; }
@@ -31,7 +33,6 @@ private:
     };
     thengine::audio::AudioManager audio_;
     std::future<Rendered> scoreJob_;
-    std::future<std::vector<std::int16_t>> noteJob_;
     Json submitted_;
     bool live_ = false;
     bool playing_ = false;

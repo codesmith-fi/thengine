@@ -403,7 +403,8 @@ void Editor::inspector() {
             bool preview = previewInstrument_ == id;
             if (ImGui::Checkbox("Keyboard preview", &preview)) previewInstrument_ = preview ? id : "";
             ImGui::SameLine();
-            if (ImGui::Button("Audition C4")) audition(60, id);
+            ImGui::Button("Audition C4");
+            if (ImGui::IsItemActivated()) audition(60, id);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(115);
             ImGui::SliderFloat("Velocity", &previewVelocity_, .01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);

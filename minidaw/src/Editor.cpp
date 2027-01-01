@@ -170,9 +170,22 @@ void Editor::selectClip(std::size_t track, int clip) {
     if (clip_ >= 0) selectPattern(clips.at(clip_).at("pattern").get<std::string>());
 }
 
-void Editor::audition(int pitch, const std::string& instrument) {
+void Editor::audition(int pitch, const std::string& instrument, int key) {
     if (pitch < 0 || pitch > 127) return;
-    runAction([&] { playback_.audition(decodeInstrument(project_.at("instruments").at(instrument)), pitch, previewVelocity_); });
+    runAction([&] {
+        playback_.setVolume(project_.at("volume").get<int>());
+        const auto id = playback_.noteOn(decodeInstrument(project_.at("instruments").at(instrument)), pitch, previewVelocity_);
+        if (id) held_.push_back({id, key});
+    });
+}
+
+void Editor::releaseNotes() {
+    std::erase_if(held_, [this](const HeldNote& note) {
+        const bool down = note.key ? ImGui::IsKeyDown(static_cast<ImGuiKey>(note.key))
+                                   : ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        if (!down) playback_.noteOff(note.id);
+        return !down;
+    });
 }
 
 void Editor::keys() {
@@ -188,8 +201,8 @@ void Editor::keys() {
         ImGuiKey_5, ImGuiKey_T, ImGuiKey_6, ImGuiKey_Y, ImGuiKey_7, ImGuiKey_U, ImGuiKey_I,
         ImGuiKey_9, ImGuiKey_O, ImGuiKey_0, ImGuiKey_P};
     for (int i = 0; i < static_cast<int>(lower.size()); ++i) {
-        if (ImGui::IsKeyPressed(lower[i], false)) audition(48 + i, previewInstrument_);
-        if (ImGui::IsKeyPressed(upper[i], false)) audition(60 + i, previewInstrument_);
+        if (ImGui::IsKeyPressed(lower[i], false)) audition(48 + i, previewInstrument_, lower[i]);
+        if (ImGui::IsKeyPressed(upper[i], false)) audition(60 + i, previewInstrument_, upper[i]);
     }
 }
 
@@ -712,6 +725,7 @@ bool Editor::frame() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, {0.071f, 0.086f, 0.12f, 1});
     ImGui::Begin("MiniDAW", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    releaseNotes();
     keys();
     runAction([&] { toolbar(); });
     ImGui::Separator();

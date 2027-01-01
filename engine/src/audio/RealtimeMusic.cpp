@@ -1,3 +1,4 @@
+#include "thengine/audio/LiveInstrument.h"
 #include "thengine/audio/RealtimeMusic.h"
 
 #include "audio/MusicVoice.h"
@@ -5,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -393,6 +395,93 @@ bool RealtimeMusic::crossfade(std::size_t outgoing, std::size_t incoming, float 
 
 RealtimeMusicStats RealtimeMusic::stats() const noexcept {
   return {impl_->stolen.load(std::memory_order_relaxed), impl_->dropped.load(std::memory_order_relaxed)};
+}
+
+struct LiveInstrument::Impl {
+  static constexpr std::size_t kNotes = 16;
+  enum class State { Free, Pending, Playing };
+  // The producer owns a free slot and the consumer owns it otherwise. The state hands it over.
+  struct Slot {
+    std::atomic<State> state{State::Free};
+    std::atomic<bool> released{false};
+    std::optional<PreparedPatch> patch;
+    detail::MusicVoice voice;
+    MusicNote note;
+    std::uint32_t id = 0;
+  };
+  std::array<Slot, kNotes> slots{};
+  std::uint32_t lastId = 0;
+  std::uint64_t clock = 0;
+
+  void startPending() noexcept {
+    for (auto &slot : slots) {
+      if (slot.state.load(std::memory_order_acquire) != State::Pending) continue;
+      const auto &patch = *slot.patch;
+      float glide = 0;
+      if (patch.instrument.portamento.enabled) {
+        // Legato from the most recent note that is still held.
+        const Slot *previous = nullptr;
+        for (const auto &other : slots) {
+          if (other.state.load(std::memory_order_relaxed) == State::Playing && !other.voice.released() &&
+              (!previous || other.id > previous->id)) previous = &other;
+        }
+        if (previous) glide = 100.0f * (previous->note.pitch - slot.note.pitch);
+      }
+      slot.voice.start(slot.note, patch.instrument, patch.filter, patch.stepper,
+                       std::numeric_limits<std::size_t>::max() / 2, clock, glide, 0, patch.filtered);
+      slot.state.store(State::Playing, std::memory_order_relaxed);
+    }
+  }
+};
+
+LiveInstrument::LiveInstrument() : impl_(std::make_unique<Impl>()) {}
+LiveInstrument::~LiveInstrument() = default;
+
+std::uint32_t LiveInstrument::noteOn(const MusicInstrument &instrument, int pitch, float velocity) {
+  detail::validateInstrument(instrument);
+  if (pitch < 0 || pitch > 127 || !validGain(velocity)) return 0;
+  for (auto &slot : impl_->slots) {
+    if (slot.state.load(std::memory_order_acquire) != Impl::State::Free) continue;
+    slot.patch.emplace(instrument);
+    slot.note = {0, 0, pitch, velocity};
+    slot.id = ++impl_->lastId;
+    slot.released.store(false, std::memory_order_relaxed);
+    slot.state.store(Impl::State::Pending, std::memory_order_release);
+    return slot.id;
+  }
+  return 0;
+}
+
+void LiveInstrument::noteOff(std::uint32_t id) noexcept {
+  for (auto &slot : impl_->slots)
+    if (id != 0 && slot.id == id) slot.released.store(true, std::memory_order_release);
+}
+
+void LiveInstrument::allNotesOff() noexcept {
+  for (auto &slot : impl_->slots) slot.released.store(true, std::memory_order_release);
+}
+
+void LiveInstrument::render(std::span<synth::StereoFrame> output) noexcept {
+  impl_->startPending();
+  std::ranges::fill(output, synth::StereoFrame{});
+  float left, right;
+  synth::constantPowerGains(0, left, right);
+  for (auto &slot : impl_->slots) {
+    if (slot.state.load(std::memory_order_relaxed) != Impl::State::Playing) continue;
+    if (slot.released.load(std::memory_order_acquire)) slot.voice.release();
+    for (auto &frame : output) {
+      if (!slot.voice.active()) break;
+      const float sample = slot.voice.next() * 0.8f;
+      frame.left += sample * left;
+      frame.right += sample * right;
+    }
+    if (!slot.voice.active()) slot.state.store(Impl::State::Free, std::memory_order_release);
+  }
+  for (auto &frame : output) {
+    frame.left = std::clamp(frame.left, -1.0f, 1.0f);
+    frame.right = std::clamp(frame.right, -1.0f, 1.0f);
+  }
+  impl_->clock += output.size();
 }
 
 } // namespace thengine::audio

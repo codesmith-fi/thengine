@@ -32,7 +32,9 @@ private:
     void undo();
     void redo();
     void runAction(const std::function<void()>& action);
-    void audition(int pitch, const std::string& instrument);
+    /// Sound a note until the key stays up, or the mouse button when no key is given.
+    void audition(int pitch, const std::string& instrument, int key = 0);
+    void releaseNotes();
     void selectClip(std::size_t track, int clip);
     void selectPattern(const std::string& id);
     [[nodiscard]] double loopBeats() const;
@@ -53,6 +55,8 @@ private:
     std::map<std::string, InstrumentWindow> windows_;
     float previewVelocity_ = .8f;
     std::string previewInstrument_;
+    struct HeldNote { std::uint32_t id; int key; };
+    std::vector<HeldNote> held_;
     std::string activePattern_;
     std::string activeInstrument_;
     std::string status_;

@@ -245,6 +245,11 @@ public:
   bool crossfadeRealtimeMusic(std::size_t outgoing, std::size_t incoming, float incomingGain,
                               std::uint32_t rampFrames = 4800) noexcept;
   [[nodiscard]] RealtimeMusicStats realtimeMusicStats() const noexcept;
+  /// Play a held note over any music, at the music volume. See LiveInstrument::noteOn.
+  /// Also returns zero when the device or its postmix callback is unavailable.
+  /// stopMusic() leaves these notes sounding and stopAll() releases them.
+  std::uint32_t startLiveNote(const MusicInstrument &instrument, int pitch, float velocity = 1.0f);
+  void stopLiveNote(std::uint32_t id) noexcept;
   void stopMusic() noexcept;
   /** Music bus volume in [0, 100], independent of SFX and ambient loops. */
   void setMusicVolume(int volume) noexcept;

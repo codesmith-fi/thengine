@@ -81,6 +81,8 @@ public:
   [[nodiscard]] bool active() const noexcept { return frame_ < length_; }
   [[nodiscard]] bool released() const noexcept { return frame_ >= gate_; }
   void stop() noexcept { frame_ = length_; }
+  /// End the gate of a held note at its current age, or shortly after its onset.
+  void release() noexcept;
 
 private:
   const MusicInstrument *instrument_ = nullptr;

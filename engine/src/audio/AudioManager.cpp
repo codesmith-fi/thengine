@@ -224,6 +224,9 @@ struct AudioManager::Impl {
   std::atomic<detail::RealtimeMusicOutput *> realtimeInCallback{nullptr};
   std::atomic<bool> realtimeReading{false};
   std::atomic<int> realtimeVolume{100};
+  // Created on first use and kept until the callback is removed in shutdown().
+  std::unique_ptr<detail::LiveInstrumentOutput> liveInstrument;
+  std::atomic<detail::LiveInstrumentOutput *> liveInCallback{nullptr};
   bool postmixInstalled = false;
 
   static_assert(decltype(realtimeInCallback)::is_always_lock_free);
@@ -697,6 +700,12 @@ struct AudioManager::Impl {
       }
       impl->realtimeReading.store(false);
     }
+    if (spec) {
+      if (auto *keys = impl->liveInCallback.load(std::memory_order_acquire)) {
+        keys->mix(buffer, sampleCount, spec->channels, spec->freq,
+                  impl->realtimeVolume.load(std::memory_order_relaxed) / 100.0f);
+      }
+    }
     const float cutoff = impl->lowPassCutoff.load(std::memory_order_relaxed);
     if (cutoff >= 18000.0f) return;
     const int channels = (spec && spec->channels > 0) ? spec->channels : 2;
@@ -793,6 +802,8 @@ void AudioManager::shutdown() noexcept {
 
   if (m_impl->deviceId != 0) {
     SDL_SetAudioPostmixCallback(m_impl->deviceId, nullptr, nullptr);
+    m_impl->liveInCallback.store(nullptr);
+    m_impl->liveInstrument.reset();
     SDL_CloseAudioDevice(m_impl->deviceId);
     m_impl->deviceId = 0;
   }
@@ -828,6 +839,7 @@ void AudioManager::setSfxVolume(int volume) noexcept {
 int AudioManager::getSfxVolume() const noexcept { return m_impl->sfxVolume; }
 
 void AudioManager::stopAll() noexcept {
+  if (m_impl->liveInstrument) m_impl->liveInstrument->player.allNotesOff();
   if (!m_impl) {
     return;
   }
@@ -1059,6 +1071,19 @@ RealtimeMusicStats AudioManager::realtimeMusicStats() const noexcept {
   auto stats = live->player.stats();
   stats.callbackOverruns = live->overruns.load(std::memory_order_relaxed);
   return stats;
+}
+
+std::uint32_t AudioManager::startLiveNote(const MusicInstrument &instrument, int pitch, float velocity) {
+  if (!m_impl->initialized || !m_impl->postmixInstalled) return 0;
+  if (!m_impl->liveInstrument) {
+    m_impl->liveInstrument = std::make_unique<detail::LiveInstrumentOutput>();
+    m_impl->liveInCallback.store(m_impl->liveInstrument.get(), std::memory_order_release);
+  }
+  return m_impl->liveInstrument->player.noteOn(instrument, pitch, velocity);
+}
+
+void AudioManager::stopLiveNote(std::uint32_t id) noexcept {
+  if (m_impl->liveInstrument) m_impl->liveInstrument->player.noteOff(id);
 }
 
 void AudioManager::stopMusic() noexcept {

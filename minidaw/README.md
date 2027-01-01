@@ -51,7 +51,9 @@ soundtrack suggests a `.minidaw.json` path for the editable project.
   for auditioning. Drag the title bar outside the main window to place the
   editor anywhere on the desktop, and back to return it. This needs a GPU and
   a desktop that lets applications position windows. Under Wayland the editor
-  stays inside the main window. A starts at C3 and Q at C4. **Velocity** controls
+  stays inside the main window. A starts at C3 and Q at C4. A note sounds while its key, the piano-roll click or the
+  **Audition C4** button is held, up to 16 at once. Instrument edits apply
+  from the next key press. **Velocity** controls
   preview strength. **Load as new** assigns a preset to the selected track.
 - The mixer has per-track gain, pan, mute and solo, plus track delay and master
   reverb under **Effects**. **Play** starts live synthesis on the device clock.

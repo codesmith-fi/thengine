@@ -1,4 +1,5 @@
 #include "thengine/audio/AudioManager.h"
+#include "thengine/audio/LiveInstrument.h"
 #include "thengine/audio/RealtimeMusic.h"
 #include "audio/RealtimeMusicOutput.h"
 
@@ -340,6 +341,49 @@ void parameterAutomation() {
   CHECK(rejects({{static_cast<MusicParameter>(99), {{0, 0}}}}));
 }
 
+void heldNotes() {
+  MusicInstrument patch{.envelope = {.01f, .02f, .5f, .03f}};
+  patch.filter = {.lowPassHz = 2000};
+  MusicSequence song;
+  song.bpm = 60;
+  song.loopBeats = .2;
+  song.instruments = {patch};
+  song.tracks = {{0, .8f, 0, {{0, .1, 60, .9f}}}};
+  const auto offline = renderMusicLoop(song);
+  LiveInstrument live;
+  const auto id = live.noteOn(patch, 60, .9f);
+  CHECK(id != 0);
+  std::vector<synth::StereoFrame> data(offline.size() / 2);
+  const auto part = [&](std::size_t from, std::size_t count) {
+    forbidAllocation = true;
+    live.render(std::span(data).subspan(from, count));
+    forbidAllocation = false;
+  };
+  // Released at 0.1 s, it matches a written note of that length.
+  part(0, kRate / 10);
+  live.noteOff(id);
+  part(kRate / 10, data.size() - kRate / 10);
+  for (std::size_t i = 0; i < data.size(); ++i)
+    CHECK(std::abs(synth::floatToS16(data[i].left) - offline[2 * i]) <= 1);
+
+  // A held note keeps sounding, and voices are reused after their release.
+  std::array<std::uint32_t, 16> ids{};
+  for (auto &note : ids) CHECK((note = live.noteOn(patch, 60, .1f)) != 0);
+  CHECK(live.noteOn(patch, 64, 1) == 0);
+  for (int second = 0; second < 5; ++second) part(0, data.size());
+  CHECK(std::ranges::any_of(data, [](auto f) { return std::abs(f.left) > .01f; }));
+  live.allNotesOff();
+  part(0, data.size());
+  part(0, data.size());
+  CHECK(std::ranges::all_of(data, [](auto f) { return f.left == 0; }));
+  const auto tap = live.noteOn(patch, 64, 1);
+  CHECK(tap != 0);
+  live.noteOff(tap);
+  part(0, data.size());
+  CHECK(std::ranges::any_of(std::span(data).first(480), [](auto f) { return f.left != 0; }));
+  CHECK(live.noteOn(patch, 128, 1) == 0);
+}
+
 void deviceFormats() {
   RealtimeMusic reference(score());
   std::array<synth::StereoFrame, 250> expected;
@@ -372,6 +416,9 @@ void deviceCallback() {
   CHECK(audio.realtimeMusicStats().stolenVoices > 0);
   CHECK(audio.setRealtimeMusicInstrument(0, score().instruments.front()));
   CHECK(audio.crossfadeRealtimeMusic(0, 1, .5f));
+  const auto held = audio.startLiveNote(score().instruments.front(), 60);
+  CHECK(held != 0);
+  audio.stopLiveNote(held);
   for (int i = 0; i < 16; ++i) CHECK(audio.playRealtimeMusic(score()));
   CHECK(audio.playMusicLoop({1, 1, 0, 0}));
   CHECK(!audio.setRealtimeMusicInstrument(0, score().instruments.front()));
@@ -391,6 +438,7 @@ int main() {
   livePatches();
   previewEffects();
   parameterAutomation();
+  heldNotes();
   deviceFormats();
   deviceCallback();
 }
