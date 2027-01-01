@@ -484,8 +484,18 @@ void Editor::mixer() {
     constexpr float stripWidth = 80, gap = 4, effectsWidth = 410;
     const Changed changed = [this] { record(); };
     auto& tracks = project_.at("tracks");
-    ImGui::SeparatorText("Mixer");
-    const float height = std::clamp(ImGui::GetContentRegionAvail().y - (status_.empty() ? 0 : 24), 242.f, 340.f);
+    if (!mixerOpen_) return;
+    const auto* view = ImGui::GetMainViewport();
+    const ImVec2 size{std::min(view->WorkSize.x - 40, 1100.f), 400};
+    ImGui::SetNextWindowPos({view->WorkPos.x + (view->WorkSize.x - size.x) / 2,
+                             view->WorkPos.y + std::max(20.f, view->WorkSize.y - size.y - 20)}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints({440, 310}, {FLT_MAX, FLT_MAX});
+    if (!ImGui::Begin("Mixer", &mixerOpen_)) {
+        ImGui::End();
+        return;
+    }
+    const float height = ImGui::GetContentRegionAvail().y;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, {0.105f, .139f, .19f, 1});
     ImGui::PushStyleColor(ImGuiCol_SliderGrab, {.29f, .78f, .69f, 1});
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7);
@@ -516,20 +526,14 @@ void Editor::mixer() {
         const auto p = ImGui::GetCursorScreenPos();
         const float h = ImGui::GetContentRegionAvail().y;
         strip(p, h, IM_COL32(72, 88, 108, 255), "Master", "Volume", false);
-        int volume = project_.at("volume").get<int>();
+        const int volume = project_.at("volume").get<int>();
         float level = static_cast<float>(volume) / 100;
-        const auto apply = [&](int next) {
-            if (next == volume) return;
-            record();
-            project_["volume"] = volume = next;
-            playback_.setVolume(next);
-        };
         ImGui::SetCursorScreenPos({p.x, p.y + 42});
-        if (fader("volume", level, stripWidth, h - 72)) apply(static_cast<int>(std::lround(level * 100)));
+        if (fader("volume", level, stripWidth, h - 72)) setVolume(static_cast<int>(std::lround(level * 100)));
         ImGui::SetCursorScreenPos({p.x + 10, p.y + h - 26});
         ImGui::SetNextItemWidth(stripWidth - 20);
         int typed = volume;
-        if (ImGui::DragInt("##level", &typed, .3f, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) apply(typed);
+        if (ImGui::DragInt("##level", &typed, .3f, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) setVolume(typed);
     }
     ImGui::EndChild();
     ImGui::SameLine();
@@ -614,6 +618,7 @@ void Editor::mixer() {
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
+    ImGui::End();
 }
 
 } // namespace minidaw

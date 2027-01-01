@@ -28,6 +28,7 @@ private:
     void instrumentBar();
     void inspector();
     void mixer();
+    void setVolume(int volume);
     void automation(Json& pattern);
     void keys();
     void record();
@@ -78,6 +79,7 @@ private:
     bool loop_ = true;
 
     bool openFilePanel_ = false;
+    bool mixerOpen_ = false;
     bool fileConfirmation_ = false;
     bool exitRequested_ = false;
     bool exitConfirmed_ = false;

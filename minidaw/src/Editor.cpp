@@ -115,6 +115,13 @@ void Editor::record() {
     redo_.clear();
 }
 
+void Editor::setVolume(int volume) {
+    if (project_.at("volume") == volume) return;
+    record();
+    project_["volume"] = volume;
+    playback_.setVolume(volume);
+}
+
 void Editor::undo() {
     if (undo_.empty()) return;
     redo_.push_back(std::move(project_));
@@ -248,6 +255,12 @@ void Editor::toolbar() {
         }
         ImGui::EndCombo();
     }
+    ImGui::SameLine();
+    int volume = project_.at("volume").get<int>();
+    ImGui::SetNextItemWidth(100);
+    if (ImGui::SliderInt("Master", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) setVolume(volume);
+    ImGui::SameLine();
+    if (ImGui::Button("Mixer")) mixerOpen_ = !mixerOpen_;
     ImGui::SameLine();
     if (project_.dump() != saved_) ImGui::TextColored({1, .77f, .43f, 1}, "Unsaved");
 
@@ -528,11 +541,15 @@ void Editor::pianoRoll() {
         if (ImGui::Button("Delete Note")) { record(); notes.erase(notes.begin() + note_); note_ = -1; }
     }
 
-    // Give up some rows in a short window so that the mixer faders stay visible.
-    const float height = std::clamp(ImGui::GetContentRegionAvail().y - 325, 220.f, 300.f);
+    constexpr float row = 12;
+    // Show more rows in a tall window, after leaving room for the automation lanes below.
+    const auto lanes = pattern.contains("automation") ? pattern.at("automation").size() : 0;
+    const float spare = ImGui::GetContentRegionAvail().y - 32 - 108 * static_cast<float>(lanes) -
+                        (status_.empty() ? 0 : 24);
+    const int count = std::clamp(static_cast<int>((spare - 24) / row), 24, 60);
+    const float height = std::max(300.f, 24 + row * static_cast<float>(count));
+    bottomPitch_ = std::min(bottomPitch_, 128 - count);
     if (ImGui::BeginChild("Roll scroll", {0, height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
-        constexpr float row = 12;
-        constexpr int count = 24;
         const auto cursor = ImGui::GetCursorScreenPos();
         const ImVec2 origin{cursor.x + kKeyWidth, cursor.y};
         const auto width = static_cast<float>(length) * zoom_;
@@ -762,9 +779,9 @@ bool Editor::frame() {
     runAction([&] { toolbar(); });
     ImGui::Separator();
     runAction([&] { arrangement(); pianoRoll(); });
-    runAction([&] { mixer(); });
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
     ImGui::End();
+    runAction([&] { mixer(); });
     runAction([&] { inspector(); });
     if (playback_.live()) runAction([&] { playback_.syncInstruments(project_.at("instruments")); });
     exitConfirmation();
