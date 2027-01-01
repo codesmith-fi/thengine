@@ -91,6 +91,19 @@ them to restore the default layout. Under Wayland the desktop places the main wi
   **Audition C4** button is held, up to 16 at once. Instrument edits also
   change held notes. **Velocity** controls
   preview strength. **Load as new** assigns a preset to the selected track.
+- **Presets** in the toolbar, or **Preset bank** in a track's right-click menu,
+  opens the preset bank, a window like the mixer. The bank is your own
+  collection of instruments, kept apart from songs in `presets.json` in
+  MiniDAW's settings folder and saved after every change. Groups are on the
+  left, and **All** lists every preset. **Search by name** filters the list.
+  Select a preset and press **Use on** the track, or double-click it: the song
+  gets its own copy, so later changes to the bank or the song do not affect each
+  other. **Add from song** stores an instrument of the open song, and **Add from
+  file** a file made with **Save preset**. While **All** is shown, new presets go
+  to the group **General**. Presets can be renamed, moved and deleted, and
+  groups added, renamed and deleted. Deleting a preset, or a group that has
+  presets, asks first. **Save bank** writes a copy of the whole bank to a file,
+  and **Load bank** replaces the bank with such a file.
 - **Mixer** in the toolbar opens and closes the mixer window, which moves, resizes
   and leaves the main window like an instrument editor. A larger window
   enlarges the controls and text, and extra height lengthens the faders. It has a vertical volume fader for the master and each track. Drag the
