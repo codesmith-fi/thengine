@@ -50,6 +50,7 @@ set(THENGINE_SOURCES
     src/graphics/PostProcessBloom.cpp
     src/graphics/Renderer.cpp
     src/graphics/Renderer3D.cpp
+    src/graphics/ScreenEffect.cpp
     src/graphics/RenderTarget.cpp
     src/graphics/Shader.cpp
     src/graphics/Sprite.cpp
@@ -170,6 +171,13 @@ endif()
 
 add_library(thengine STATIC ${THENGINE_SOURCES})
 add_library(thengine::thengine ALIAS thengine)
+
+# Shaders listed here are recompiled when their source changes. Games that copy
+# the assets should depend on thengine_shaders.
+include(../cmake/ThengineShaders.cmake)
+thengine_compile_shaders(thengine_shaders "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    shaders/screen_effect.frag)
+add_dependencies(thengine thengine_shaders)
 
 target_include_directories(thengine
     PUBLIC

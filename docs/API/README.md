@@ -58,6 +58,7 @@ Start here if you are integrating the engine or working as a coding agent. All p
 - [`graphics/ParticleSystem.h`](../../engine/include/thengine/graphics/ParticleSystem.h)
 - [`graphics/PostProcessBloom.h`](../../engine/include/thengine/graphics/PostProcessBloom.h)
 - [`graphics/RenderTarget.h`](../../engine/include/thengine/graphics/RenderTarget.h)
+- [`graphics/ScreenEffect.h`](../../engine/include/thengine/graphics/ScreenEffect.h)
 - [`graphics/Renderer3D.h`](../../engine/include/thengine/graphics/Renderer3D.h) — deprecated; retained for compatibility
 - [`graphics/Shader.h`](../../engine/include/thengine/graphics/Shader.h)
 - [`graphics/Sprite.h`](../../engine/include/thengine/graphics/Sprite.h)
