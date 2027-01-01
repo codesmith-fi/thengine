@@ -148,7 +148,8 @@ Start here if you are integrating the engine or working as a coding agent. All p
 [Optional ImGui desktop window](../../engine/include/thengine/ui/ImGuiWindow.h)
 is available from `thengine::imgui` when MiniDAW is enabled. Set
 `ImGuiWindowOptions::layoutFile`, for example in `userSettingsDirectory`, to keep
-window positions and sizes between runs. See the [editor build guide](../../minidaw/README.md).
+window positions and sizes between runs. `FolderDialog` opens the system's folder picker
+without blocking the frame callback. See the [editor build guide](../../minidaw/README.md).
 
 ### Audio
 [Usage guide](AudioNetworking.md)

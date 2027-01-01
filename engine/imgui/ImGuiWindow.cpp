@@ -7,10 +7,12 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 
@@ -188,6 +190,46 @@ private:
 std::filesystem::path userSettingsDirectory(const std::string& application) {
     const std::unique_ptr<char, decltype(&SDL_free)> path(SDL_GetPrefPath("thengine", application.c_str()), SDL_free);
     return path ? std::filesystem::path(reinterpret_cast<const char8_t*>(path.get())) : std::filesystem::path{};
+}
+
+struct FolderDialog::State {
+    std::mutex mutex;
+    bool done = false;
+    std::optional<std::filesystem::path> folder;
+    std::string error;
+};
+
+void FolderDialog::open(const std::filesystem::path& initial) {
+    if (pending()) return;
+    state_ = std::make_shared<State>();
+    // The callback owns a reference, because it can arrive from another thread
+    // and after this object is gone.
+    auto owner = std::make_unique<std::shared_ptr<State>>(state_);
+    const auto finished = [](void* data, const char* const* folders, int) {
+        const std::unique_ptr<std::shared_ptr<State>> reference(static_cast<std::shared_ptr<State>*>(data));
+        auto& state = **reference;
+        const std::scoped_lock lock(state.mutex);
+        if (!folders) state.error = SDL_GetError();
+        else if (*folders) state.folder = std::filesystem::path(reinterpret_cast<const char8_t*>(*folders));
+        state.done = true;
+    };
+    const auto start = initial.u8string();
+    const auto id = reinterpret_cast<std::uintptr_t>(ImGui::GetMainViewport()->PlatformHandle);
+    SDL_ShowOpenFolderDialog(finished, owner.release(), SDL_GetWindowFromID(static_cast<SDL_WindowID>(id)),
+                             start.empty() ? nullptr : reinterpret_cast<const char*>(start.c_str()), false);
+}
+
+bool FolderDialog::pending() const {
+    if (!state_) return false;
+    const std::scoped_lock lock(state_->mutex);
+    return !state_->done;
+}
+
+std::optional<std::filesystem::path> FolderDialog::take() {
+    if (!state_ || pending()) return {};
+    const auto state = std::move(state_);
+    if (!state->error.empty()) throw std::runtime_error("Could not open the folder picker: " + state->error);
+    return state->folder;
 }
 
 int runImGuiWindow(const ImGuiWindowOptions& options, const std::function<bool()>& frame) {

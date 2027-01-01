@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ExportDialog.h"
 #include "Playback.h"
 
 #include <filesystem>
@@ -54,6 +55,7 @@ private:
     std::vector<Json> undo_;
     std::vector<Json> redo_;
     Playback playback_;
+    ExportDialog export_;
     std::string path_;
     struct InstrumentWindow {
         std::string presetPath;

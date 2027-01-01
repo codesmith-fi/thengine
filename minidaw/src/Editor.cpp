@@ -206,7 +206,7 @@ void Editor::syncNotes() {
 
 void Editor::keys() {
     const auto& io = ImGui::GetIO();
-    if (io.WantTextInput) return;
+    if (io.WantTextInput || export_.shown()) return;
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) io.KeyShift ? redo() : undo();
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) redo();
     if (io.KeyCtrl || io.KeyAlt || previewInstrument_.empty() || !project_.at("instruments").contains(previewInstrument_)) return;
@@ -301,6 +301,8 @@ void Editor::toolbar() {
             saved_ = project_.dump();
             status_ = "Project saved.";
         });
+        ImGui::SameLine();
+        if (ImGui::Button("Export Song")) export_.open(path_);
         ImGui::SameLine();
         if (ImGui::Button("Export Emberborn JSON")) runAction([&] {
             if (path_.empty()) throw std::invalid_argument("Enter a destination path.");
@@ -832,6 +834,9 @@ bool Editor::frame() {
     if (playback_.live()) runAction([&] { playback_.sync(project_); });
     runAction([&] { syncNotes(); });
     saveSession();
+    // The two modal windows would close each other.
+    if (!exitRequested_)
+        if (auto message = export_.frame(project_); !message.empty()) status_ = message;
     exitConfirmation();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
