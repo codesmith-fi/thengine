@@ -411,7 +411,8 @@ void Editor::arrangement() {
             }
             if (destination && mouse.y >= y && mouse.y < y + row) {
                 selectClip(t, 0);
-                placementBeat_ = static_cast<float>(std::max(0.0, quantize((mouse.x - start.x) / arrangementScale_, snap_)));
+                if (mouse.x < start.x) ImGui::OpenPopup("Track menu");
+                else placementBeat_ = static_cast<float>(std::max(0.0, quantize((mouse.x - start.x) / arrangementScale_, snap_)));
             }
             if (click && mouse.y >= y && mouse.y < y + row && !hit) {
                 if (mouse.x < start.x) { selectClip(t, 0); if (dbl) openInstrument(); }
@@ -431,6 +432,20 @@ void Editor::arrangement() {
         if (playback_.playing()) {
             const auto x = start.x + static_cast<float>(playback_.beat()) * arrangementScale_;
             draw->AddLine({x, start.y}, {x, start.y + height}, kHead, 2);
+        }
+        if (ImGui::BeginPopup("Track menu")) {
+            if (track_ < tracks.size() && ImGui::BeginMenu("Instrument")) {
+                const auto current = tracks.at(track_).at("instrument").get<std::string>();
+                for (const auto& entry : project_.at("instruments").items()) {
+                    if (ImGui::MenuItem(entry.key().c_str(), nullptr, entry.key() == current) && entry.key() != current) {
+                        record();
+                        tracks.at(track_)["instrument"] = entry.key();
+                        selectClip(track_, clip_);
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::EndPopup();
         }
     }
     ImGui::EndChild();

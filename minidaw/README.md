@@ -46,8 +46,8 @@ soundtrack suggests a `.minidaw.json` path for the editable project.
   instrument's value resumes at the end of the clip. A note beside the lane
   says when the instrument lacks the feature it controls.
 - **New Instrument** creates a patch and opens its editor without changing
-  any track. **New Track** adds and selects a track. Choose the selected
-  track's instrument in the instrument list.
+  any track. **New Track** adds and selects a track. Right-click a track name
+  and choose **Instrument** to change what it plays, or use the instrument list.
 - Double-click a track name or choose **Edit instrument** to open its
   movable editor. Each instrument has one window. Edits
   affect every track using it. **Keyboard preview** selects one window
