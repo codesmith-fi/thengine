@@ -143,6 +143,12 @@ continue, or press **Stop**. One **Undo** removes the whole take.
 
 ## Instrument editor
 
+**Save as New** stores the edited sound as a new instrument under a name you
+give. The instrument you started from returns to how it was when you opened
+its editor or last saved the project, and the tracks keep playing it. The
+editor moves to the new instrument. To use it on a track, choose it in the
+instrument list. One **Undo** reverts the whole step.
+
 Select waveform cards to change partials or A/B oscillators. Switching
 **Dual oscillators** resets the source bank. Undo restores it. Drag the
 lower edge of the source section for more room. Pulse oscillators expose

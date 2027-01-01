@@ -2,6 +2,7 @@
 #include "InstrumentControls.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "misc/cpp/imgui_stdlib.h"
 
 #include <utility>
@@ -384,6 +385,7 @@ void Editor::inspector() {
     const auto* view = ImGui::GetMainViewport();
     // A rename changes the keys of windows_, so it waits until the windows are drawn.
     std::optional<std::pair<std::string, std::string>> rename;
+    std::optional<std::pair<std::string, std::string>> copy;
     int index = 0;
     for (auto it = windows_.begin(); it != windows_.end();) {
         auto current = it++;
@@ -410,6 +412,7 @@ void Editor::inspector() {
             window.focus = false;
         }
         bool open = true;
+        if (window.original.is_null()) window.original = instruments.at(id);
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, {0.105f, .139f, .19f, 1});
         ImGui::PushStyleColor(ImGuiCol_SliderGrab, {.29f, .78f, .69f, 1});
@@ -428,7 +431,31 @@ void Editor::inspector() {
                 window.place = ImVec4{pos.x, pos.y, size.x, size.y};
                 rename.emplace(id, window.name);
             }
+            ImGui::SameLine();
+            if (ImGui::Button("Save as New")) {
+                for (unsigned n = 2; ; ++n) {
+                    window.copyName = id + " " + std::to_string(n);
+                    if (!instruments.contains(window.copyName)) break;
+                }
+                ImGui::OpenPopup("Save as New Instrument");
+            }
+            ImGui::SetItemTooltip("Store these edits as a new instrument. This one returns to how it was\n"
+                                  "when you opened the editor or last saved the project.");
             ImGui::EndDisabled();
+            if (ImGui::BeginPopupModal("Save as New Instrument", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+                ImGui::SetNextItemWidth(260);
+                bool save = ImGui::InputText("New name", &window.copyName,
+                                             ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                save = ImGui::Button("Save") || save;
+                ImGui::SameLine();
+                const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+                const bool taken = instruments.contains(window.copyName);
+                if (taken) ImGui::TextUnformatted("That name is already in use.");
+                if (save && !taken) copy.emplace(id, window.copyName);
+                if ((save && !taken) || cancel) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
             bool preview = previewInstrument_ == id;
             if (ImGui::Checkbox("Keyboard preview", &preview)) previewInstrument_ = preview ? id : "";
             ImGui::SameLine();
@@ -506,6 +533,29 @@ void Editor::inspector() {
         }
     }
     if (rename) runAction([&] { renameSelected(rename->first, rename->second); });
+    if (copy) runAction([&] { saveAsNew(copy->first, copy->second); });
+}
+
+void Editor::saveAsNew(const std::string& from, const std::string& to) {
+    auto next = project_;
+    saveInstrumentAs(next, from, to, windows_.at(from).original);
+    // Not a drag, so the next edit gets an undo step of its own.
+    lastEditItem_ = 0;
+    record();
+    project_ = std::move(next);
+    auto window = windows_.extract(from);
+    const auto* shown = ImGui::FindWindowByName(window.mapped().title.c_str());
+    window.mapped().place = ImVec4{shown->Pos.x, shown->Pos.y, shown->SizeFull.x, shown->SizeFull.y};
+    window.mapped().title.clear();
+    window.mapped().original = nullptr;
+    window.mapped().focus = true;
+    window.key() = to;
+    windows_.insert(std::move(window));
+    activeInstrument_ = to;
+    if (previewInstrument_ == from) previewInstrument_ = to;
+    for (auto& note : held_)
+        if (note.instrument == from) note.instrument = to;
+    status_ = to + " saved as a new instrument. " + from + " is unchanged.";
 }
 
 void Editor::renameSelected(const std::string& from, const std::string& to) {

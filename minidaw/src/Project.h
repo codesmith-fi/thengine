@@ -77,6 +77,10 @@ thengine::audio::MusicInstrument decodeInstrument(const Json& patch);
 /// Rename a patch and point its tracks at the new name. Throws, without changes,
 /// when the name is empty, taken, longer than 64 bytes or contains '#'.
 void renameInstrument(Json& project, const std::string& from, const std::string& to);
+/// Store the instrument `from` as it is now under the new name `to`, and put
+/// `original` back in `from`. The tracks keep playing `from`. Throws like
+/// renameInstrument, also when `to` is `from`.
+void saveInstrumentAs(Json& project, const std::string& from, const std::string& to, Json original);
 std::string nextId(const Json& objects, const std::string& prefix);
 std::string addPattern(Json& project, double length);
 void addTrack(Json& project);

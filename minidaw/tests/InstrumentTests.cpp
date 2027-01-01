@@ -124,6 +124,25 @@ int main(int argc, char** argv) {
     }, save));
     CHECK(readDocument(path).at("tracks").at(0).at("instrument") == "lead");
 
+    // Save as New gives the edits to the copy and leaves the original and the tracks alone.
+    const auto lead = readDocument(path).at("instruments").at("lead");
+    editor.open(path);
+    run(editor, then({
+        [] { press("MiniDAW", "Edit instrument"); },
+        [] {},
+        [] { press(kTitle + "lead/Sources", "Dual oscillators"); },
+        [] {},
+        [] { press(kTitle + "lead", "Save as New"); },
+        [] {},
+        [] { CHECK(find("Save as New Instrument")); key(ImGuiKey_Enter, true); },
+        [] { key(ImGuiKey_Enter, false); },
+        [] { CHECK(shown(kTitle + "lead 2") && !shown(kTitle + "lead")); },
+    }, save));
+    saved = readDocument(path);
+    CHECK(saved.at("instruments").at("lead") == lead);
+    CHECK(saved.at("instruments").at("lead 2") != lead);
+    CHECK(saved.at("tracks").at(0).at("instrument") == "lead");
+
     // A reopened song has the instruments as they were saved, unused ones too.
     Editor again;
     again.open(path);

@@ -485,6 +485,7 @@ void Editor::toolbar() {
             (void)compileScore(project_);
             writeDocument(path_, project_);
             saved_ = project_.dump();
+            for (auto& entry : windows_) entry.second.original = nullptr;
             status_ = "Project saved.";
         });
         ImGui::SameLine();

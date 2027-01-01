@@ -39,6 +39,8 @@ private:
     void inspector();
     /// Rename an instrument and everything in the editor that refers to it.
     void renameSelected(const std::string& from, const std::string& to);
+    /// Store the edits as a new instrument and move the editor window to it.
+    void saveAsNew(const std::string& from, const std::string& to);
     void mixer();
     void setVolume(int volume);
     void automation(Json& pattern);
@@ -91,6 +93,9 @@ private:
         std::string name; ///< Text of the name field.
         bool naming = false;
         std::optional<ImVec4> place{}; ///< Position and size to keep over a rename.
+        /// The sound when the editor opened or the project was last saved. Save as New restores it.
+        Json original{};
+        std::string copyName{}; ///< Text of the Save as New dialog.
     };
     std::map<std::string, InstrumentWindow> windows_;
     float previewVelocity_ = .8f;
