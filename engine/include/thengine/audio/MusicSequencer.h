@@ -115,12 +115,39 @@ struct MusicMixPoint {
   bool linearToNext = false;
 };
 
-/** Absolute automation for one track. Points are ordered by beat.
- * The track setting applies before the first point. The last point holds.
+/// Sound parameters that automation changes relative to the instrument's settings.
+enum class MusicParameter {
+  Pitch, ///< Semitones added to pitched sources, -24 to 24. Neutral at 0.
+  FilterCutoff, ///< Octaves added to every enabled filter stage, -6 to 6. Neutral at 0.
+  FilterResonance, ///< Added to low-pass and band-pass resonance, -1 to 1. Neutral at 0.
+  PulseWidth, ///< Added to the duty cycle of pulse sources, -0.49 to 0.49. Neutral at 0.
+  VibratoDepth, ///< Scales each oscillator's vibrato, 0 to 1. Neutral at 1.
+  OscillatorBLevel, ///< Scales oscillator B, 0 to 1. Neutral at 1.
+};
+
+struct MusicParameterRange {
+  float minimum;
+  float maximum;
+  float neutral; ///< Leaves the instrument unchanged.
+};
+
+/// Throws std::invalid_argument for a value outside the enum.
+[[nodiscard]] MusicParameterRange musicParameterRange(MusicParameter parameter);
+
+struct MusicParameterLane {
+  MusicParameter parameter = MusicParameter::FilterCutoff;
+  std::vector<MusicMixPoint> points;
+};
+
+/** Automation for one track. Points are ordered by beat. Gain and pan are
+ * absolute, and the track setting applies before their first point. Parameter
+ * lanes are relative and neutral before their first point. The last point holds.
  */
 struct MusicTrackAutomation {
   std::vector<MusicMixPoint> gain;
   std::vector<MusicMixPoint> pan;
+  /// At most one lane per parameter. Affects this track's sounding notes only.
+  std::vector<MusicParameterLane> parameters{};
 };
 
 /**

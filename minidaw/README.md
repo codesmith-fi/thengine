@@ -35,9 +35,16 @@ soundtrack suggests a `.minidaw.json` path for the editable project.
   linked to the same copied pattern.
 - Click an empty piano-roll cell to add a note. Drag a note to move it, drag
   its right edge to resize it, or right-click it to remove it. Select a note
-  to edit velocity. Pattern gain and pan lanes accept points by clicking the
-  graph. Right-click a point to remove it. Linear lanes interpolate between
-  points. The track's base value resumes at the end of the clip.
+  to edit velocity.
+- **+ Automation lane** binds a new lane to one parameter. A pattern can have
+  one lane for each of gain, pan, pitch, filter cutoff, filter resonance, pulse
+  width, vibrato depth and oscillator B level. Click the graph to add or move
+  a point and right-click a point to remove it. Hovering shows the value.
+  Linear lanes interpolate between points. Gain and pan replace the track's
+  setting. The other lanes are relative to the instrument, marked by the
+  neutral line, and affect only the track that plays the clip. The track's or
+  instrument's value resumes at the end of the clip. A note beside the lane
+  says when the instrument lacks the feature it controls.
 - Double-click a track name or choose **Edit instrument** to open its
   movable editor inside MiniDAW. Each instrument has one window. Edits
   affect every track using it. **Keyboard preview** selects one window

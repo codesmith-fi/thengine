@@ -4,7 +4,10 @@
 #include "thengine/nlohmann/json.hpp"
 
 #include <filesystem>
+#include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace minidaw {
 
@@ -14,6 +17,19 @@ struct Score {
     thengine::audio::MusicSequence sequence;
     thengine::audio::MusicLoopEffects effects;
 };
+
+/// A pattern lane controls one target. Project JSON stores the ID and display-scale values.
+struct AutomationTarget {
+    const char* id;
+    const char* label;
+    const char* format; ///< printf format for one value.
+    float minimum;
+    float maximum;
+    std::optional<thengine::audio::MusicParameter> parameter; ///< Empty for the mixer targets.
+};
+[[nodiscard]] std::span<const AutomationTarget> automationTargets();
+/// Null for a target this version does not know. Its lane stays in the project unchanged.
+[[nodiscard]] const AutomationTarget* findAutomationTarget(std::string_view id);
 
 Json newProject();
 Json importSoundtrack(Json source);

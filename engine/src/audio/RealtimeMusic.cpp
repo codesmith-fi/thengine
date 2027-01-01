@@ -35,6 +35,8 @@ struct Channel {
   float pan = 0;
   bool manual = false;
   std::optional<detail::MixCurve> gainCurve, panCurve;
+  std::optional<detail::ParameterCurves> parameters;
+  detail::VoiceModulation modulation{};
   std::optional<synth::Delay> delay;
   synth::StereoFrame dry{};
 
@@ -170,6 +172,8 @@ struct RealtimeMusic::Impl {
       if (trackIndex < options.automation.size()) {
         const auto &lane = options.automation[trackIndex];
         detail::validateAutomation(lane, musicLoopBeats(score));
+        if (std::ranges::any_of(lane.parameters, [](const auto &entry) { return !entry.points.empty(); }))
+          channel.parameters.emplace(lane, secondsPerBeat);
         if (!lane.gain.empty() || !lane.pan.empty()) {
           channel.gainCurve.emplace(detail::MixCurve{lane.gain, track.gain, secondsPerBeat});
           channel.panCurve.emplace(detail::MixCurve{lane.pan, track.pan, secondsPerBeat});
@@ -313,12 +317,16 @@ struct RealtimeMusic::Impl {
         if (!position) channel.gainCurve->next = channel.panCurve->next = 0;
         channel.set({channel.gainCurve->at(position), channel.panCurve->at(position)}, 0);
       }
+      if (channel.parameters) {
+        if (!position) channel.parameters->rewind();
+        channel.modulation = channel.parameters->at(position);
+      }
       channel.advance();
       channel.dry = {};
     }
     auto mix = [&](VoiceSlot &slot, float gain) {
-      const auto sample = slot.voice.next() * gain;
       auto &channel = channels[slot.track];
+      const auto sample = slot.voice.next(channel.parameters ? &channel.modulation : nullptr) * gain;
       channel.dry.left += sample * channel.left;
       channel.dry.right += sample * channel.right;
     };

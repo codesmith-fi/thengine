@@ -3,6 +3,7 @@
 #include "thengine/audio/MusicSequencer.h"
 
 #include <array>
+#include <optional>
 
 namespace thengine::audio::detail {
 
@@ -17,6 +18,29 @@ struct MixCurve {
   double secondsPerBeat;
   std::size_t next = 0;
   float at(std::size_t frame) noexcept;
+};
+/// One track's automation at a single sample, applied to all of its voices.
+struct VoiceModulation {
+  bool varyingPitch = false; ///< Set for the whole cycle when a pitch lane exists.
+  double pitch = 1; ///< Frequency multiplier.
+  float cutoff = 1; ///< Cutoff multiplier.
+  float resonance = 0;
+  float pulseWidth = 0;
+  float vibrato = 1;
+  float sourceB = 1;
+};
+
+inline constexpr std::size_t kParameterCount = 6;
+
+/// Cursors into lanes that must outlive this object. Evaluate frames in order within a cycle.
+class ParameterCurves {
+public:
+  ParameterCurves(const MusicTrackAutomation &automation, double secondsPerBeat);
+  void rewind() noexcept;
+  [[nodiscard]] VoiceModulation at(std::size_t frame) noexcept;
+
+private:
+  std::array<std::optional<MixCurve>, kParameterCount> curves_;
 };
 void validateAutomation(const MusicTrackAutomation &automation, double loopBeats);
 void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, double secondsPerBeat);
@@ -40,7 +64,7 @@ struct OscillatorVoice {
   float heldNoise = 0.0f;
 
   float sample(const MusicPartial &partial, std::size_t frame, bool varyingPitch,
-               double pitchMultiplier) noexcept;
+               double pitchMultiplier, float widthOffset, float vibratoScale) noexcept;
 
 private:
   float vibratoCents(std::size_t frame) noexcept;
@@ -53,7 +77,7 @@ public:
              std::size_t gate, std::uint64_t clock, float startCents, std::uint32_t seed,
              bool filtered) noexcept;
   void resume(const MusicVoice &old, std::uint64_t clock) noexcept;
-  [[nodiscard]] float next() noexcept;
+  [[nodiscard]] float next(const VoiceModulation *modulation = nullptr) noexcept;
   [[nodiscard]] bool active() const noexcept { return frame_ < length_; }
   [[nodiscard]] bool released() const noexcept { return frame_ >= gate_; }
   void stop() noexcept { frame_ = length_; }

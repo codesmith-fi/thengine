@@ -1,6 +1,7 @@
 #include "Project.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -177,7 +178,7 @@ synth::ReverbSettings reverb(const Json& json) {
 using Lane = std::map<double, MusicMixPoint>;
 
 void compileLane(Lane& points, const Json& lane, double start, double length,
-                 float base, float minValue) {
+                 float base, float minValue, float maxValue) {
     double previous = -1;
     const auto& keys = lane.at("points");
     if (keys.empty()) return;
@@ -187,7 +188,7 @@ void compileLane(Lane& points, const Json& lane, double start, double length,
         if (offset >= length || offset <= previous)
             reject("automation", "points must be ordered within the pattern");
         previous = offset;
-        const float value = static_cast<float>(number(key.at(1), "automation value", minValue, 1));
+        const float value = static_cast<float>(number(key.at(1), "automation value", minValue, maxValue));
         points[start + offset] = {start + offset, value, key.at(2).get<bool>()};
     }
     points.at(start + previous).linearToNext = false;
@@ -198,7 +199,31 @@ void copyLane(const Lane& source, std::vector<MusicMixPoint>& target) {
     for (const auto& [beat, point] : source) target.push_back(point);
 }
 
+AutomationTarget soundTarget(const char* id, const char* label, const char* format, MusicParameter parameter) {
+    const auto range = musicParameterRange(parameter);
+    return {id, label, format, range.minimum, range.maximum, parameter};
+}
+
 } // namespace
+
+std::span<const AutomationTarget> automationTargets() {
+    static const std::array targets{
+        AutomationTarget{"gain", "Gain", "%.2f", 0, 1, {}},
+        AutomationTarget{"pan", "Pan", "%+.2f", -1, 1, {}},
+        soundTarget("pitch", "Pitch", "%+.1f semitones", MusicParameter::Pitch),
+        soundTarget("cutoff", "Filter cutoff", "%+.2f octaves", MusicParameter::FilterCutoff),
+        soundTarget("resonance", "Filter resonance", "%+.2f", MusicParameter::FilterResonance),
+        soundTarget("pulseWidth", "Pulse width", "%+.2f", MusicParameter::PulseWidth),
+        soundTarget("vibrato", "Vibrato depth", "x%.2f", MusicParameter::VibratoDepth),
+        soundTarget("levelB", "Oscillator B level", "x%.2f", MusicParameter::OscillatorBLevel)};
+    return targets;
+}
+
+const AutomationTarget* findAutomationTarget(std::string_view id) {
+    const auto targets = automationTargets();
+    const auto found = std::ranges::find(targets, id, [](const auto& target) { return std::string_view(target.id); });
+    return found == targets.end() ? nullptr : &*found;
+}
 
 thengine::audio::MusicInstrument decodeInstrument(const Json& patch) {
     return parseInstrument(patch, "instrument");
@@ -276,29 +301,38 @@ Score compileScore(const Json& project, bool audition) {
         if (muted) typed.gain = 0;
         auto& automation = result.effects.automation.emplace_back();
         std::ranges::sort(ordered, {}, &std::pair<double, const Json*>::first);
-        Lane gain;
-        Lane pan;
-        double gainEnd = -1;
-        double panEnd = -1;
+        struct TargetLane {
+            Lane points;
+            double end = -1;
+        };
+        std::map<const AutomationTarget*, TargetLane> compiled;
         for (const auto& [start, pattern] : ordered) {
             if (!pattern->contains("automation")) continue;
             const auto length = pattern->at("length").get<double>();
             for (const auto& lane : pattern->at("automation")) {
                 if (lane.at("points").empty()) continue;
-                const auto target = lane.at("target").get<std::string>();
-                if (target == "gain") {
-                    if (start < gainEnd) reject("automation", "overlapping gain lanes");
-                    gainEnd = start + length;
-                    if (!muted) compileLane(gain, lane, start, length, typed.gain, 0);
-                } else if (target == "pan") {
-                    if (start < panEnd) reject("automation", "overlapping pan lanes");
-                    panEnd = start + length;
-                    if (!muted) compileLane(pan, lane, start, length, typed.pan, -1);
-                }
+                const auto* target = findAutomationTarget(lane.at("target").get<std::string>());
+                if (!target) continue;
+                auto& output = compiled[target];
+                if (start < output.end) reject(target->label, "overlapping automation lanes");
+                output.end = start + length;
+                // Each clip hands the parameter back to the track or instrument at its end.
+                const float base = target->parameter ? musicParameterRange(*target->parameter).neutral
+                    : std::string_view(target->id) == "pan" ? typed.pan : typed.gain;
+                if (!muted)
+                    compileLane(output.points, lane, start, length, base, target->minimum, target->maximum);
             }
         }
-        copyLane(gain, automation.gain);
-        copyLane(pan, automation.pan);
+        for (const auto& [target, lane] : compiled) {
+            if (lane.points.empty()) continue;
+            if (target->parameter) {
+                auto& output = automation.parameters.emplace_back();
+                output.parameter = *target->parameter;
+                copyLane(lane.points, output.points);
+            } else {
+                copyLane(lane.points, std::string_view(target->id) == "pan" ? automation.pan : automation.gain);
+            }
+        }
         auto& delay = result.effects.delays.emplace_back();
         if (const auto echo = track.find("delay"); echo != track.end()) {
             delay = {.seconds = setting(*echo, "delay", "seconds", .005, 2, .35f),

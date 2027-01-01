@@ -68,6 +68,41 @@ int main(int argc, char** argv) {
     CHECK(score.effects.automation[0].gain.size() == 2);
     CHECK(score.effects.automation[0].pan.at(1).beat == 8);
     CHECK(score.effects.automation[0].pan.front().linearToNext);
+    {
+        Json sweep = newProject();
+        const auto source = sweep["tracks"][0]["clips"][0]["pattern"].get<std::string>();
+        sweep["patterns"][source]["notes"].push_back(Json::array({0, 4, 48, .8}));
+        sweep["instruments"]["sine"]["filter"] = {{"lowPassHz", 400}};
+        const auto plain = compileScore(sweep);
+        sweep["patterns"][source]["automation"] = Json::array({
+            {{"target", "cutoff"}, {"points", Json::array({Json::array({0, -2, true}), Json::array({3, 4, true})})}},
+            {{"target", "pitch"}, {"points", Json::array({Json::array({1, 12, false})})}},
+            {{"target", "vibrato"}, {"points", Json::array()}},
+            {{"target", "future.parameter"}, {"points", Json::array({Json::array({0, 99, false})})}}
+        });
+        sweep["tracks"][0]["clips"].push_back({{"pattern", source}, {"beat", 8}});
+        const auto compiled = compileScore(sweep);
+        const auto& lanes = compiled.effects.automation.at(0);
+        CHECK(lanes.gain.empty() && lanes.pan.empty() && lanes.parameters.size() == 2);
+        const auto cutoff = std::ranges::find(lanes.parameters, MusicParameter::FilterCutoff, &MusicParameterLane::parameter);
+        CHECK(cutoff != lanes.parameters.end() && cutoff->points.size() == 6);
+        // The clip end returns the sound to the instrument, and the linked clip repeats the lane.
+        CHECK(cutoff->points.at(2).beat == 4 && cutoff->points.at(2).value == 0 && !cutoff->points.at(1).linearToNext);
+        CHECK(cutoff->points.at(3).beat == 8 && cutoff->points.at(3).value == -2);
+        CHECK(renderMusicLoop(compiled.sequence, compiled.effects) != renderMusicLoop(compiled.sequence, plain.effects));
+        CHECK(Json::parse(sweep.dump()) == sweep);
+        const auto refuses = [&](Json changed) {
+            try { (void)compileScore(changed); } catch (const std::invalid_argument&) { return true; }
+            return false;
+        };
+        auto invalid = sweep;
+        invalid["patterns"][source]["automation"][0]["points"][0][1] = 7;
+        CHECK(refuses(invalid));
+        invalid = sweep;
+        invalid["tracks"][0]["clips"][1]["beat"] = 2;
+        CHECK(refuses(invalid));
+        for (const auto& target : automationTargets()) CHECK(findAutomationTarget(target.id) == &target);
+    }
     const auto silent = renderMusicLoop(score.sequence, score.effects);
     CHECK(std::ranges::all_of(silent, [](auto sample) { return sample == 0; }));
     try {

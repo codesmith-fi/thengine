@@ -167,6 +167,7 @@ void VoiceFilter::noteOn(int pitch, float velocity, FilterRouting routing) noexc
   const float octaves = (std::clamp(pitch, 0, 127) - 60) / 12.f;
   scale_ = std::exp2((routing.keyTrack ? settings_.keyTrack * octaves : 0.f) +
                      (routing.velocityCutoff ? settings_.velocityOctaves * v : 0.f));
+  resonanceRouted_ = routing.resonance;
   resonance_ = routing.resonance ? std::clamp(settings_.resonance +
       (routing.velocityResonance ? settings_.velocityResonance * v : 0.f), 0.f, 1.f) : 0.f;
   phaseStep_ = routing.lfo && settings_.lfoOctaves > 0 ? 2 * radiansPerHz_ * settings_.lfoHz : 0;
@@ -193,8 +194,19 @@ void VoiceFilter::resumeFrom(const VoiceFilter &previous) noexcept {
 }
 
 float VoiceFilter::process(float sample, float envelopeLevel) noexcept {
+  return processStages(sample, envelopeLevel, scale_, resonance_, resonance_ > 0);
+}
+
+float VoiceFilter::process(float sample, float envelopeLevel, float cutoffScale,
+                           float resonanceOffset) noexcept {
+  const float resonance = resonanceRouted_ ? std::clamp(resonance_ + resonanceOffset, 0.f, 1.f) : 0.f;
+  // Keep the resonant stage running at zero so a later rise starts from current history.
+  return processStages(sample, envelopeLevel, scale_ * cutoffScale, resonance, resonanceRouted_);
+}
+
+float VoiceFilter::processStages(float sample, float envelopeLevel, float scale, float resonance,
+                                 bool resonant) noexcept {
   if (bypass_) return sample;
-  float scale = scale_;
   if (phaseStep_ > 0) {
     scale *= std::exp2(settings_.lfoOctaves * std::sin(phase_));
     phase_ += phaseStep_;
@@ -205,7 +217,7 @@ float VoiceFilter::process(float sample, float envelopeLevel) noexcept {
         : std::lerp(settings_.highPassHz, settings_.highPassPeakHz, std::clamp(envelopeLevel, 0.0f, 1.0f));
     sample = highPass_.process(sample, std::clamp(cutoff * scale, 20.f, maxHz_));
   }
-  const float damping = std::lerp(1.414214f, .25f, resonance_);
+  const float damping = std::lerp(1.414214f, .25f, resonance);
   if (settings_.bandPassHz != 0) {
     const float centre = settings_.bandPassPeakHz == 0 ? settings_.bandPassHz
         : std::lerp(settings_.bandPassHz, settings_.bandPassPeakHz, std::clamp(envelopeLevel, 0.f, 1.f));
@@ -218,9 +230,9 @@ float VoiceFilter::process(float sample, float envelopeLevel) noexcept {
     cutoff = std::clamp(cutoff * scale, 20.f, maxHz_);
     const float dry = sample;
     sample = lowPass_.process(sample, cutoff);
-    if (resonance_ > 0) {
+    if (resonant) {
       const float low = lp_.process(dry, std::tan(radiansPerHz_ * cutoff), damping, false);
-      sample = std::lerp(sample, low, resonance_);
+      sample = std::lerp(sample, low, resonance);
     }
   }
   return sample;

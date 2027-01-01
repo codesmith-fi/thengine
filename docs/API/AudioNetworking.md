@@ -267,6 +267,33 @@ to the next point. The track's base setting applies before the first point and
 the last point holds to the end of the cycle. Automation is applied to the dry
 track before delay and master reverb.
 
+`MusicTrackAutomation::parameters` adds up to one lane per `MusicParameter`.
+Values are relative to the track's instrument, so the same lane works after
+the patch changes. A lane is neutral before its first point.
+
+| Parameter | Range | Neutral | Effect |
+| --- | --- | --- | --- |
+| `Pitch` | -24 to 24 | 0 | Semitones added to pitched sources |
+| `FilterCutoff` | -6 to 6 | 0 | Octaves added to each enabled filter stage |
+| `FilterResonance` | -1 to 1 | 0 | Added to low-pass and band-pass resonance |
+| `PulseWidth` | -0.49 to 0.49 | 0 | Added to the duty cycle of pulse sources |
+| `VibratoDepth` | 0 to 1 | 1 | Scales the oscillators' vibrato |
+| `OscillatorBLevel` | 0 to 1 | 1 | Scales oscillator B |
+
+`musicParameterRange` returns these limits. Lanes are evaluated at every
+48 kHz sample and affect held notes and releases on that track only, including
+when tracks share an instrument. Results are clamped to the synthesizer's
+limits. An oscillator whose `filterRouting.resonance` is off ignores resonance
+lanes. A duplicate lane, an unknown parameter or an out-of-range value throws
+`std::invalid_argument`. A held step changes the sound in one sample, so use
+`linearToNext` for smooth level changes.
+
+```cpp
+MusicTrackAutomation sweep;
+sweep.parameters = {{MusicParameter::FilterCutoff, {{0, -2, true}, {8, 1}}}};
+effects.automation = {sweep};
+```
+
 ```cpp
 #include "thengine/audio/AudioManager.h"
 
@@ -374,8 +401,8 @@ change together. This API has no sample timestamp.
 `RealtimeMusic::frame()` and `AudioManager::getRealtimeMusicFrame()` report
 rendered frames at 48 kHz, wrapping each cycle or holding at the end with
 `loop=false`. A missing player reports zero. Options accept per-track
-`delays` and gain/pan `automation`. A manual mix command overrides that
-track's curves. Set `deriveNoiseSeed=false` for legacy offline noise.
+`delays` and `automation`, including parameter lanes. A manual mix command
+overrides that track's gain and pan curves. Parameter lanes continue. Set `deriveNoiseSeed=false` for legacy offline noise.
 `MusicPitchStepper::resume(clock, age)` uses sample counts for global and
 note-relative steps. `synth::VoiceFilter::resumeFrom(previous)` copies active
 stage history and LFO phase for compatible rates without retaining references.

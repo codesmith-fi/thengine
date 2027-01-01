@@ -16,7 +16,7 @@ struct RealtimeMusicOptions {
   bool loop = true;
   std::size_t instrumentCapacity = 16; ///< 1–32 prepared patches.
   std::vector<synth::DelaySettings> delays{}; ///< Optional delay by track index.
-  std::vector<MusicTrackAutomation> automation{}; ///< Optional gain and pan curves by track index.
+  std::vector<MusicTrackAutomation> automation{}; ///< Optional mix and parameter curves by track index.
   bool deriveNoiseSeed = true; ///< False uses the original offline noise sequence.
 };
 

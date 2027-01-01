@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace thengine::audio {
 namespace detail {
@@ -160,20 +161,21 @@ float pitchedSample(MusicWaveform waveform, float pulseWidth, double step, doubl
   return 0.0f;
 }
 
-float OscillatorVoice::sample(const MusicPartial &partial, std::size_t frame, bool varyingPitch, double pitchMultiplier) noexcept {
+float OscillatorVoice::sample(const MusicPartial &partial, std::size_t frame, bool varyingPitch, double pitchMultiplier,
+                              float widthOffset, float vibratoScale) noexcept {
   if (partial.waveform == MusicWaveform::Noise) {
     raw = noise.next();
     return partial.gain * raw;
   }
-  float width = partial.pulseWidth;
-  if (pwmDepth > 0)
-    width = std::clamp(width + pwmDepth * static_cast<float>(std::sin(pwmStep * frame)), .01f, .99f);
+  float width = partial.pulseWidth + widthOffset;
+  if (pwmDepth > 0) width += pwmDepth * static_cast<float>(std::sin(pwmStep * frame));
+  if (pwmDepth > 0 || widthOffset != 0) width = std::clamp(width, .01f, .99f);
   if (!vibrato && !varyingPitch && !runningPhase) {
     raw = pitchedSample(partial.waveform, width, step, step * frame);
     return partial.gain * raw;
   }
 
-  const double vibratoMultiplier = vibrato ? std::exp2(vibratoCents(frame) / 1200.0) : 1.0;
+  const double vibratoMultiplier = vibrato ? std::exp2(vibratoCents(frame) * vibratoScale / 1200.0) : 1.0;
   const double tunedStep = step * pitchMultiplier * vibratoMultiplier;
   runningPhase = true;
   lastStep = tunedStep;
@@ -330,7 +332,8 @@ void MusicVoice::resume(const MusicVoice &old, std::uint64_t clock) noexcept {
   }
 }
 
-float MusicVoice::next() noexcept {
+float MusicVoice::next(const VoiceModulation *modulation) noexcept {
+  const VoiceModulation mod = modulation ? *modulation : VoiceModulation{};
   const auto &instrument = *instrument_;
   const auto &osc = instrument.oscillators;
   const auto frame = frame_++;
@@ -338,8 +341,9 @@ float MusicVoice::next() noexcept {
   const float envelope = instrument.envelope.level(time, gateSeconds_);
   const bool glide = startCents_ != 0.0f;
   const bool stepped = pitchStepper_.active();
-  const bool varyingPitch = glide || stepped;
+  const bool varyingPitch = glide || stepped || mod.varyingPitch;
   double pitchMultiplier = stepped ? pitchStepper_.nextMultiplier() : 1.0;
+  pitchMultiplier *= mod.pitch;
   if (glide) {
     const float cents = startCents_ * std::max(0.0f, 1.0f - time / instrument.portamento.seconds);
     pitchMultiplier *= std::exp2(cents / 1200.0);
@@ -348,10 +352,12 @@ float MusicVoice::next() noexcept {
   if (osc) {
     const bool sync = osc->bEnabled && osc->hardSync &&
         osc->a.partial.waveform != MusicWaveform::Noise && osc->b.partial.waveform != MusicWaveform::Noise;
-    wave = voices_[0].sample(osc->a.partial, frame, varyingPitch || sync, pitchMultiplier) * envelope;
+    wave = voices_[0].sample(osc->a.partial, frame, varyingPitch || sync, pitchMultiplier,
+                             mod.pulseWidth, mod.vibrato) * envelope;
     if (osc->bEnabled) {
       const float bEnvelope = osc->bEnvelope ? osc->bEnvelope->level(time, gateSeconds_) : envelope;
-      waveB = voices_[1].sample(osc->b.partial, frame, varyingPitch || sync, pitchMultiplier) * bEnvelope * bVelocityGain_;
+      waveB = voices_[1].sample(osc->b.partial, frame, varyingPitch || sync, pitchMultiplier,
+                                mod.pulseWidth, mod.vibrato) * bEnvelope * bVelocityGain_ * mod.sourceB;
       if (sync && voices_[0].wrapFraction >= 0)
         voices_[1].phase = voices_[1].lastStep * voices_[0].wrapFraction;
       if (osc->ringMod) waveB *= voices_[0].raw;
@@ -359,24 +365,29 @@ float MusicVoice::next() noexcept {
     }
   } else {
     for (std::size_t i = 0; i < instrument.partials.size(); ++i) {
-      wave += voices_[i].sample(instrument.partials[i], frame, varyingPitch, pitchMultiplier);
+      wave += voices_[i].sample(instrument.partials[i], frame, varyingPitch, pitchMultiplier,
+                                 mod.pulseWidth, mod.vibrato);
     }
   }
   if (filtered_) {
     const float filterLevel = instrument.filterEnvelope
         ? instrument.filterEnvelope->level(time, gateSeconds_) : envelope;
-    wave = filter_.process(wave, filterLevel);
-    if (separateFilters_) wave += filterB_.process(waveB, filterLevel);
+    const auto filtered = [&](synth::VoiceFilter &filter, float sample) {
+      return modulation ? filter.process(sample, filterLevel, mod.cutoff, mod.resonance)
+                        : filter.process(sample, filterLevel);
+    };
+    wave = filtered(filter_, wave);
+    if (separateFilters_) wave += filtered(filterB_, waveB);
   }
   return osc ? wave * velocity_ : wave * velocity_ * envelope;
 }
 
 void validateAutomation(const MusicTrackAutomation &automation, double loopBeats) {
-  const auto validatePoints = [loopBeats](const auto &points, float minimum) {
+  const auto validatePoints = [loopBeats](const auto &points, float minimum, float maximum = 1) {
     double previous = -1;
     for (const auto &point : points) {
       if (!inRange(point.beat, 0, loopBeats) || point.beat <= previous ||
-          !inRange(point.value, minimum, 1)) {
+          !inRange(point.value, minimum, maximum)) {
         throw std::invalid_argument("Invalid music automation point");
       }
       previous = point.beat;
@@ -384,6 +395,44 @@ void validateAutomation(const MusicTrackAutomation &automation, double loopBeats
   };
   validatePoints(automation.gain, 0);
   validatePoints(automation.pan, -1);
+  std::array<bool, kParameterCount> seen{};
+  for (const auto &lane : automation.parameters) {
+    const auto range = musicParameterRange(lane.parameter);
+    if (std::exchange(seen[static_cast<std::size_t>(lane.parameter)], true)) {
+      throw std::invalid_argument("Duplicate music parameter lane");
+    }
+    validatePoints(lane.points, range.minimum, range.maximum);
+  }
+}
+
+ParameterCurves::ParameterCurves(const MusicTrackAutomation &automation, double secondsPerBeat) {
+  for (const auto &lane : automation.parameters) {
+    if (lane.points.empty()) continue;
+    curves_[static_cast<std::size_t>(lane.parameter)].emplace(
+        MixCurve{lane.points, musicParameterRange(lane.parameter).neutral, secondsPerBeat});
+  }
+}
+
+void ParameterCurves::rewind() noexcept {
+  for (auto &curve : curves_)
+    if (curve) curve->next = 0;
+}
+
+VoiceModulation ParameterCurves::at(std::size_t frame) noexcept {
+  VoiceModulation result;
+  const auto curve = [this](MusicParameter parameter) -> auto & {
+    return curves_[static_cast<std::size_t>(parameter)];
+  };
+  if (auto &lane = curve(MusicParameter::Pitch)) {
+    result.varyingPitch = true;
+    result.pitch = std::exp2(lane->at(frame) / 12.0);
+  }
+  if (auto &lane = curve(MusicParameter::FilterCutoff)) result.cutoff = std::exp2(lane->at(frame));
+  if (auto &lane = curve(MusicParameter::FilterResonance)) result.resonance = lane->at(frame);
+  if (auto &lane = curve(MusicParameter::PulseWidth)) result.pulseWidth = lane->at(frame);
+  if (auto &lane = curve(MusicParameter::VibratoDepth)) result.vibrato = lane->at(frame);
+  if (auto &lane = curve(MusicParameter::OscillatorBLevel)) result.sourceB = lane->at(frame);
+  return result;
 }
 
 float MixCurve::at(std::size_t frame) noexcept {
@@ -398,9 +447,7 @@ float MixCurve::at(std::size_t frame) noexcept {
 
 // Automation applies to the mixed dry track, including any wrapped releases.
 void applyTrackAutomation(std::span<synth::StereoFrame> dry, const MusicTrack &track,
-                          const MusicTrackAutomation &automation, double secondsPerBeat,
-                          double loopBeats) {
-  validateAutomation(automation, loopBeats);
+                          const MusicTrackAutomation &automation, double secondsPerBeat) {
   MixCurve gain{automation.gain, track.gain, secondsPerBeat};
   MixCurve pan{automation.pan, track.pan, secondsPerBeat};
   for (std::size_t frame = 0; frame < dry.size(); ++frame) {
@@ -414,21 +461,39 @@ void applyTrackAutomation(std::span<synth::StereoFrame> dry, const MusicTrack &t
 void mixNote(std::vector<synth::StereoFrame> &mix, const MusicNote &note,
              const MusicInstrument &instrument, double secondsPerBeat,
              float left, float right, const synth::VoiceFilterSettings &settings, float startCents,
-             const MusicPitchStepper &pitchStepper, std::uint32_t noiseSeed) {
+             const MusicPitchStepper &pitchStepper, std::uint32_t noiseSeed,
+             std::optional<ParameterCurves> curves) {
   std::size_t position = frames(note.beat * secondsPerBeat) % mix.size();
   MusicVoice voice;
   voice.start(note, instrument, synth::VoiceFilter(settings), pitchStepper,
               frames(note.duration * secondsPerBeat), position, startCents, noiseSeed,
               filterEnabled(settings));
   while (voice.active()) {
-    const float sample = voice.next();
+    VoiceModulation modulation;
+    if (curves) modulation = curves->at(position);
+    const float sample = voice.next(curves ? &modulation : nullptr);
     mix[position].left += sample * left;
     mix[position].right += sample * right;
-    if (++position == mix.size()) position = 0;
+    if (++position == mix.size()) {
+      position = 0;
+      if (curves) curves->rewind();
+    }
   }
 }
 
 } // namespace detail
+
+MusicParameterRange musicParameterRange(MusicParameter parameter) {
+  switch (parameter) {
+  case MusicParameter::Pitch: return {-24, 24, 0};
+  case MusicParameter::FilterCutoff: return {-6, 6, 0};
+  case MusicParameter::FilterResonance: return {-1, 1, 0};
+  case MusicParameter::PulseWidth: return {-.49f, .49f, 0};
+  case MusicParameter::VibratoDepth:
+  case MusicParameter::OscillatorBLevel: return {0, 1, 1};
+  }
+  throw std::invalid_argument("Unknown music parameter");
+}
 
 double musicBeatsPerBar(MusicTimeSignature meter) {
   if (meter.numerator < 1 || meter.numerator > 32 ||
@@ -470,6 +535,7 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
   }
   for (const auto &filter : effects.filters) (void)synth::VoiceFilter(filter);
   for (const auto &delay : effects.delays) synth::applyLoopDelay({}, delay);
+  for (const auto &lane : effects.automation) detail::validateAutomation(lane, musicLoopBeats(sequence));
   synth::applyLoopReverb({}, effects.reverb);
 
   std::vector<synth::StereoFrame> mix(detail::frames(musicLoopBeats(sequence) * secondsPerBeat));
@@ -488,6 +554,12 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
       synth::constantPowerGains(track.pan, left, right);
       const auto offsets = instrument.portamento.enabled
           ? detail::portamentoOffsets(track, secondsPerBeat, mix.size()) : std::vector<float>{};
+      std::optional<detail::ParameterCurves> curves;
+      if (i < effects.automation.size() &&
+          std::ranges::any_of(effects.automation[i].parameters,
+                              [](const auto &lane) { return !lane.points.empty(); })) {
+        curves.emplace(effects.automation[i], secondsPerBeat);
+      }
       const MusicPitchStepper pitchStepper(instrument.pitchSequencer);
       for (std::size_t n = 0; n < track.notes.size(); ++n) {
         const auto noiseSeed = effects.noiseSeed
@@ -496,11 +568,10 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
         detail::mixNote(target, track.notes[n], instrument, secondsPerBeat,
                         automated ? 1.0f : left * track.gain,
                         automated ? 0.0f : right * track.gain, filter,
-                        offsets.empty() ? 0.0f : offsets[n], pitchStepper, noiseSeed);
+                        offsets.empty() ? 0.0f : offsets[n], pitchStepper, noiseSeed, curves);
       }
       if (automated) {
-        detail::applyTrackAutomation(scratch, track, effects.automation[i], secondsPerBeat,
-                                     musicLoopBeats(sequence));
+        detail::applyTrackAutomation(scratch, track, effects.automation[i], secondsPerBeat);
       }
       if (delayed) synth::applyLoopDelay(scratch, effects.delays[i]);
       if (!delayed && !automated) continue;

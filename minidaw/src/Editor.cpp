@@ -18,6 +18,7 @@ constexpr ImU32 kCurve = IM_COL32(101, 202, 180, 255);
 constexpr std::array kTrackColors{IM_COL32(59, 113, 152, 255), IM_COL32(61, 123, 107, 255),
     IM_COL32(115, 93, 158, 255), IM_COL32(150, 106, 66, 255)};
 
+constexpr float kKeyWidth = 48;
 double quantize(double beat, double step) { return std::floor(beat / step + 1e-6) * step; }
 const char* noteName(int pitch) {
     constexpr std::array names{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -36,6 +37,40 @@ void grid(ImDrawList* draw, ImVec2 origin, float height, float scale, double len
             draw->AddText({x + 5, origin.y + 4}, IM_COL32(147, 161, 181, 255),
                           std::to_string(static_cast<int>(std::round(barIndex)) + 1).c_str());
     }
+}
+
+// Explain a lane that the instrument cannot express. Null when it is audible.
+const char* inactiveReason(const AutomationTarget& target, const Json& patch) {
+    using thengine::audio::MusicParameter;
+    if (!target.parameter) return nullptr;
+    const auto instrument = decodeInstrument(patch);
+    const auto& pair = instrument.oscillators;
+    const auto& filter = instrument.filter;
+    const auto source = [&](const auto& accepts) {
+        return pair && (accepts(pair->a) || (pair->bEnabled && accepts(pair->b)));
+    };
+    const auto pulse = [](const auto& partial) {
+        return partial.waveform == thengine::audio::MusicWaveform::Pulse;
+    };
+    switch (*target.parameter) {
+    case MusicParameter::Pitch: return nullptr;
+    case MusicParameter::FilterCutoff:
+        return filter.lowPassHz || filter.highPassHz || filter.bandPassHz
+            ? nullptr : "No effect until the instrument has a filter.";
+    case MusicParameter::FilterResonance:
+        return filter.lowPassHz || filter.bandPassHz
+            ? nullptr : "No effect until the instrument has a low-pass or band-pass filter.";
+    case MusicParameter::PulseWidth:
+        return source([&](const auto& osc) { return pulse(osc.partial); }) ||
+               (!pair && std::ranges::any_of(instrument.partials, pulse))
+            ? nullptr : "No effect until the instrument has a pulse wave.";
+    case MusicParameter::VibratoDepth:
+        return source([](const auto& osc) { return osc.vibrato && osc.vibrato->depthCents != 0; })
+            ? nullptr : "No effect until an oscillator has vibrato.";
+    case MusicParameter::OscillatorBLevel:
+        return pair && pair->bEnabled ? nullptr : "No effect until oscillator B is enabled.";
+    }
+    return nullptr;
 }
 
 double barBeats(const Json& project) {
@@ -473,15 +508,14 @@ void Editor::pianoRoll() {
     }
 
     if (ImGui::BeginChild("Roll scroll", {0, 300}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
-        constexpr float keyWidth = 48;
         constexpr float row = 12;
         constexpr int count = 24;
         const auto cursor = ImGui::GetCursorScreenPos();
-        const ImVec2 origin{cursor.x + keyWidth, cursor.y};
+        const ImVec2 origin{cursor.x + kKeyWidth, cursor.y};
         const auto width = static_cast<float>(length) * zoom_;
         auto* draw = ImGui::GetWindowDrawList();
         const auto mouse = ImGui::GetMousePos();
-        ImGui::InvisibleButton("Piano roll", {keyWidth + width, row * count},
+        ImGui::InvisibleButton("Piano roll", {kKeyWidth + width, row * count},
                                ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
         const bool hover = ImGui::IsItemHovered();
         for (int r = 0; r < count; ++r) {
@@ -568,17 +602,18 @@ void Editor::pianoRoll() {
 }
 
 void Editor::automation(Json& pattern) {
-    const bool addGain = ImGui::Button("+ Gain Lane");
-    ImGui::SameLine();
-    const bool addPan = ImGui::Button("+ Pan Lane");
-    if (addGain || addPan) {
-        const auto target = addGain ? "gain" : "pan";
-        const auto lanes = pattern.value("automation", Json::array());
-        if (!std::ranges::any_of(lanes, [&](const Json& lane) { return lane.at("target") == target; })) {
-            record();
-            if (!pattern.contains("automation")) pattern["automation"] = Json::array();
-            pattern["automation"].push_back({{"target", target}, {"points", Json::array()}});
+    ImGui::SetNextItemWidth(190);
+    if (ImGui::BeginCombo("##add-automation", "+ Automation lane")) {
+        for (const auto& target : automationTargets()) {
+            const auto existing = pattern.value("automation", Json::array());
+            const bool used = std::ranges::any_of(existing, [&](const Json& lane) { return lane.at("target") == target.id; });
+            if (ImGui::Selectable(target.label, false, used ? ImGuiSelectableFlags_Disabled : 0)) {
+                record();
+                if (!pattern.contains("automation")) pattern["automation"] = Json::array();
+                pattern["automation"].push_back({{"target", target.id}, {"points", Json::array()}});
+            }
         }
+        ImGui::EndCombo();
     }
     if (!pattern.contains("automation")) return;
     auto& lanes = pattern.at("automation");
@@ -586,9 +621,9 @@ void Editor::automation(Json& pattern) {
     for (int i = 0; i < static_cast<int>(lanes.size()); ++i) {
         ImGui::PushID(i);
         auto& lane = lanes.at(i);
-        const auto target = lane.at("target").get<std::string>();
-        if (target != "gain" && target != "pan") { ImGui::PopID(); continue; }
-        ImGui::TextUnformatted(target == "gain" ? "Gain" : "Pan");
+        const auto* target = findAutomationTarget(lane.at("target").get<std::string>());
+        if (!target) { ImGui::PopID(); continue; }
+        ImGui::TextUnformatted(target->label);
         ImGui::SameLine();
         bool linear = lane.value("linear", true);
         if (ImGui::Checkbox("Linear", &linear)) {
@@ -597,22 +632,34 @@ void Editor::automation(Json& pattern) {
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Remove Lane")) remove = i;
+        const auto& instrument = project_.at("tracks").at(track_).at("instrument").get_ref<const std::string&>();
+        if (const auto* reason = inactiveReason(*target, project_.at("instruments").at(instrument))) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", reason);
+        }
         if (ImGui::BeginChild("Lane scroll", {0, 80}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
             auto& points = lane.at("points");
             const auto length = pattern.at("length").get<double>();
             const float height = 60;
-            const auto origin = ImGui::GetCursorScreenPos();
+            const auto cursor = ImGui::GetCursorScreenPos();
+            const ImVec2 origin{cursor.x + kKeyWidth, cursor.y}; // Line beats up with the piano roll.
             auto* draw = ImGui::GetWindowDrawList();
-            ImGui::InvisibleButton("curve", {std::max(1.0f, static_cast<float>(length) * zoom_), height},
+            ImGui::InvisibleButton("curve", {kKeyWidth + static_cast<float>(length) * zoom_, height},
                                    ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
             grid(draw, origin, height, zoom_, length, snap_, barBeats(project_));
-            const float min = target == "pan" ? -1.0f : 0.0f;
+            const float min = target->minimum;
+            const float max = target->maximum;
+            const auto yFor = [&](float value) { return origin.y + height * (max - value) / (max - min); };
+            if (target->parameter) {
+                const float y = yFor(thengine::audio::musicParameterRange(*target->parameter).neutral);
+                draw->AddLine({origin.x, y}, {origin.x + static_cast<float>(length) * zoom_, y}, kGrid, 1.5f);
+            }
             ImVec2 previous{};
             bool havePrevious = false;
             bool interpolate = false;
             for (const auto& point : points) {
                 const ImVec2 current{origin.x + point.at(0).get<float>() * zoom_,
-                                     origin.y + height * (1 - point.at(1).get<float>()) / (1 - min)};
+                                     yFor(point.at(1).get<float>())};
                 if (havePrevious) {
                     if (interpolate) draw->AddLine(previous, current, kCurve, 2);
                     else {
@@ -625,7 +672,11 @@ void Editor::automation(Json& pattern) {
                 havePrevious = true;
                 interpolate = point.at(2).get<bool>();
             }
+            if (havePrevious) // The last point holds until the clip ends.
+                draw->AddLine(previous, {origin.x + static_cast<float>(length) * zoom_, previous.y}, kCurve, 2);
             const auto mouse = ImGui::GetMousePos();
+            const float value = std::lerp(max, min, std::clamp((mouse.y - origin.y) / height, 0.0f, 1.0f));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(target->format, static_cast<double>(value));
             if (ImGui::IsItemHovered() && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
                                           ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
                 const auto beat = quantize((mouse.x - origin.x) / zoom_, snap_);
@@ -633,7 +684,6 @@ void Editor::automation(Json& pattern) {
                     return std::abs(point.at(0).get<double>() - beat);
                 });
                 const bool close = nearby != points.end() && std::abs(nearby->at(0).get<double>() - beat) < snap_ * .5;
-                const float value = std::lerp(1.0f, min, std::clamp((mouse.y - origin.y) / height, 0.0f, 1.0f));
                 if (close) {
                     record();
                     if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) points.erase(nearby);

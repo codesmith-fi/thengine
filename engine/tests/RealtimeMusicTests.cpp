@@ -264,6 +264,82 @@ void previewEffects() {
   CHECK(std::ranges::all_of(data, [](auto f) { return f.left == 0 && f.right == 0; }));
 }
 
+// Sweep every parameter in a looping score with tails that cross the boundary.
+void parameterAutomation() {
+  auto song = score();
+  song.loopBeats = .2;
+  MusicInstrument patch{.envelope = {.002f, .01f, .7f, .03f}};
+  patch.oscillators = MusicOscillators{
+      .a = {{1, .2f, MusicWaveform::Pulse, .5f}, 0, MusicVibrato{.rateHz = 25, .depthCents = 60}},
+      .b = {{2, .1f, MusicWaveform::Saw}}, .bEnabled = true};
+  patch.oscillators->b.filterRouting.resonance = false;
+  patch.filter = {.lowPassHz = 900, .resonance = .2f};
+  song.instruments = {patch};
+  song.tracks = {{0, .8f, -1, {{0, .05, 57, 1}, {.15, .05, 64, .7f}}}, {0, .5f, 1, {{.02, .1, 45, 1}}}};
+  MusicTrackAutomation lane;
+  lane.parameters = {{MusicParameter::Pitch, {{0, -3, true}, {.1, 5}}},
+                     {MusicParameter::FilterCutoff, {{.02, -1, true}, {.18, 2}}},
+                     {MusicParameter::FilterResonance, {{.05, .6f}}},
+                     {MusicParameter::PulseWidth, {{0, -.3f, true}, {.1, .3f}}},
+                     {MusicParameter::VibratoDepth, {{0, 0, true}, {.15, 1}}},
+                     {MusicParameter::OscillatorBLevel, {{.03, .2f}}}};
+  const auto plain = renderMusicLoop(song);
+  const auto offline = renderMusicLoop(song, {.automation = {lane}});
+  RealtimeMusic player(song, {.automation = {lane}});
+  std::vector<synth::StereoFrame> data(offline.size() / 2);
+  // Tails wrap into the second cycle. Uneven blocks must not change the curve clock.
+  for (int cycle = 0; cycle < 2; ++cycle)
+    for (auto rest = std::span(data); !rest.empty(); rest = rest.subspan(std::min<std::size_t>(333, rest.size())))
+      render(player, rest.first(std::min<std::size_t>(333, rest.size())));
+  bool changed = false;
+  for (std::size_t i = 0; i < data.size(); ++i) {
+    CHECK(std::abs(synth::floatToS16(data[i].left) - offline[2 * i]) <= 1);
+    CHECK(std::abs(synth::floatToS16(data[i].right) - offline[2 * i + 1]) <= 1);
+    CHECK(offline[2 * i + 1] == plain[2 * i + 1]); // The shared patch is unchanged on track two.
+    changed |= offline[2 * i] != plain[2 * i];
+  }
+  CHECK(changed);
+
+  // Neutral lanes keep the patch's sound. Pitch and its phase accumulator are excluded.
+  MusicTrackAutomation neutral;
+  for (const auto parameter : {MusicParameter::FilterCutoff, MusicParameter::FilterResonance,
+                               MusicParameter::PulseWidth, MusicParameter::VibratoDepth,
+                               MusicParameter::OscillatorBLevel})
+    neutral.parameters.push_back({parameter, {{0, musicParameterRange(parameter).neutral}}});
+  CHECK(renderMusicLoop(song, {.automation = {neutral}}) == plain);
+
+  // An octave lane matches notes written an octave higher.
+  MusicSequence tone = score();
+  tone.tracks.resize(1);
+  auto octave = tone;
+  octave.tracks[0].notes[0].pitch += 12;
+  MusicTrackAutomation up;
+  up.parameters = {{MusicParameter::Pitch, {{0, 12}}}};
+  const auto bent = renderMusicLoop(tone, {.automation = {up}});
+  const auto written = renderMusicLoop(octave);
+  for (std::size_t i = 0; i < bent.size(); ++i) CHECK(std::abs(bent[i] - written[i]) <= 1);
+
+  // Live patch edits keep the lanes running.
+  patch.filter.lowPassHz = 1500;
+  CHECK(player.setInstrument(0, patch));
+  render(player, data);
+  CHECK(std::ranges::all_of(data, [](auto f) { return std::isfinite(f.left) && std::abs(f.left) < 1; }));
+
+  const auto rejects = [&](std::vector<MusicParameterLane> lanes) {
+    MusicTrackAutomation invalid;
+    invalid.parameters = std::move(lanes);
+    int refused = 0;
+    try { (void)renderMusicLoop(song, {.automation = {invalid}}); } catch (const std::invalid_argument &) { ++refused; }
+    try { RealtimeMusic bad(song, {.automation = {invalid}}); } catch (const std::invalid_argument &) { ++refused; }
+    return refused == 2;
+  };
+  CHECK(rejects({{MusicParameter::Pitch, {{0, 25}}}}));
+  CHECK(rejects({{MusicParameter::VibratoDepth, {{0, -.1f}}}}));
+  CHECK(rejects({{MusicParameter::Pitch, {{.1, 0}, {.1, 1}}}}));
+  CHECK(rejects({{MusicParameter::Pitch, {{0, 0}}}, {MusicParameter::Pitch, {{0, 1}}}}));
+  CHECK(rejects({{static_cast<MusicParameter>(99), {{0, 0}}}}));
+}
+
 void deviceFormats() {
   RealtimeMusic reference(score());
   std::array<synth::StereoFrame, 250> expected;
@@ -314,6 +390,7 @@ int main() {
   meterAndPingPong();
   livePatches();
   previewEffects();
+  parameterAutomation();
   deviceFormats();
   deviceCallback();
 }

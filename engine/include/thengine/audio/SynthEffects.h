@@ -46,9 +46,15 @@ public:
   /// Continue a previous filter's LFO phase and active stages at the same sample rate.
   void resumeFrom(const VoiceFilter &previous) noexcept;
   [[nodiscard]] float process(float sample, float envelopeLevel = 0.0f) noexcept;
+  /// Also scale every cutoff and offset the routed resonance for this sample.
+  /// A scale of 1 and an offset of 0 match the two-argument overload.
+  [[nodiscard]] float process(float sample, float envelopeLevel, float cutoffScale,
+                              float resonanceOffset) noexcept;
   void reset() noexcept;
 
 private:
+  float processStages(float sample, float envelopeLevel, float scale, float resonance,
+                      bool resonant) noexcept;
   VoiceFilterSettings settings_;
   OnePoleHPF highPass_;
   OnePoleLPF lowPass_;
@@ -56,6 +62,7 @@ private:
   float scale_ = 1, resonance_ = 0;
   float phase_ = 0, phaseStep_ = 0;
   bool bypass_ = false;
+  bool resonanceRouted_ = true;
   struct StateVariable {
     float band = 0, low = 0;
     float process(float input, float g, float damping, bool bandPass) noexcept;
