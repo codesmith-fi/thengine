@@ -1,5 +1,6 @@
 #pragma once
 
+#include "thengine/audio/MusicPitchSequencer.h"
 #include "thengine/audio/SynthEffects.h"
 
 #include <cstddef>
@@ -51,6 +52,7 @@ struct MusicInstrument {
   std::optional<synth::Adsr> filterEnvelope{}; ///< Uses the amplitude envelope when absent.
   std::optional<MusicOscillators> oscillators{}; ///< When set, selects A/B synthesis in place of partials.
   MusicPortamento portamento{};
+  MusicPitchSequencer pitchSequencer{};
 };
 
 struct MusicNote {

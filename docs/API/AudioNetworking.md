@@ -152,6 +152,55 @@ glide from one another. Each note still starts its own envelopes, and
 overlapping voices remain polyphonic. Vibrato adds to the pitch glide on
 pitched oscillators.
 
+### Pitch step sequencer
+
+Set `MusicInstrument::pitchSequencer` to apply a SID-style arpeggio or a
+pitch attack. Each voice advances at an audio-clock rate from 1 to 100 Hz
+(default 50 Hz). Supply 1–32 signed offsets from −48 to +48 semitones.
+For example, `[0, 4, 7]` cycles through a major chord, and `[24, 12, 0]`
+with looping disabled gives a one-shot descending pitch attack. Each step
+multiplies the pitched partials or both pitched oscillators by
+`2^(offset / 12)`. The oscillator phases and the note's amplitude and
+filter envelopes keep running through each change. Vibrato, tuning and
+portamento still apply. Unpitched noise ignores pitch steps.
+
+The effect is disabled by default. With `loop` disabled, the last offset
+holds until the voice ends. With `keySync` enabled, each note starts at
+step zero. With it disabled, each voice starts from the shared sample
+clock, including the fraction of the current step already elapsed.
+A non-looping free-running sequence therefore holds the final step for
+notes started after the sequence ends. Offline rendering uses the note's
+position within the render cycle as the absolute sample at note-on. A
+voice that crosses the seam keeps stepping through its tail. Playback
+repeats the rendered cycle, including its clock phase.
+
+```json
+{
+  "pitchSequencer": {
+    "enabled": true,
+    "rateHz": 50,
+    "steps": [0, 3, 7],
+    "loop": true,
+    "keySync": true
+  }
+}
+```
+
+`parseMusicPitchSequencer` and `serializeMusicPitchSequencer` accept and
+return the inner object. A DAW or game can store it within its own
+instrument document. They use `std::invalid_argument` for invalid fields
+or values. Run these helpers outside the audio callback.
+
+For sample-by-sample preview, construct a `MusicPitchStepper` at setup using
+the preview sample rate (8–192 kHz). Each voice owns a cursor by value, and
+can copy a prepared cursor instead of rebuilding its multiplier table.
+Call `noteOn(absoluteSample)` when the voice starts, then call
+`nextMultiplier()` **once per sample per voice** and apply that multiplier
+to all its pitched oscillators. Advance the oscillator phases with the
+resulting frequency. The clock uses bounded integer state. Voice reset
+and stepping allocate nothing. The offline music renderer uses the same
+cursor.
+
 ## Synthesis effects
 
 [SynthEffects.h](../../engine/include/thengine/audio/SynthEffects.h) provides

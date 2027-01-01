@@ -154,6 +154,7 @@ Start here if you are integrating the engine or working as a coding agent. All p
 - [`audio/Synth.h`](../../engine/include/thengine/audio/Synth.h)
 - [`audio/SynthEffects.h`](../../engine/include/thengine/audio/SynthEffects.h)
 - [`audio/MusicSequencer.h`](../../engine/include/thengine/audio/MusicSequencer.h)
+- [`audio/MusicPitchSequencer.h`](../../engine/include/thengine/audio/MusicPitchSequencer.h) — [instrument pitch sequences and real-time preview](AudioNetworking.md#pitch-step-sequencer)
 
 ### Native networking
 [Usage guide](AudioNetworking.md)

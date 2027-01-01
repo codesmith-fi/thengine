@@ -79,6 +79,7 @@ void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, do
       throw std::invalid_argument("Invalid music portamento time");
     }
     (void)synth::VoiceFilter(instrument.filter);
+    (void)MusicPitchStepper(instrument.pitchSequencer);
     if (const auto &osc = instrument.oscillators) {
       if (!validOscillator(osc->a) || !validOscillator(osc->b) ||
           (osc->bEnvelope && !validEnvelope(*osc->bEnvelope)) ||
@@ -167,14 +168,14 @@ struct OscillatorVoice {
   std::size_t noiseCycle = 0;
   float heldNoise = 0.0f;
 
-  float sample(const MusicPartial &partial, std::size_t frame, bool glide, float glideCents) noexcept {
+  float sample(const MusicPartial &partial, std::size_t frame, bool varyingPitch, double pitchMultiplier) noexcept {
     if (partial.waveform == MusicWaveform::Noise) return partial.gain * noise.next();
-    if (!vibrato && !glide) {
+    if (!vibrato && !varyingPitch) {
       return partial.gain * pitchedSample(partial.waveform, partial.pulseWidth, step, step * frame);
     }
 
-    const float cents = glideCents + (vibrato ? vibratoCents(frame) : 0.0f);
-    const double tunedStep = step * std::exp2(cents / 1200.0);
+    const double vibratoMultiplier = vibrato ? std::exp2(vibratoCents(frame) / 1200.0) : 1.0;
+    const double tunedStep = step * pitchMultiplier * vibratoMultiplier;
     const float output = pitchedSample(partial.waveform, partial.pulseWidth, tunedStep, phase);
     phase += tunedStep;
     if (phase >= synth::kTwoPi) phase = std::fmod(phase, synth::kTwoPi);
@@ -262,7 +263,8 @@ std::vector<float> portamentoOffsets(const MusicTrack &track, double secondsPerB
 
 void mixNote(std::vector<synth::StereoFrame> &mix, const MusicNote &note,
              const MusicInstrument &instrument, double secondsPerBeat,
-             float left, float right, const synth::VoiceFilterSettings &settings, float startCents) {
+             float left, float right, const synth::VoiceFilterSettings &settings, float startCents,
+             MusicPitchStepper pitchStepper) {
   const double frequency = 440.0 * std::exp2((note.pitch - 69) / 12.0);
   const auto &osc = instrument.oscillators;
   const bool bEnabled = osc && osc->bEnabled;
@@ -283,21 +285,28 @@ void mixNote(std::vector<synth::StereoFrame> &mix, const MusicNote &note,
   const auto length = gate + frames(voiceRelease(instrument, filtered));
   synth::VoiceFilter filter(settings);
   std::size_t position = frames(note.beat * secondsPerBeat) % mix.size();
+  pitchStepper.noteOn(position);
   const bool glide = startCents != 0.0f;
+  const bool stepped = pitchStepper.active();
+  const bool varyingPitch = glide || stepped;
   for (std::size_t frame = 0; frame < length; ++frame) {
     const float time = static_cast<float>(frame / kRate);
     const float envelope = instrument.envelope.level(time, gateSeconds);
-    const float glideCents = glide ? startCents * std::max(0.0f, 1.0f - time / instrument.portamento.seconds) : 0.0f;
+    double pitchMultiplier = stepped ? pitchStepper.nextMultiplier() : 1.0;
+    if (glide) {
+      const float cents = startCents * std::max(0.0f, 1.0f - time / instrument.portamento.seconds);
+      pitchMultiplier *= std::exp2(cents / 1200.0);
+    }
     float wave = 0;
     if (osc) {
-      wave = voices[0].sample(osc->a.partial, frame, glide, glideCents) * envelope;
+      wave = voices[0].sample(osc->a.partial, frame, varyingPitch, pitchMultiplier) * envelope;
       if (bEnabled) {
         const float bEnvelope = osc->bEnvelope ? osc->bEnvelope->level(time, gateSeconds) : envelope;
-        wave += voices[1].sample(osc->b.partial, frame, glide, glideCents) * bEnvelope * bVelocityGain;
+        wave += voices[1].sample(osc->b.partial, frame, varyingPitch, pitchMultiplier) * bEnvelope * bVelocityGain;
       }
     } else {
       for (std::size_t i = 0; i < instrument.partials.size(); ++i) {
-        wave += voices[i].sample(instrument.partials[i], frame, glide, glideCents);
+        wave += voices[i].sample(instrument.partials[i], frame, varyingPitch, pitchMultiplier);
       }
     }
     if (filtered) {
@@ -344,9 +353,10 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
       synth::constantPowerGains(track.pan, left, right);
       const auto offsets = instrument.portamento.enabled ? portamentoOffsets(track, secondsPerBeat, mix.size())
                                                          : std::vector<float>{};
+      const MusicPitchStepper pitchStepper(instrument.pitchSequencer);
       for (std::size_t n = 0; n < track.notes.size(); ++n) {
         mixNote(target, track.notes[n], instrument, secondsPerBeat, left * track.gain, right * track.gain,
-                filter, offsets.empty() ? 0.0f : offsets[n]);
+                filter, offsets.empty() ? 0.0f : offsets[n], pitchStepper);
       }
       if (!delayed) continue;
       synth::applyLoopDelay(scratch, effects.delays[i]);

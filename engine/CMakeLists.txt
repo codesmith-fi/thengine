@@ -29,6 +29,7 @@ set(THENGINE_SOURCES
     src/audio/AudioManager.cpp
     src/audio/MusicLoopStream.cpp
     src/audio/MusicSequencer.cpp
+    src/audio/MusicPitchSequencer.cpp
     src/audio/SynthEffects.cpp
     src/audio/StbVorbis.cpp
     src/core/AudioSystem.cpp

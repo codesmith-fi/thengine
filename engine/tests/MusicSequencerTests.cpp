@@ -4,10 +4,12 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -259,6 +261,133 @@ void renderLegatoPortamento() {
   CHECK(renderMusicLoop(score) == detached);
 }
 
+void clockPitchSequences() {
+  MusicPitchSequencer settings{.enabled = true, .steps = {0, 4, 7, -12, 12}};
+  constexpr std::array<double, 5> multipliers{1, 1.2599210498948732, 1.4983070768766815, .5, 2};
+  for (const int sampleRate : {8000, 44100, 48000, 96000, 192000}) {
+    settings.rateHz = 73.25f;
+    for (const bool keySync : {true, false}) {
+      settings.keySync = keySync;
+      constexpr std::uint64_t onset = 13787;
+      MusicPitchStepper stepper(settings, sampleRate);
+      stepper.noteOn(onset);
+      for (std::uint64_t i = 0; i < 16000; ++i) {
+        const auto frame = i + (keySync ? 0 : onset);
+        const auto step = (frame * 293 / (4 * sampleRate)) % multipliers.size();
+        CHECK(std::abs(stepper.nextMultiplier() - multipliers[step]) < 1e-12);
+      }
+    }
+  }
+  settings = {.enabled = true, .steps = {0, 12, -12}, .loop = false};
+  MusicPitchStepper descending(settings);
+  descending.noteOn(9000);
+  for (int i = 0; i < 4000; ++i) {
+    CHECK(descending.nextMultiplier() == (i < 960 ? 1 : i < 1920 ? 2 : .5));
+  }
+  settings.keySync = false;
+  MusicPitchStepper oneShot(settings);
+  oneShot.noteOn(961);
+  CHECK(oneShot.nextMultiplier() == 2);
+  oneShot.noteOn(9000);
+  CHECK(oneShot.nextMultiplier() == .5);
+
+  settings.loop = true;
+  MusicPitchStepper freeRun(settings);
+  constexpr auto distantSample = std::numeric_limits<std::uint64_t>::max() - 3;
+  freeRun.noteOn(distantSample);
+  constexpr std::array<double, 3> octaveMultipliers{1, 2, .5};
+  CHECK(freeRun.nextMultiplier() == octaveMultipliers[(distantSample / 960) % 3]);
+}
+
+void pitchSequenceJson() {
+  const auto original = parseMusicPitchSequencer(
+      R"({"enabled":true,"rateHz":47.125,"steps":[24,-12,0],"loop":false,"keySync":false})");
+  CHECK(original.enabled && original.rateHz == 47.125f && original.steps == (std::vector{24, -12, 0}));
+  CHECK(!original.loop && !original.keySync);
+  const auto json = serializeMusicPitchSequencer(original);
+  CHECK(serializeMusicPitchSequencer(parseMusicPitchSequencer(json)) == json);
+  const auto defaults = parseMusicPitchSequencer("{}");
+  CHECK(!defaults.enabled && defaults.rateHz == 50 && defaults.loop && defaults.keySync);
+  auto disabled = MusicPitchStepper(defaults);
+  CHECK(!disabled.active() && disabled.nextMultiplier() == 1);
+  for (const auto invalid : {R"({"enabled":true})", R"({"steps":[-49]})", R"({"steps":[1.25]})",
+                             R"({"steps":[18446744073709551615]})", R"({"rateHz":0})",
+                             R"({"rateHz":100.0001})", R"({"keySync":1})", R"({"typo":1})", "{"}) {
+    bool rejected = false;
+    try {
+      (void)parseMusicPitchSequencer(invalid);
+    } catch (const std::invalid_argument &) {
+      rejected = true;
+    }
+    CHECK(rejected);
+  }
+  MusicPitchSequencer excessive;
+  excessive.steps.resize(33);
+  bool rejected = false;
+  try {
+    (void)serializeMusicPitchSequencer(excessive);
+  } catch (const std::invalid_argument &) {
+    rejected = true;
+  }
+  CHECK(rejected);
+}
+
+void renderSteppedPitch() {
+  auto score = testScore();
+  score.tracks = {{0, .35f, -1, {{0, .6, 69, 1}}}};
+  auto &instrument = score.instruments.front();
+  const auto dry = renderMusicLoop(score);
+  instrument.pitchSequencer = {.steps = {0, 12}};
+  CHECK(renderMusicLoop(score) == dry);
+  instrument.pitchSequencer.enabled = true;
+  const auto stepped = renderMusicLoop(score);
+  CHECK(stepped == renderMusicLoop(score));
+  // The first step has accumulated 8.8 cycles at the exact transition.
+  constexpr std::size_t change = 960;
+  CHECK(stepped[2 * change] == dry[2 * change] && std::abs(stepped[2 * change]) > 5000);
+  CHECK(stepped[2 * (change + 4)] != dry[2 * (change + 4)]);
+
+  score.tracks[0].notes.push_back({.03, .4, 69, 1});
+  const auto synced = renderMusicLoop(score);
+  score.tracks[0].notes.erase(score.tracks[0].notes.begin());
+  const auto laterNote = renderMusicLoop(score);
+  constexpr std::size_t onset = 1440;
+  CHECK(laterNote[2 * (onset + 831)] == stepped[2 * 831]);
+  CHECK(std::abs(synced[2 * (onset + 831)] -
+                 (stepped[2 * (onset + 831)] + laterNote[2 * (onset + 831)])) <= 1);
+  instrument.pitchSequencer.keySync = false;
+  CHECK(renderMusicLoop(score) != laterNote);
+
+  score.tracks[0].notes = {{0, .6, 69, 1}};
+  instrument.pitchSequencer.rateHz = 5;
+  auto &osc = instrument.oscillators.emplace();
+  osc.a.partial.gain = 0;
+  osc.bEnabled = true;
+  osc.b = {.partial = {1, .6f, MusicWaveform::Sine}, .detuneCents = 100};
+  const auto bOnly = renderMusicLoop(score);
+  CHECK(risingCrossings(bOnly, 0, .05 * kRate, .15 * kRate) == 46);
+  CHECK(risingCrossings(bOnly, 0, .25 * kRate, .35 * kRate) == 94);
+  osc.a.partial.gain = .3f;
+  CHECK(renderMusicLoop(score) != bOnly);
+  for (const auto wave : {MusicWaveform::Triangle, MusicWaveform::Saw,
+                          MusicWaveform::Pulse, MusicWaveform::Noise}) {
+    osc.a.partial.waveform = wave;
+    osc.b.partial.waveform = wave;
+    const auto withSteps = renderMusicLoop(score);
+    instrument.pitchSequencer.enabled = false;
+    CHECK((renderMusicLoop(score) == withSteps) == (wave == MusicWaveform::Noise));
+    instrument.pitchSequencer.enabled = true;
+  }
+  osc.a.partial.waveform = MusicWaveform::Sine;
+  osc.b.partial.waveform = MusicWaveform::Pulse;
+  const auto unfiltered = renderMusicLoop(score);
+  instrument.filter = {.lowPassHz = 250, .lowPassPeakHz = 500};
+  instrument.filterEnvelope = synth::Adsr{.attack = .2f, .release = .1f};
+  const auto filtered = renderMusicLoop(score);
+  CHECK(energy(filtered, .21, .29) < energy(unfiltered, .21, .29));
+  CHECK(filtered == renderMusicLoop(score));
+}
+
 void renderIndependentFilterEnvelope() {
   auto score = testScore();
   score.tracks = {{0, .35f, -1, {{0, .75, 69, 1}}}};
@@ -342,6 +471,9 @@ int main() {
   renderDualOscillators();
   renderOscillatorVibrato();
   renderLegatoPortamento();
+  clockPitchSequences();
+  pitchSequenceJson();
+  renderSteppedPitch();
   renderIndependentFilterEnvelope();
   checkDeviceDrivenPlayback();
 }
