@@ -1,5 +1,6 @@
 // Drives the editor's own widgets: instrument edits must survive closing the editor.
 #include "Editor.h"
+#include "InstrumentControls.h"
 #include "thengine/ui/ImGuiWindow.h"
 
 #include "imgui.h"
@@ -58,6 +59,12 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(folder);
     const auto path = folder / "song.json";
     writeDocument(path, newProject());
+
+    // A stage of zero seconds takes no room in the envelope graph, and 10 seconds takes one segment.
+    const auto zero = envelopeX({{"attack", 0}, {"decay", 0}, {"release", 0}}, 100);
+    CHECK((zero == std::array<float, 5>{0, 0, 0, 100, 100}));
+    const auto longest = envelopeX({{"delay", 10}, {"attack", 10}, {"decay", 10}, {"release", 10}}, 100);
+    CHECK((longest == std::array<float, 5>{100, 200, 300, 400, 500}));
 
     Editor editor;
     editor.open(path);

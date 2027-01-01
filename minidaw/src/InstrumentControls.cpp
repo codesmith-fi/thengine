@@ -66,19 +66,30 @@ void knob(Json& env, Stage stage, const Changed& changed) {
 }
 } // namespace
 
+std::array<float, 5> envelopeX(const Json& env, float segment) {
+    // Each time stage has its own square-root scale to keep short attacks editable.
+    const auto length = [&](int i) { return segment * std::sqrt(env.value(stages[i].field, 0.f) / 10); };
+    const float delay = length(0), attack = delay + length(1), decay = attack + length(2);
+    const float held = decay + segment; // Sustain lasts as long as the note, so its width is fixed.
+    return {delay, attack, decay, held, held + length(4)};
+}
+
 void amplitude(Json& env, const Changed& changed) {
     const auto p = ImGui::GetCursorScreenPos();
     const float width = std::max(240.f, ImGui::GetContentRegionAvail().x - 388);
     grid(p, width, 94);
     auto* d = ImGui::GetWindowDrawList();
     const float segment = (width - 20) / 5;
-    const auto x = [&](int i) { return p.x + 10 + segment * (i + std::sqrt(env.value(stages[i].field, 0.f) / 10)); };
+    const auto offsets = envelopeX(env, segment);
+    const float left = p.x + 10;
     const float top = p.y + 10, bottom = top + 74;
     const float sustain = bottom - 74 * env.value("sustain", 0.f);
-    // Each time stage has its own square-root scale to keep short attacks editable.
-    const ImVec2 points[] = {
-        {x(0), bottom}, {x(1), top}, {x(2), sustain}, {p.x + 10 + 3.5f * segment, sustain}, {x(4), bottom}};
-    ImVec2 last{p.x + 10, bottom};
+    const ImVec2 points[] = {{left + offsets[0], bottom},
+                             {left + offsets[1], top},
+                             {left + offsets[2], sustain},
+                             {left + offsets[3], sustain},
+                             {left + offsets[4], bottom}};
+    ImVec2 last{left, bottom};
     ImGui::Dummy({width, 94});
     for (int i = 0; i < 5; ++i) {
         const auto point = points[i];
@@ -86,12 +97,16 @@ void amplitude(Json& env, const Changed& changed) {
         last = point;
         ImGui::SetCursorScreenPos({point.x - 8, point.y - 8});
         ImGui::PushID(i);
+        // Short stages put points on top of each other. The later one takes the mouse, so that dragging
+        // it away uncovers the earlier one.
+        ImGui::SetNextItemAllowOverlap();
         ImGui::InvisibleButton("handle", {16, 16});
         const auto [field, name, lo, hi] = stages[i];
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name);
         if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
             const auto mouse = ImGui::GetMousePos();
-            float t = std::clamp((mouse.x - p.x - 10) / segment - i, 0.f, 1.f);
+            const float start = i == 0 ? left : points[i - 1].x;
+            float t = std::clamp((mouse.x - start) / segment, 0.f, 1.f);
             float next = std::clamp(i == 3 ? (bottom - mouse.y) / 74 : hi * t * t, lo, hi);
             if (next != env.value(field, 0.f)) {
                 changed();
