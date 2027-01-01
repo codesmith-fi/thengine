@@ -14,6 +14,7 @@ enum class MusicWaveform { Sine, Triangle, Saw, Pulse, Noise };
 
 struct MusicPartial {
   float ratio = 1.0f; ///< Frequency relative to the note. Ignored for noise.
+  /// 0 to 1, or 0 to 4 for noise to make up for what filters and short envelopes remove.
   float gain = 1.0f;
   MusicWaveform waveform = MusicWaveform::Sine;
   float pulseWidth = 0.5f; ///< Pulse duty cycle, from 0.01 to 0.99.

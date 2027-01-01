@@ -983,6 +983,22 @@ void automationErrors() {
   CHECK(message.find("outside the score") != std::string::npos);
 }
 
+void loudNoise() {
+  auto song = pumped();
+  auto &partial = song.instruments[0].partials[0];
+  partial = {1, .2f, MusicWaveform::Noise};
+  const auto quiet = renderMusicLoop(song);
+  partial.gain = .8f;
+  CHECK(std::abs(renderMusicLoop(song)[2000] - 4 * quiet[2000]) <= 4);
+  partial.gain = 4;
+  CHECK(!renderMusicLoop(song).empty());
+  partial.waveform = MusicWaveform::Saw;
+  partial.gain = 1.5f;
+  bool threw = false;
+  try { (void)renderMusicLoop(song); } catch (const std::invalid_argument &) { threw = true; }
+  CHECK(threw);
+}
+
 } // namespace
 
 int main() {
@@ -1009,4 +1025,5 @@ int main() {
   loopStart();
   syncedDelay();
   automationErrors();
+  loudNoise();
 }

@@ -33,7 +33,8 @@ bool validWaveform(MusicWaveform waveform, float pulseWidth) noexcept {
 bool validPartial(const MusicPartial &partial) noexcept {
   return validWaveform(partial.waveform, partial.pulseWidth) &&
          (partial.waveform == MusicWaveform::Noise || inRange(partial.ratio, .1, 16)) &&
-         inRange(partial.gain, 0, 1);
+         // Filtered noise loses much of its level, so it may be driven harder.
+         inRange(partial.gain, 0, partial.waveform == MusicWaveform::Noise ? 4 : 1);
 }
 
 bool validOscillator(const MusicOscillator &oscillator) noexcept {

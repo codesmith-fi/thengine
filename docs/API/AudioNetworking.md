@@ -348,6 +348,12 @@ give it again with `setScore`. Its `delayBeats` is read for added tracks only.
 With `adjustableEffects`, `setRealtimeMusicTrackSyncedDelay` changes a synced
 delay during playback.
 
+#### Louder noise for drums
+
+A noise partial or oscillator takes a `gain` up to 4 (about +12 dB), where other
+waveforms stop at 1. Use it for hats and snares that a high-pass filter and a
+short envelope leave quiet. Levels of existing scores are unchanged.
+
 #### Intro before the loop
 
 Set `MusicSequence::loopStartBeat` to keep an intro in the same score. Real-time
