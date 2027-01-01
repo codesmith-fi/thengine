@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ExportDialog.h"
+#include "MidiInput.h"
 #include "Playback.h"
 #include "PresetBank.h"
 #include "Recorder.h"
@@ -11,6 +12,8 @@
 #include <functional>
 #include <optional>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,9 +25,13 @@ public:
     Editor();
     void open(const std::filesystem::path& path);
     bool frame();
+    /// Handle a message from a MIDI controller. Call between frames.
+    void midi(const MidiMessage& message);
     /// True when it is safe to close now. Otherwise the next frames ask the user.
     bool requestClose();
     void initializeAudio();
+    /// Start reading MIDI controllers.
+    void initializeMidi() { midiInput_ = std::make_unique<MidiInput>(); }
     void openInstrument();
     /// Keep the preset bank in this file. Without it the bank lasts only for the run.
     void openPresetBank(const std::filesystem::path& file);
@@ -59,7 +66,21 @@ private:
     void redo();
     void runAction(const std::function<void()>& action);
     /// Sound a note until the key stays up, or the mouse button when no key is given.
-    void audition(int pitch, const std::string& instrument, int key = 0);
+    void audition(int pitch, const std::string& instrument, int key = 0, std::optional<float> velocity = {},
+                  std::optional<std::size_t> track = {}, const std::string& device = {});
+    /// Negative held keys are MIDI notes, which end with a message of their own.
+    void release(std::uint32_t id);
+    /// The instrument that the computer keyboard or the selected controller plays.
+    [[nodiscard]] std::string playedInstrument(const std::string& fallback) const;
+    /// The take on this track, if any.
+    [[nodiscard]] Recorder* take(std::size_t track);
+    /// The take on this track, started now if a player with a track of their own joins.
+    Recorder& joinTake(std::size_t track);
+    /// The track that has this controller as its own input.
+    [[nodiscard]] std::optional<std::size_t> inputTrack(const std::string& device) const;
+    [[nodiscard]] bool selectedController(const std::string& device) const;
+    void pollMidi();
+    void midiControls();
     void releaseNotes();
     /// Start a take on the selected track, with a count-in when the song is stopped.
     void startRecording();
@@ -69,7 +90,7 @@ private:
     void stopRecording();
     /// Apply an edit of the take, and make the whole take one undo step.
     void editTake(const std::function<void(Json&)>& edit);
-    [[nodiscard]] double takeTime();
+    [[nodiscard]] double takeTime(Recorder& take);
     void recordingControls();
     /// Apply instrument edits to the held preview notes.
     void syncNotes();
@@ -124,14 +145,26 @@ private:
     std::map<std::string, InstrumentWindow> windows_;
     float previewVelocity_ = .8f;
     std::string previewInstrument_;
-    struct HeldNote { std::uint32_t id; int key; std::string instrument; Json patch; int pitch; double since; };
+    struct HeldNote {
+        std::uint32_t id; int key; std::string instrument; Json patch; int pitch; double since;
+        float velocity; bool ended = false;
+        std::optional<std::size_t> track{}; ///< The track whose take records the note.
+        std::string device{};
+    };
     std::vector<HeldNote> held_;
-    std::optional<Recorder> recorder_;
+    /// The selected track's take first, then one for each joined controller track.
+    std::vector<Recorder> takes_;
+    std::unique_ptr<MidiInput> midiInput_;
+    std::vector<MidiMessage> midiMessages_;
+    std::string controller_; ///< Selected device, "off", or empty for the first one.
     std::optional<std::size_t> countingTrack_;
     Json takeStart_; ///< The project before the take changed it.
     bool takeChanged_ = false;
     bool overwrite_ = false;
     bool metronome_ = true;
+    int inputGrid_ = 0;      ///< Index in the input quantize list.
+    std::string controlLane_; ///< Automation target that MIDI controllers write, or none.
+    std::set<std::string> pedals_; ///< Devices whose sustain pedal is down.
     std::string activePattern_;
     std::string activeInstrument_;
     std::string status_;

@@ -25,7 +25,10 @@ int main(int argc, char** argv) {
                 return 0;
             } else editor.open(argv[1]);
         }
-        if (!smoke) editor.initializeAudio();
+        if (!smoke) {
+            editor.initializeAudio();
+            editor.initializeMidi();
+        }
         unsigned frames = 0;
         thengine::ui::ImGuiWindowOptions window{"thengine MiniDAW", 1440, 900, smoke, true};
         if (!smoke) {

@@ -224,7 +224,7 @@ void Playback::syncMixer(const Json& project) {
         const auto& track = wanted.tracks.at(*index);
         auto& playing = mixer_.tracks.at(i);
         auto mix = track.mix;
-        if (index == silenced_) mix.muted = true;
+        if (silenced_.contains(*index)) mix.muted = true;
         if (!same(playing.mix, mix) && audio_.setRealtimeMusicTrackBaseMix(first_ + i, mix))
             playing.mix = mix;
         if (!same(playing.delay, track.delay) && audio_.setRealtimeMusicTrackDelay(first_ + i, track.delay))
@@ -247,7 +247,7 @@ void Playback::syncInstruments(const Json& instruments) {
 void Playback::stop() {
     live_ = false;
     countingIn_ = false;
-    silenced_.reset();
+    silenced_.clear();
     first_ = 0;
     rendering_ = false;
     playing_ = false;

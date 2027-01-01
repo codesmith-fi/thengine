@@ -70,7 +70,24 @@ double Recorder::time(double renderedBeat, double latencyBeats) {
     return latest_;
 }
 
+bool Recorder::due(double time) const {
+    return std::ranges::any_of(pending_, [&](const Pending& p) { return p.note.time + p.duration <= time; });
+}
+
 void Recorder::advance(Json& project, double time) {
+    sweep(project, time);
+    for (std::size_t i = 0; i < pending_.size();) {
+        if (pending_[i].note.time + pending_[i].duration > time) {
+            ++i;
+            continue;
+        }
+        const auto pending = pending_[i];
+        pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(i));
+        add(project, pending.note, pending.duration);
+    }
+}
+
+void Recorder::sweep(Json& project, double time) {
     if (start_ < 0) {
         start_ = swept_ = time;
         if (!overwrite_) return;
@@ -125,14 +142,19 @@ void Recorder::noteOn(std::uint32_t id, int pitch, float velocity, double time) 
 void Recorder::noteOff(Json& project, std::uint32_t id, double time) {
     const auto found = std::ranges::find(open_, id, &Open::id);
     if (found == open_.end()) return;
-    const auto note = *found;
+    auto note = *found;
     open_.erase(found);
-    add(project, note, std::clamp(time - note.time, kShortestNote, length_));
+    const double duration = std::clamp(time - note.time, kShortestNote, length_);
+    if (grid_ > 0) note.time = std::round(note.time / grid_) * grid_;
+    if (note.time + duration > time + kEpsilon) pending_.push_back({note, duration});
+    else add(project, note, duration);
 }
 
 void Recorder::finish(Json& project, double time) {
     advance(project, time);
     while (!open_.empty()) noteOff(project, open_.front().id, time);
+    for (const auto& pending : pending_) add(project, pending.note, pending.duration);
+    pending_.clear();
 }
 
 void Recorder::add(Json& project, const Open& note, double duration) {
@@ -142,7 +164,18 @@ void Recorder::add(Json& project, const Open& note, double duration) {
             count += project.at("patterns").at(clip.at("pattern").get<std::string>()).at("notes").size();
     if (count >= kNoteLimit) throw std::runtime_error("The song has no room for more notes.");
 
-    const double beat = std::fmod(note.time, length_);
+    double beat = std::fmod(note.time, length_);
+    if (beat > length_ - kEpsilon) beat = 0; // Snapped onto the loop point.
+    const auto target = place(project, beat, duration);
+    const auto id = ownPattern(project, track_, *target);
+    auto& clips = project.at("tracks").at(track_).at("clips");
+    const double offset = clips.at(*target).at("beat").get<double>();
+    project.at("patterns").at(id).at("notes").push_back(
+        Json::array({beat - offset, duration, note.pitch, note.velocity}));
+}
+
+// The clip that takes something at this beat, made or lengthened when none covers it.
+std::optional<std::size_t> Recorder::place(Json& project, double beat, double duration) {
     auto& clips = project.at("tracks").at(track_).at("clips");
     // The gap around the note, if no clip covers it.
     Span gap{0, length_};
@@ -174,10 +207,37 @@ void Recorder::add(Json& project, const Open& note, double duration) {
         clips.push_back({{"pattern", id}, {"beat", from}});
         target = clips.size() - 1;
     }
-    const auto id = ownPattern(project, track_, *target);
+    return target;
+}
+
+void Recorder::control(Json& project, const AutomationTarget& target, float value, double time) {
+    constexpr double kStep = .125;
+    const double slot = std::floor(time / kStep + kEpsilon) * kStep;
+    const double beat = std::fmod(slot, length_);
+    const auto clip = place(project, beat, kStep);
+    const auto id = ownPattern(project, track_, *clip);
+    const double offset = project.at("tracks").at(track_).at("clips").at(*clip).at("beat").get<double>();
     auto& pattern = project.at("patterns").at(id);
-    const double offset = clips.at(*target).at("beat").get<double>();
-    pattern.at("notes").push_back(Json::array({beat - offset, duration, note.pitch, note.velocity}));
+    if (!pattern.contains("automation")) pattern["automation"] = Json::array();
+    auto& lanes = pattern.at("automation");
+    auto lane = std::ranges::find_if(lanes, [&](const Json& item) { return item.at("target") == target.id; });
+    if (lane == lanes.end()) {
+        lanes.push_back({{"target", target.id}, {"points", Json::array()}});
+        lane = lanes.end() - 1;
+    }
+    auto& points = lane->at("points").get_ref<Json::array_t&>();
+    const double local = beat - offset;
+    // While the same control keeps moving, it replaces what it passes over.
+    const bool moving = controlTarget_ == target.id && time - controlTime_ < bar_;
+    const double from = moving ? std::floor(controlTime_ / kStep + kEpsilon) * kStep + kStep - (slot - local) : local;
+    std::erase_if(points, [&](const Json& point) {
+        const auto at = point.at(0).get<double>();
+        return at > std::min(from, local) - kEpsilon && at < local + kStep - kEpsilon;
+    });
+    const auto after = std::ranges::find_if(points, [&](const Json& point) { return point.at(0).get<double>() > local; });
+    points.insert(after, Json::array({local, std::clamp(value, target.minimum, target.maximum), lane->value("linear", true)}));
+    controlTarget_ = target.id;
+    controlTime_ = time;
 }
 
 bool quantizeNotes(Json& pattern, double grid) {

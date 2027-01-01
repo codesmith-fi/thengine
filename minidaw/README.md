@@ -161,7 +161,25 @@ continue, or press **Stop**. One **Undo** removes the whole take.
 - Notes are stored as you played them, moved back by the audio buffer's length.
   **Quantize** in the pattern editor moves the note starts of the pattern to the
   **Snap** grid.
-- Recording needs live playback. MIDI controllers are not supported yet.
+- A MIDI keyboard plays and records like the computer keyboard, with its own
+  velocity and sustain pedal. Connected controllers are found automatically, also
+  while MiniDAW runs. The **MIDI** button selects the controller that plays the
+  selected track. **Automatic** uses the first one. A controller with two ports,
+  such as a Launchkey, plays through its first port.
+- To give a player a track of their own, right-click the track name and choose
+  **MIDI input**. That controller then always plays that track. During a take it
+  records there from its first note, so two players can record two tracks at
+  once. The track's choice is saved with the project.
+- **Knobs record** in the **MIDI** menu picks an automation lane. While you
+  record, a knob or the mod wheel writes that lane. One lane at a time.
+- The **MIDI** button also has **Input quantize**, which snaps the starts of recorded
+  notes to a grid as you play. Lengths and velocities stay as played.
+- Recording needs live playback.
+
+MIDI input uses [RtMidi](https://github.com/thestk/rtmidi) 6.0.0, which the build
+downloads and links to MiniDAW only. Its license is in
+`licenses/RtMidi-LICENSE.txt`. On Linux it uses the system's ALSA library, so
+the ALSA development files are needed to build.
 
 ## Instrument editor
 
@@ -214,7 +232,7 @@ shared library `minidaw_mp3lame`. When you distribute MiniDAW, ship that library
 Run the headless editor and project tests after building the corresponding targets:
 
 ```sh
-cmake --build build-minidaw --target thengine_minidaw minidaw_project_tests minidaw_recorder_tests minidaw_playback_tests minidaw_export_tests minidaw_layout_tests
+cmake --build build-minidaw --target thengine_minidaw minidaw_project_tests minidaw_recorder_tests minidaw_midi_tests minidaw_playback_tests minidaw_export_tests minidaw_layout_tests
 ctest --test-dir build-minidaw -R minidaw --output-on-failure
 ```
 

@@ -19,6 +19,8 @@ constexpr ImU32 kNote = IM_COL32(164, 140, 239, 255);
 constexpr ImU32 kCurve = IM_COL32(101, 202, 180, 255);
 
 constexpr float kKeyWidth = 48;
+// Beats of Off, 1/4, 1/8, 1/16, 1/32, 1/8T and 1/16T.
+constexpr std::array kInputGrids{0.0, 1.0, .5, .25, .125, 1.0 / 3, 1.0 / 6};
 constexpr float kPatternListWidth = 176;
 constexpr float kMinTrackHeight = 96;
 constexpr float kMinEditorHeight = 220;
@@ -101,7 +103,7 @@ void Editor::open(const std::filesystem::path& path) {
     const bool soundtrack = document.contains("schemaVersion");
     if (soundtrack) document = importSoundtrack(std::move(document));
     else (void)compileScore(document);
-    recorder_.reset();
+    takes_.clear();
     countingTrack_.reset();
     playback_.stop();
     project_ = std::move(document);
@@ -226,29 +228,136 @@ std::string Editor::trackInstrument() const {
     return track_ < tracks.size() ? tracks.at(track_).at("instrument").get<std::string>() : activeInstrument_;
 }
 
-void Editor::audition(int pitch, const std::string& instrument, int key) {
+void Editor::audition(int pitch, const std::string& instrument, int key, std::optional<float> velocity,
+                      std::optional<std::size_t> track, const std::string& device) {
     if (pitch < 0 || pitch > 127) return;
     runAction([&] {
         playback_.setVolume(project_.at("volume").get<int>());
         const auto& patch = project_.at("instruments").at(instrument);
-        const auto id = playback_.noteOn(decodeInstrument(patch), pitch, previewVelocity_);
+        const float strength = velocity.value_or(previewVelocity_);
+        const auto id = playback_.noteOn(decodeInstrument(patch), pitch, strength);
         if (!id) return;
-        held_.push_back({id, key, instrument, patch, pitch, ImGui::GetTime()});
-        if (key && recorder_) recorder_->noteOn(id, pitch, previewVelocity_, takeTime());
+        // The computer keyboard records on the selected track.
+        if (key > 0) track = takes_.empty() ? countingTrack_ : takes_.front().track();
+        held_.push_back({id, key, instrument, patch, pitch, ImGui::GetTime(), strength, false, track, device});
+        if (key && track && !takes_.empty()) {
+            auto& take = joinTake(*track);
+            take.noteOn(id, pitch, strength, takeTime(take));
+        }
     });
 }
 
 void Editor::releaseNotes() {
     std::erase_if(held_, [this](const HeldNote& note) {
-        const bool down = note.key ? ImGui::IsKeyDown(static_cast<ImGuiKey>(note.key))
-                                   : ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        if (!down) {
-            playback_.noteOff(note.id);
-            if (recorder_) runAction([&] {
-                editTake([&](Json& project) { recorder_->noteOff(project, note.id, takeTime()); });
-            });
-        }
+        const bool down = note.key < 0 ? !note.ended || pedals_.contains(note.device)
+            : note.key ? ImGui::IsKeyDown(static_cast<ImGuiKey>(note.key))
+                       : ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        if (!down) release(note.id);
         return !down;
+    });
+}
+
+void Editor::release(std::uint32_t id) {
+    playback_.noteOff(id);
+    // Only the take that has the note writes it.
+    for (auto& take : takes_) runAction([&] {
+        const double now = takeTime(take);
+        editTake([&](Json& project) { take.noteOff(project, id, now); });
+    });
+}
+
+std::string Editor::playedInstrument(const std::string& fallback) const {
+    // A take plays the instrument of its track.
+    const auto track = takes_.empty() ? countingTrack_ : std::optional(takes_.front().track());
+    return track && *track < project_.at("tracks").size()
+        ? project_.at("tracks").at(*track).at("instrument").get<std::string>() : fallback;
+}
+
+Recorder* Editor::take(std::size_t track) {
+    const auto found = std::ranges::find(takes_, track, &Recorder::track);
+    return found == takes_.end() ? nullptr : &*found;
+}
+
+Recorder& Editor::joinTake(std::size_t track) {
+    if (auto* found = take(track)) return *found;
+    auto& joined = takes_.emplace_back(project_, track, overwrite_);
+    joined.setGrid(kInputGrids.at(static_cast<std::size_t>(inputGrid_)));
+    const double now = takeTime(joined);
+    editTake([&](Json& project) { joined.advance(project, now); });
+    if (overwrite_) {
+        std::set<std::size_t> silent;
+        for (const auto& each : takes_) silent.insert(each.track());
+        playback_.silence(std::move(silent));
+    }
+    return joined;
+}
+
+std::optional<std::size_t> Editor::inputTrack(const std::string& device) const {
+    const auto& tracks = project_.at("tracks");
+    for (std::size_t i = 0; i < tracks.size() && !device.empty(); ++i)
+        if (tracks[i].value("midiInput", "") == device) return i;
+    return {};
+}
+
+bool Editor::selectedController(const std::string& device) const {
+    if (controller_ == "off") return false;
+    if (device.empty()) return true;
+    return device == (controller_.empty() && midiInput_ ? midiInput_->preferred() : controller_);
+}
+
+void Editor::pollMidi() {
+    if (!midiInput_) return;
+    midiMessages_.clear();
+    midiInput_->poll(midiMessages_);
+    for (const auto& message : midiMessages_) midi(message);
+}
+
+void Editor::midi(const MidiMessage& incoming) {
+    auto message = incoming;
+    if (message.type == MidiMessage::Type::NoteOn && message.value == 0) message.type = MidiMessage::Type::NoteOff;
+    const int key = -1 - (message.channel * 128 + message.number);
+    const auto same = [&](const HeldNote& note) { return note.key == key && note.device == message.device; };
+    const auto own = inputTrack(message.device);
+    if (message.type == MidiMessage::Type::NoteOn || message.type == MidiMessage::Type::NoteOff) {
+        // A new strike ends the note that the pedal still holds on the same key.
+        std::erase_if(held_, [&](const HeldNote& note) {
+            const bool again = message.type == MidiMessage::Type::NoteOn && same(note);
+            if (again) release(note.id);
+            return again;
+        });
+        if (message.type == MidiMessage::Type::NoteOff) {
+            for (auto& note : held_)
+                if (same(note)) note.ended = true;
+            return;
+        }
+        std::optional<std::size_t> track = own;
+        std::string instrument;
+        if (own) {
+            instrument = project_.at("tracks").at(*own).at("instrument").get<std::string>();
+        } else {
+            if (!selectedController(message.device)) return;
+            track = takes_.empty() ? countingTrack_ : takes_.front().track();
+            instrument = playedInstrument(
+                project_.at("instruments").contains(previewInstrument_) ? previewInstrument_ : trackInstrument());
+        }
+        if (project_.at("instruments").contains(instrument))
+            audition(message.number, instrument, key, message.value / 127.0f, track, message.device);
+        return;
+    }
+    if (message.number == 64) {
+        if (message.value >= 64) pedals_.insert(message.device);
+        else pedals_.erase(message.device);
+        return;
+    }
+    const auto* target = findAutomationTarget(controlLane_);
+    if (!target || takes_.empty() || !playback_.playing() || (!own && !selectedController(message.device))) return;
+    const auto track = own.value_or(takes_.front().track());
+    if (!takes_.front().matches(project_)) return;
+    const float value = std::lerp(target->minimum, target->maximum, message.value / 127.0f);
+    runAction([&] {
+        auto& take = joinTake(track);
+        const double now = takeTime(take);
+        editTake([&](Json& project) { take.control(project, *target, value, now); });
     });
 }
 
@@ -266,10 +375,7 @@ void Editor::keys() {
     if (io.WantTextInput || export_.shown()) return;
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) io.KeyShift ? redo() : undo();
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) redo();
-    // A take plays the instrument of its track.
-    const auto take = recorder_ ? std::optional(recorder_->track()) : countingTrack_;
-    const auto instrument = take && *take < project_.at("tracks").size()
-        ? project_.at("tracks").at(*take).at("instrument").get<std::string>() : previewInstrument_;
+    const auto instrument = playedInstrument(previewInstrument_);
     if (io.KeyCtrl || io.KeyAlt || instrument.empty() || !project_.at("instruments").contains(instrument)) return;
     constexpr std::array lower{ImGuiKey_A, ImGuiKey_Z, ImGuiKey_S, ImGuiKey_X, ImGuiKey_D, ImGuiKey_F,
         ImGuiKey_V, ImGuiKey_G, ImGuiKey_B, ImGuiKey_H, ImGuiKey_N, ImGuiKey_J, ImGuiKey_K,
@@ -283,11 +389,11 @@ void Editor::keys() {
     }
 }
 
-double Editor::takeTime() {
-    if (!playback_.playing()) return recorder_->latest();
+double Editor::takeTime(Recorder& take) {
+    if (!playback_.playing()) return take.latest();
     // The keyboard is read once per frame, so a press is half a frame old on average.
     const double frame = ImGui::GetIO().DeltaTime * .5 * project_.at("bpm").get<double>() / 60;
-    return recorder_->time(playback_.beat(), playback_.latencyBeats() + frame);
+    return take.time(playback_.beat(), playback_.latencyBeats() + frame);
 }
 
 void Editor::editTake(const std::function<void(Json&)>& edit) {
@@ -321,12 +427,11 @@ void Editor::startRecording() {
 void Editor::beginTake() {
     const auto track = countingTrack_.value();
     countingTrack_.reset();
-    recorder_.emplace(project_, track, overwrite_);
+    takes_.clear();
     takeStart_ = project_;
     takeChanged_ = false;
-    if (overwrite_) playback_.silence(track);
     playback_.setMetronome(metronome_);
-    editTake([&](Json& project) { recorder_->advance(project, takeTime()); });
+    joinTake(track);
 }
 
 void Editor::updateRecording() {
@@ -341,21 +446,24 @@ void Editor::updateRecording() {
                 throw std::runtime_error("This song is too dense to record over.");
             }
             beginTake();
-            // A key that went down just before the first beat belongs to the take.
+            // A note that started just before the first beat belongs to the take.
             for (const auto& note : held_)
-                if (note.key && ImGui::GetTime() - note.since < .15)
-                    recorder_->noteOn(note.id, note.pitch, previewVelocity_, 0);
+                if (note.key && note.track && !note.ended && ImGui::GetTime() - note.since < .15)
+                    joinTake(*note.track).noteOn(note.id, note.pitch, note.velocity, 0);
         }
         return;
     }
-    if (!recorder_) return;
-    if (!playback_.playing() || !recorder_->matches(project_)) {
+    if (takes_.empty()) return;
+    if (!playback_.playing() ||
+        !std::ranges::all_of(takes_, [&](const Recorder& take) { return take.matches(project_); })) {
         stopRecording();
         return;
     }
     playback_.setMetronome(metronome_);
-    const double now = takeTime();
-    if (recorder_->overwrite()) editTake([&](Json& project) { recorder_->advance(project, now); });
+    for (auto& take : takes_) {
+        const double now = takeTime(take);
+        if (take.overwrite() || take.due(now)) editTake([&](Json& project) { take.advance(project, now); });
+    }
 }
 
 void Editor::stopRecording() {
@@ -363,12 +471,17 @@ void Editor::stopRecording() {
         countingTrack_.reset();
         if (playback_.countingIn()) playback_.stop();
     }
-    if (!recorder_) return;
-    if (recorder_->matches(project_))
-        runAction([&] { editTake([&](Json& project) { recorder_->finish(project, takeTime()); }); });
-    const auto track = recorder_->track();
-    recorder_.reset();
-    playback_.silence(std::nullopt);
+    if (takes_.empty()) return;
+    for (auto& take : takes_) {
+        if (!take.matches(project_)) continue;
+        runAction([&] {
+            const double now = takeTime(take);
+            editTake([&](Json& project) { take.finish(project, now); });
+        });
+    }
+    const auto track = takes_.front().track();
+    takes_.clear();
+    playback_.silence({});
     playback_.setMetronome(false);
     // Show what was recorded.
     if (takeChanged_ && track < project_.at("tracks").size())
@@ -376,12 +489,12 @@ void Editor::stopRecording() {
 }
 
 void Editor::recordingControls() {
-    const bool active = recorder_ || countingTrack_;
+    const bool active = !takes_.empty() || countingTrack_;
     if (active) {
         ImGui::PushStyleColor(ImGuiCol_Button, {.75f, .18f, .2f, 1});
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, {.85f, .26f, .28f, 1});
     }
-    const char* label = countingTrack_ ? "Count-in###rec" : recorder_ ? "Recording###rec" : "Rec###rec";
+    const char* label = countingTrack_ ? "Count-in###rec" : !takes_.empty() ? "Recording###rec" : "Rec###rec";
     const bool pressed = ImGui::Button(label);
     if (active) ImGui::PopStyleColor(2);
     ImGui::SetItemTooltip("Play the selected track's instrument on the computer keyboard.");
@@ -390,7 +503,7 @@ void Editor::recordingControls() {
         else runAction([&] { startRecording(); });
     }
     ImGui::SameLine();
-    ImGui::BeginDisabled(recorder_.has_value());
+    ImGui::BeginDisabled(!takes_.empty());
     ImGui::SetNextItemWidth(110);
     int mode = overwrite_;
     if (ImGui::Combo("##record-mode", &mode, "Mix\0Overwrite\0")) overwrite_ = mode == 1;
@@ -399,6 +512,42 @@ void Editor::recordingControls() {
     ImGui::SameLine();
     ImGui::Checkbox("Metronome", &metronome_);
     ImGui::SetItemTooltip("Click while recording.");
+    ImGui::SameLine();
+    midiControls();
+}
+
+void Editor::midiControls() {
+    if (ImGui::Button("MIDI")) ImGui::OpenPopup("midi");
+    if (!ImGui::BeginPopup("midi")) return;
+    const auto devices = midiInput_ ? midiInput_->devices() : std::vector<std::string>{};
+    const auto automatic = "Automatic (" + (midiInput_ && !midiInput_->preferred().empty()
+        ? midiInput_->preferred() : std::string("none connected")) + ")";
+    const auto shown = controller_ == "off" ? std::string("Off") : controller_.empty() ? automatic : controller_;
+    ImGui::SetNextItemWidth(360);
+    if (ImGui::BeginCombo("Controller", shown.c_str())) {
+        if (ImGui::Selectable(automatic.c_str(), controller_.empty())) controller_.clear();
+        if (ImGui::Selectable("Off", controller_ == "off")) controller_ = "off";
+        for (const auto& name : devices)
+            if (ImGui::Selectable(name.c_str(), controller_ == name)) controller_ = name;
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Plays the selected track. A track can have a controller of its own in its right-click menu.");
+    if (midiInput_ && !midiInput_->problem().empty()) ImGui::TextWrapped("%s", midiInput_->problem().c_str());
+    ImGui::SetNextItemWidth(150);
+    if (ImGui::Combo("Input quantize", &inputGrid_, "Off\0""1/4\0""1/8\0""1/16\0""1/32\0""1/8T\0""1/16T\0")) {
+        for (auto& take : takes_) take.setGrid(kInputGrids.at(static_cast<std::size_t>(inputGrid_)));
+    }
+    ImGui::SetItemTooltip("Snap the starts of recorded notes to this grid.");
+    const auto* current = findAutomationTarget(controlLane_);
+    ImGui::SetNextItemWidth(150);
+    if (ImGui::BeginCombo("Knobs record", current ? current->label : "Nothing")) {
+        if (ImGui::Selectable("Nothing", !current)) controlLane_.clear();
+        for (const auto& target : automationTargets())
+            if (ImGui::Selectable(target.label, controlLane_ == target.id)) controlLane_ = target.id;
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("While recording, a knob or the mod wheel writes this automation lane.");
+    ImGui::EndPopup();
 }
 
 void Editor::toolbar() {
@@ -476,7 +625,7 @@ void Editor::toolbar() {
         ImGui::InputTextWithHint("##project-path", "Project or soundtrack path", &path_);
         const auto perform = [&] {
             if (fileAction_ == 1) {
-                recorder_.reset(); countingTrack_.reset();
+                takes_.clear(); countingTrack_.reset();
                 playback_.stop(); project_ = newProject(); saved_ = project_.dump();
                 windows_.clear(); previewInstrument_.clear(); undo_.clear(); redo_.clear(); path_.clear(); selectClip(0, 0);
             } else if (fileAction_ == 2) open(path_);
@@ -616,7 +765,7 @@ void Editor::arrangement(float footer) {
             const auto& track = tracks[t];
             const float y = start.y + ruler + t * row;
             draw->AddRectFilled({origin.x, y + 1}, {start.x - 4, y + row - 2},
-                                (recorder_ && recorder_->track() == t) || countingTrack_ == t
+                                take(t) || countingTrack_ == t
                                     ? IM_COL32(150, 45, 55, 255)
                                     : t == track_ ? IM_COL32(49, 65, 87, 255) : IM_COL32(34, 45, 61, 255), 3);
             const auto labelText = track.value("name", track.at("instrument").get<std::string>());
@@ -686,6 +835,24 @@ void Editor::arrangement(float footer) {
                         selectClip(track_, clip_);
                     }
                 }
+                ImGui::EndMenu();
+            }
+            if (track_ < tracks.size() && ImGui::BeginMenu("MIDI input")) {
+                const auto current = tracks.at(track_).value("midiInput", "");
+                const auto choose = [&](const std::string& name) {
+                    if (name == current) return;
+                    record();
+                    if (name.empty()) tracks.at(track_).erase("midiInput");
+                    else tracks.at(track_)["midiInput"] = name;
+                };
+                if (ImGui::MenuItem("Selected controller", nullptr, current.empty())) choose("");
+                auto devices = midiInput_ ? midiInput_->devices() : std::vector<std::string>{};
+                if (!current.empty() && std::ranges::find(devices, current) == devices.end()) {
+                    const auto missing = current + " (not connected)";
+                    ImGui::MenuItem(missing.c_str(), nullptr, true);
+                }
+                for (const auto& name : devices)
+                    if (ImGui::MenuItem(name.c_str(), nullptr, name == current)) choose(name);
                 ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Preset bank...")) bank_.open = bank_.focus = true;
@@ -1048,7 +1215,7 @@ void Editor::automation(Json& pattern) {
 
 Json Editor::session() const {
     Json result = {{"formatVersion", 1}, {"mixer", mixerOpen_}, {"presets", bank_.open}, {"instruments", Json::array()},
-                   {"trackHeight", trackHeight_},
+                   {"trackHeight", trackHeight_}, {"midiController", controller_},
                    {"project", path_.empty() ? path_ : std::filesystem::absolute(path_).lexically_normal().string()}};
     for (const auto& entry : windows_) result["instruments"].push_back(entry.first);
     return result;
@@ -1067,6 +1234,7 @@ void Editor::restoreSession(const std::filesystem::path& file) {
         }
         mixerOpen_ = previous.at("mixer").get<bool>();
         bank_.open = previous.value("presets", false);
+        controller_ = previous.value("midiController", "");
         trackHeight_ = std::clamp(previous.value("trackHeight", trackHeight_), kMinTrackHeight, 4000.0f);
         if (previous.at("project") == session().at("project"))
             for (const auto& id : previous.at("instruments"))
@@ -1120,6 +1288,7 @@ bool Editor::frame() {
     ImGui::Begin("MiniDAW", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     runAction([&] { updateRecording(); });
+    runAction([&] { pollMidi(); });
     releaseNotes();
     keys();
     runAction([&] { toolbar(); });

@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <future>
+#include <set>
 #include <string>
 
 namespace minidaw {
@@ -20,8 +21,8 @@ public:
     [[nodiscard]] double countInBeat() const { return audio_.getRealtimeMusicBeat(); }
     /// Make the metronome of the playing song audible or silent.
     void setMetronome(bool on) { metronome_ = on; }
-    /// Silence one track of the playing song, or none.
-    void silence(std::optional<std::size_t> track) { silenced_ = track; }
+    /// Silence these tracks of the playing song.
+    void silence(std::set<std::size_t> tracks) { silenced_ = std::move(tracks); }
     /// Beats from the rendered position back to the one that is audible now.
     [[nodiscard]] double latencyBeats() const;
     /// Make edits audible in live playback. Call every frame.
@@ -67,7 +68,7 @@ private:
     TrackMap tracks_;
     MixerSettings mixer_;
     std::size_t first_ = 0; ///< Score index of the first song track. One after the metronome.
-    std::optional<std::size_t> silenced_;
+    std::set<std::size_t> silenced_;
     bool metronome_ = false;
     bool clickAudible_ = false;
     bool countingIn_ = false;

@@ -37,7 +37,7 @@ void Editor::changeBank(const std::function<void(Json&)>& edit) {
 }
 
 void Editor::useSelectedPreset() {
-    if (!bank_.preset || project_.at("tracks").empty() || recorder_ || countingTrack_) return;
+    if (!bank_.preset || project_.at("tracks").empty() || !takes_.empty() || countingTrack_) return;
     const auto& preset = bank_.data.at("groups").at(bank_.preset->first).at("presets").at(bank_.preset->second);
     auto next = project_;
     const auto previous = next.at("tracks").at(track_).at("instrument").get<std::string>();
@@ -174,7 +174,7 @@ void Editor::presetBank() {
             ? &groups.at(bank_.preset->first).at("presets").at(bank_.preset->second) : nullptr;
         const auto& tracks = project_.at("tracks");
         ImGui::BeginDisabled(!selected || !usablePreset(*selected));
-        ImGui::BeginDisabled(tracks.empty() || recorder_ || countingTrack_);
+        ImGui::BeginDisabled(tracks.empty() || !takes_.empty() || countingTrack_);
         const auto track = tracks.empty() ? std::string("track")
             : tracks.at(track_).value("name", std::string("track"));
         if (ImGui::Button(("Use on " + track + "###use").c_str())) run([&] { useSelectedPreset(); });

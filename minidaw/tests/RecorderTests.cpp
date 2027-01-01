@@ -113,6 +113,40 @@ int main() {
         project["loopBeats"] = 8;
         CHECK(!take.matches(project));
     }
+    // Input quantization snaps the start and keeps velocity and length. A note that
+    // snapped ahead of the playhead is written once the playhead has passed it.
+    {
+        auto project = song();
+        Recorder take(project, 0, false);
+        take.setGrid(.5);
+        take.advance(project, 0);
+        take.noteOn(1, 60, 100 / 127.0f, 1.9);
+        take.noteOff(project, 1, 2.0);
+        CHECK(project["tracks"][0]["clips"].empty() && !take.due(2.0) && take.due(2.2));
+        take.advance(project, 2.2);
+        const auto& note = pattern(project, 0)["notes"][0];
+        CHECK(near(note[0], 2) && near(note[1], .1) && near(note[3], 100 / 127.0f));
+        take.noteOn(2, 62, .5f, 15.9); // Snaps onto the loop point.
+        take.noteOff(project, 2, 16.0);
+        take.finish(project, 16.0);
+        CHECK(near(pattern(project, 0)["notes"][1][0], 0));
+        (void)compileScore(project);
+    }
+    // A controller writes one lane, and a later move replaces what it passes over.
+    {
+        auto project = song();
+        const auto& gain = *findAutomationTarget("gain");
+        Recorder take(project, 0, false);
+        take.advance(project, 0);
+        for (const double at : {0.0, .05, .5, 1.0}) take.control(project, gain, .5f, at);
+        const auto& points = pattern(project, 0)["automation"][0]["points"];
+        CHECK(points.size() == 3 && near(points[1][0], .5) && near(points[2][0], 1));
+        (void)compileScore(project);
+        for (const double at : {16.0, 17.0}) take.control(project, gain, .2f, at);
+        const auto& again = pattern(project, 0)["automation"][0]["points"];
+        CHECK(again.size() == 2 && near(again[0][1], .2) && near(again[1][0], 1));
+        (void)compileScore(project);
+    }
     // Quantizing moves onsets to the grid and keeps them inside the pattern.
     {
         Json item = {{"length", 4}, {"notes", Json::array({Json::array({.9, .3, 60, .5}), Json::array({3.95, .1, 60, .5})})}};

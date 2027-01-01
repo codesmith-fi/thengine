@@ -98,12 +98,12 @@ int main() {
     playback.play(project);
     CHECK(!playback.countingIn() && playback.live() && plays());
     playback.setMetronome(true);
-    playback.silence(0);
+    playback.silence({0});
     CHECK(plays() && playback.problem().empty());
     addTrack(project);
     CHECK(plays() && playback.problem().empty());
     playback.setMetronome(false);
-    playback.silence(std::nullopt);
+    playback.silence({});
     CHECK(plays() && playback.problem().empty());
     playback.stop();
 }

@@ -421,7 +421,7 @@ void Editor::inspector() {
         if (window.title.empty()) window.title = "THENGINE    /    " + id;
         if (ImGui::Begin(window.title.c_str(), &open, ImGuiWindowFlags_HorizontalScrollbar)) {
             ImGui::SetNextItemWidth(260);
-            ImGui::BeginDisabled(recorder_.has_value() || countingTrack_.has_value());
+            ImGui::BeginDisabled(!takes_.empty() || countingTrack_.has_value());
             if (!window.naming) window.name = id;
             ImGui::InputText("Name", &window.name);
             window.naming = ImGui::IsItemActive();
