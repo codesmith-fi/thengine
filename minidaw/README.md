@@ -51,9 +51,9 @@ them to restore the default layout. Under Wayland the desktop places the main wi
 ## Edit a score
 
 - Select a clip in the arrangement to edit its source pattern. Double-click empty
-  space on a track to add a pattern. **Repeat Clip** and **Place Link** reuse the
-  same source. **Make Unique** changes the selected clip to an independent copy.
-  Set **Place at** to the destination beat, or right-click the destination on
+  space on a track to add a pattern. **Repeat** (under **Clip**) and **Place Link**
+  reuse the same source. **Make Unique** changes the selected clip to an independent copy.
+  Set **At beat** below the tracks to the destination beat, or right-click the destination on
   the arrangement.
 - The **Patterns** list beside the piano roll shows every pattern of the song.
   Select one to edit it. The arrangement follows to a clip that plays it. A
@@ -61,10 +61,11 @@ them to restore the default layout. Under Wayland the desktop places the main wi
   that no clip plays.
 - Drag the bar under the track panel to divide the window between the tracks
   and the pattern editor. The height is kept for the next run.
-- **Copy Pattern** snapshots the selected pattern. **Paste Pattern** makes an
-  independent editable pattern at the destination. **Cut Clip** copies its
-  pattern and removes only that placement. **Cut Track** copies and removes
-  the whole track. **Paste Track** creates independent copies of its mixer
+- The toolbar above the tracks groups the **Track**, **Pattern** and **Clip**
+  actions. **Pattern > Copy** snapshots the selected pattern. **Paste Pattern** makes an
+  independent editable pattern at the destination. **Clip > Cut** copies its
+  pattern and removes only that placement. **Track > Cut** copies and removes
+  the whole track. **Track > Paste** creates independent copies of its mixer
   settings, instrument and patterns. Linked clips within the track remain
   linked to the same copied pattern.
 - Click an empty piano-roll cell to add a note. Drag a note to move it, drag
@@ -80,7 +81,7 @@ them to restore the default layout. Under Wayland the desktop places the main wi
   instrument's value resumes at the end of the clip. A note beside the lane
   says when the instrument lacks the feature it controls.
 - **New Instrument** creates a patch and opens its editor without changing
-  any track. **New Track** adds and selects a track. Right-click a track name
+  any track. **Track > New** adds and selects a track. Right-click a track name
   and choose **Instrument** to change what it plays, or use the instrument list.
 - A new instrument stays selected in the instrument list, so **Edit instrument**
   reopens it until you select a track or clip. Right-click a name in the list to
