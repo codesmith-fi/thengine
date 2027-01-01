@@ -276,6 +276,24 @@ int main(int argc, char** argv) {
         for (const auto& target : automationTargets()) CHECK(findAutomationTarget(target.id) == &target);
     }
     liveInstrumentControls();
+    {
+        auto project = newProject();
+        const auto sound = project.at("instruments").at("sine");
+        project.at("instruments")["other"] = sound;
+        const auto refused = [&](const char* name) {
+            try { renameInstrument(project, "sine", name); } catch (const std::invalid_argument&) { return true; }
+            return false;
+        };
+        for (const auto* name : {"", "  ", "a#b", "other"}) {
+            const auto before = project;
+            CHECK(refused(name));
+            CHECK(project == before);
+        }
+        renameInstrument(project, "sine", "lead");
+        CHECK(!project.at("instruments").contains("sine") && project.at("instruments").at("lead") == sound);
+        CHECK(project.at("tracks").at(0).at("instrument") == "lead");
+        (void)compileScore(project);
+    }
     mixerFollowsTracks();
     loopSetting();
     arrangementChanges();

@@ -345,6 +345,7 @@ void Editor::openInstrument() {
 
 void Editor::instrumentBar() {
     ImGui::SetNextItemWidth(120);
+    bool editOnly = false;
     auto& instruments = project_.at("instruments");
     if (ImGui::BeginCombo("##instrument", activeInstrument_.c_str())) {
         for (const auto& entry : instruments.items()) {
@@ -353,21 +354,26 @@ void Editor::instrumentBar() {
                 activeInstrument_ = entry.key();
                 if (!project_.at("tracks").empty()) project_["tracks"][track_]["instrument"] = entry.key();
             }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                activeInstrument_ = entry.key();
+                editOnly = true;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SetItemTooltip("Right-click to edit without changing the track.");
         }
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Edit instrument")) openInstrument();
+    if (ImGui::Button("Edit instrument") || editOnly) openInstrument();
     ImGui::SameLine();
     if (ImGui::Button("New Instrument")) {
         record();
         const auto id = nextId(project_["instruments"], "instrument-");
         project_["instruments"][id] = {{"envelope", defaultEnvelope()},
                                        {"partials", Json::array({Json::array({1, .6})})}};
-        // Open its editor without changing which instrument the selected track plays.
-        const auto selected = std::exchange(activeInstrument_, id);
+        // Stays selected for Edit instrument. The selected track keeps playing its own.
+        activeInstrument_ = id;
         openInstrument();
-        activeInstrument_ = selected;
         status_ = id + " created. Choose it in the instrument list to use it on the selected track.";
     }
 }
@@ -376,6 +382,8 @@ void Editor::inspector() {
     const Changed changed = [this] { record(); };
     auto& instruments = project_.at("instruments");
     const auto* view = ImGui::GetMainViewport();
+    // A rename changes the keys of windows_, so it waits until the windows are drawn.
+    std::optional<std::pair<std::string, std::string>> rename;
     int index = 0;
     for (auto it = windows_.begin(); it != windows_.end();) {
         auto current = it++;
@@ -391,6 +399,11 @@ void Editor::inspector() {
         ImGui::SetNextWindowSize({std::min(view->WorkSize.x, 1000.f), std::min(view->WorkSize.y - 60, 810.f)},
                                  ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSizeConstraints({440, 310}, {FLT_MAX, FLT_MAX});
+        if (window.place) {
+            ImGui::SetNextWindowPos({window.place->x, window.place->y});
+            ImGui::SetNextWindowSize({window.place->z, window.place->w});
+            window.place.reset();
+        }
         if (window.focus) {
             ImGui::SetNextWindowFocus();
             ImGui::SetNextWindowCollapsed(false);
@@ -404,6 +417,18 @@ void Editor::inspector() {
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7);
         if (window.title.empty()) window.title = "THENGINE    /    " + id;
         if (ImGui::Begin(window.title.c_str(), &open, ImGuiWindowFlags_HorizontalScrollbar)) {
+            ImGui::SetNextItemWidth(260);
+            ImGui::BeginDisabled(recorder_.has_value() || countingTrack_.has_value());
+            if (!window.naming) window.name = id;
+            ImGui::InputText("Name", &window.name);
+            window.naming = ImGui::IsItemActive();
+            if (ImGui::IsItemDeactivatedAfterEdit() && window.name != id) {
+                const auto pos = ImGui::GetWindowPos();
+                const auto size = ImGui::GetWindowSize();
+                window.place = ImVec4{pos.x, pos.y, size.x, size.y};
+                rename.emplace(id, window.name);
+            }
+            ImGui::EndDisabled();
             bool preview = previewInstrument_ == id;
             if (ImGui::Checkbox("Keyboard preview", &preview)) previewInstrument_ = preview ? id : "";
             ImGui::SameLine();
@@ -414,7 +439,9 @@ void Editor::inspector() {
             ImGui::SliderFloat("Velocity", &previewVelocity_, .01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(260);
-            ImGui::InputTextWithHint("##preset", "Instrument preset path", &window.presetPath);
+            ImGui::InputTextWithHint("##preset", "Preset file path", &window.presetPath);
+            ImGui::SetItemTooltip("A preset file copies one instrument between songs.\n"
+                                  "The project file already stores every instrument.");
             ImGui::SameLine();
             if (ImGui::Button("Save preset"))
                 runAction([&] {
@@ -478,6 +505,32 @@ void Editor::inspector() {
             windows_.erase(current);
         }
     }
+    if (rename) runAction([&] { renameSelected(rename->first, rename->second); });
+}
+
+void Editor::renameSelected(const std::string& from, const std::string& to) {
+    auto next = project_;
+    try {
+        renameInstrument(next, from, to);
+    } catch (...) {
+        if (windows_.contains(from)) windows_.at(from).place.reset();
+        throw;
+    }
+    // Not a drag, so the next edit gets an undo step of its own.
+    lastEditItem_ = 0;
+    record();
+    project_ = std::move(next);
+    if (auto window = windows_.extract(from)) {
+        window.key() = to;
+        window.mapped().title.clear();
+        window.mapped().focus = true;
+        windows_.insert(std::move(window));
+    }
+    for (auto* selection : {&activeInstrument_, &previewInstrument_})
+        if (*selection == from) *selection = to;
+    for (auto& note : held_)
+        if (note.instrument == from) note.instrument = to;
+    status_ = from + " renamed to " + to + ".";
 }
 
 void Editor::mixer() {

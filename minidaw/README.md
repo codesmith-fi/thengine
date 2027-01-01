@@ -74,6 +74,13 @@ them to restore the default layout. Under Wayland the desktop places the main wi
 - **New Instrument** creates a patch and opens its editor without changing
   any track. **New Track** adds and selects a track. Right-click a track name
   and choose **Instrument** to change what it plays, or use the instrument list.
+- A new instrument stays selected in the instrument list, so **Edit instrument**
+  reopens it until you select a track or clip. Right-click a name in the list to
+  edit that instrument without changing any track. Type in the editor's **Name**
+  field to rename an instrument.
+- Edits are part of the project as you make them. Closing the editor keeps them,
+  and **Save Project** stores every instrument, also unused ones. A preset file
+  only copies one instrument between songs.
 - Double-click a track name or choose **Edit instrument** to open its
   movable editor. Each instrument has one window. Edits
   affect every track using it. **Keyboard preview** selects one window

@@ -4,6 +4,8 @@
 #include "Playback.h"
 #include "Recorder.h"
 
+#include "imgui.h"
+
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -35,6 +37,8 @@ private:
     void pianoRoll();
     void instrumentBar();
     void inspector();
+    /// Rename an instrument and everything in the editor that refers to it.
+    void renameSelected(const std::string& from, const std::string& to);
     void mixer();
     void setVolume(int volume);
     void automation(Json& pattern);
@@ -64,6 +68,8 @@ private:
     void selectClip(std::size_t track, int clip);
     void selectPattern(const std::string& id);
     [[nodiscard]] double loopBeats() const;
+    /// What the piano roll plays. The toolbar can show another instrument.
+    [[nodiscard]] std::string trackInstrument() const;
     /// Show a pattern, on a clip that plays it when there is one.
     void showPattern(const std::string& id);
     /// Keep the selection valid after the project is replaced.
@@ -82,6 +88,9 @@ private:
         Json emptyFilter = Json::object();
         Json partial = {{"ratio", 1}, {"gain", 1}, {"waveform", "sine"}};
         std::string title;
+        std::string name; ///< Text of the name field.
+        bool naming = false;
+        std::optional<ImVec4> place{}; ///< Position and size to keep over a rename.
     };
     std::map<std::string, InstrumentWindow> windows_;
     float previewVelocity_ = .8f;

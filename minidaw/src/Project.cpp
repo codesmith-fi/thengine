@@ -67,6 +67,21 @@ std::string nextId(const Json& objects, const std::string& prefix) {
     }
 }
 
+void renameInstrument(Json& project, const std::string& from, const std::string& to) {
+    auto& instruments = project.at("instruments");
+    if (from == to) return;
+    if (to.find_first_not_of(' ') == std::string::npos) throw std::invalid_argument("Enter an instrument name.");
+    // '#' is markup in the labels and window titles of the UI.
+    if (to.size() > 64 || to.find('#') != std::string::npos)
+        throw std::invalid_argument("Use at most 64 bytes and no # in an instrument name.");
+    if (instruments.contains(to)) throw std::invalid_argument("An instrument is already named " + to + ".");
+    auto patch = instruments.at(from);
+    instruments.erase(from);
+    instruments[to] = std::move(patch);
+    for (auto& track : project.at("tracks"))
+        if (track.at("instrument") == from) track["instrument"] = to;
+}
+
 std::string addPattern(Json& project, double length) {
     auto& patterns = project.at("patterns");
     const auto id = nextId(patterns, "pattern-");

@@ -221,6 +221,11 @@ void Editor::reselect() {
     if (project_.at("patterns").contains(unplaced)) showPattern(unplaced);
 }
 
+std::string Editor::trackInstrument() const {
+    const auto& tracks = project_.at("tracks");
+    return track_ < tracks.size() ? tracks.at(track_).at("instrument").get<std::string>() : activeInstrument_;
+}
+
 void Editor::audition(int pitch, const std::string& instrument, int key) {
     if (pitch < 0 || pitch > 127) return;
     runAction([&] {
@@ -881,8 +886,8 @@ void Editor::pianoRoll() {
                 record();
                 notes.push_back(Json::array({beat, std::min(snap_, length - beat), pointerPitch, .75}));
                 note_ = static_cast<int>(notes.size()) - 1;
-                audition(pointerPitch, activeInstrument_);
-            } else if (pointerBeat < 0) audition(pointerPitch, activeInstrument_);
+                audition(pointerPitch, trackInstrument());
+            } else if (pointerBeat < 0) audition(pointerPitch, trackInstrument());
         }
         if (hover && hit >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             record(); notes.erase(notes.begin() + hit); note_ = -1; drag_.reset();

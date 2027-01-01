@@ -74,6 +74,9 @@ Score compileScore(const Json& project, bool audition = false);
 /// Whether the song starts over at its end. Projects without the setting loop.
 [[nodiscard]] bool loops(const Json& project);
 thengine::audio::MusicInstrument decodeInstrument(const Json& patch);
+/// Rename a patch and point its tracks at the new name. Throws, without changes,
+/// when the name is empty, taken, longer than 64 bytes or contains '#'.
+void renameInstrument(Json& project, const std::string& from, const std::string& to);
 std::string nextId(const Json& objects, const std::string& prefix);
 std::string addPattern(Json& project, double length);
 void addTrack(Json& project);
