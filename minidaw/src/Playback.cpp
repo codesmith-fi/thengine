@@ -17,11 +17,24 @@ bool ready(std::future<Output>& job) {
     return job.valid() && job.wait_for(0s) == std::future_status::ready;
 }
 
+bool same(const MusicTrackMix& a, const MusicTrackMix& b) {
+    return a.gain == b.gain && a.pan == b.pan && a.muted == b.muted;
+}
+bool same(const synth::DelaySettings& a, const synth::DelaySettings& b) {
+    return a.seconds == b.seconds && a.feedback == b.feedback && a.wet == b.wet;
+}
+bool same(const synth::ReverbSettings& a, const synth::ReverbSettings& b) {
+    return a.size == b.size && a.decaySeconds == b.decaySeconds && a.dampingHz == b.dampingHz && a.wet == b.wet;
+}
+
 } // namespace
 
 bool Playback::initialize() { return audio_.initializeWithBufferFrames(512); }
 
-void Playback::play(Score score, bool loop, const Json& instruments) {
+void Playback::play(const Json& project, bool loop) {
+    // Live playback applies mute and solo in the mixer, where they can change.
+    auto score = compileScore(project);
+    auto mixer = decodeMixer(project);
     if (scoreJob_.valid()) throw std::runtime_error("Wait for the current render to finish.");
     stop();
     RealtimeMusicOptions options;
@@ -35,6 +48,8 @@ void Playback::play(Score score, bool loop, const Json& instruments) {
     options.reverb = score.effects.reverb;
     options.delays = score.effects.delays;
     options.automation = score.effects.automation;
+    for (const auto& track : mixer.tracks) options.muted.push_back(track.mix.muted);
+    options.adjustableEffects = true;
     try {
         live_ = audio_.playRealtimeMusic(score.sequence, std::move(options));
     } catch (const std::invalid_argument&) {
@@ -42,21 +57,47 @@ void Playback::play(Score score, bool loop, const Json& instruments) {
         live_ = false;
     }
     if (live_) {
-        submitted_ = instruments;
+        submitted_ = project.at("instruments");
+        tracks_ = TrackMap(project.at("tracks"));
+        mixer_ = std::move(mixer);
         playing_ = true;
         bpm_ = score.sequence.bpm;
         loop_ = loop;
         length_ = std::llround(musicLoopBeats(score.sequence) * (60.0 / bpm_) * synth::kSampleRate);
         return;
     }
+    score = compileScore(project, true);
     scoreJob_ = std::async(std::launch::async, [score = std::move(score), loop] {
         return Rendered{renderMusicLoop(score.sequence, score.effects), score.sequence.bpm, loop};
     });
     rendering_ = true;
 }
 
-void Playback::syncInstruments(const Json& instruments) {
+void Playback::sync(const Json& project) {
     if (!live_) return;
+    syncMixer(project);
+    syncInstruments(project.at("instruments"));
+}
+
+// A full command queue leaves the setting unsubmitted, so the next frame retries it.
+void Playback::syncMixer(const Json& project) {
+    tracks_.follow(project.at("tracks"));
+    const auto wanted = decodeMixer(project);
+    for (std::size_t i = 0; i < tracks_.current().size(); ++i) {
+        const auto index = tracks_.current()[i];
+        if (!index) continue;
+        const auto& track = wanted.tracks.at(*index);
+        auto& playing = mixer_.tracks.at(i);
+        if (!same(playing.mix, track.mix) && audio_.setRealtimeMusicTrackBaseMix(i, track.mix))
+            playing.mix = track.mix;
+        if (!same(playing.delay, track.delay) && audio_.setRealtimeMusicTrackDelay(i, track.delay))
+            playing.delay = track.delay;
+    }
+    if (!same(mixer_.reverb, wanted.reverb) && audio_.setRealtimeMusicReverb(wanted.reverb))
+        mixer_.reverb = wanted.reverb;
+}
+
+void Playback::syncInstruments(const Json& instruments) {
     // Keep the original compileScore order even when new IDs sort before old ones.
     std::size_t index = 0;
     for (auto& entry : submitted_.items()) {

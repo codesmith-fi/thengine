@@ -1,6 +1,7 @@
 #include "Project.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -8,6 +9,123 @@
 
 using namespace minidaw;
 using namespace thengine::audio;
+
+namespace {
+
+// Changes every instrument editor control during a long held note. Envelope stages
+// that the note has passed, and its glide, must be heard from the next note.
+void liveInstrumentControls() {
+    const Json envelope = {{"attack", .01}, {"decay", .05}, {"sustain", .6}, {"release", .1}};
+    Json vibrato = {{"waveform", "sine"}, {"rateHz", 5}, {"depthCents", 30}};
+    Json dual = {
+        {"envelope", envelope},
+        {"filterEnvelope", envelope},
+        {"oscillators", {{"a", {{"waveform", "pulse"}, {"ratio", 1}, {"gain", .3}, {"pwmDepth", .1}, {"vibrato", vibrato}}},
+                         {"b", {{"waveform", "pulse"}, {"ratio", 2.4}, {"gain", .2}, {"vibrato", vibrato}}},
+                         {"bEnvelope", envelope}}},
+        {"filter", {{"lowPassHz", 900}, {"lowPassPeakHz", 2000}, {"highPassHz", 100}, {"bandPassHz", 800},
+                    {"resonance", .4}, {"lfoOctaves", .5}, {"keyTrack", .2}, {"velocityOctaves", .5},
+                    {"velocityResonance", .2}}},
+        {"pitchSequencer", {{"enabled", true}, {"rateHz", 8}, {"steps", Json::array({0, 4, 7})}}},
+        {"portamento", {{"enabled", true}, {"seconds", .08}}}};
+    Json additive = {{"envelope", envelope}, {"partials", Json::array({Json::array({1, .4}), {{"waveform", "pulse"}, {"gain", .2}}})}};
+
+    struct Edit { const char* pointer; Json value; bool held = true; };
+    const auto check = [](const Json& patch, const Edit& edit) {
+        MusicSequence song;
+        song.bpm = 60;
+        song.loopBeats = 2;
+        song.instruments = {decodeInstrument(patch)};
+        song.tracks = {{0, .8f, 0, {{0, 1, 67, .7f}, {.95, .4, 72, .7f}}}};
+        RealtimeMusic edited(song), original(song);
+        std::vector<synth::StereoFrame> a(24000), b(a.size());
+        edited.render(a);
+        original.render(b);
+        auto changed = patch;
+        changed[Json::json_pointer(edit.pointer)] = edit.value;
+        CHECK(edited.setInstrument(0, decodeInstrument(changed)));
+        // The held note alone, then the next note and both releases.
+        bool heard = false;
+        for (int part = 0; part < (edit.held ? 1 : 3); ++part) {
+            edited.render(std::span(a).first(part ? a.size() : 20000));
+            original.render(std::span(b).first(part ? b.size() : 20000));
+            for (std::size_t i = 0; i < a.size(); ++i) heard |= std::abs(a[i].left - b[i].left) > .0005f;
+        }
+        if (!heard) std::cerr << "Not audible live: " << edit.pointer << '\n';
+        CHECK(heard);
+    };
+    for (const std::string source : {"/oscillators/a", "/oscillators/b"}) {
+        for (const auto& [field, value] : std::initializer_list<std::pair<const char*, Json>>{
+                 {"/waveform", "saw"}, {"/waveform", "noise"}, {"/ratio", 3}, {"/gain", .05}, {"/detuneCents", 40},
+                 {"/pulseWidth", .2}, {"/pwmDepth", .4}, {"/vibrato/waveform", "saw"}, {"/vibrato/rateHz", 9},
+                 {"/vibrato/depthCents", 150}, {"/filterRouting/enabled", false}, {"/filterRouting/resonance", false},
+                 {"/filterRouting/keyTrack", false}, {"/filterRouting/velocityCutoff", false},
+                 {"/filterRouting/velocityResonance", false}, {"/filterRouting/lfo", false}})
+            check(dual, {(source + field).c_str(), value});
+    }
+    for (const auto& edit : std::initializer_list<Edit>{
+             {"/oscillators/a/pwmHz", 7}, {"/oscillators/hardSync", true}, {"/oscillators/ringMod", true},
+             {"/oscillators/bVelocityAmount", 1}, {"/oscillators/bEnvelope/sustain", .1},
+             {"/oscillators/bEnvelope/delay", .1, false}, {"/oscillators/bEnvelope/attack", .3, false},
+             {"/oscillators/bEnvelope/decay", .5, false}, {"/oscillators/bEnvelope/release", .6, false},
+             {"/envelope/sustain", .2}, {"/envelope/delay", .1, false}, {"/envelope/attack", .3, false},
+             {"/envelope/decay", .5, false}, {"/envelope/release", .6, false},
+             {"/filterEnvelope/sustain", .1}, {"/filterEnvelope/delay", .1, false}, {"/filterEnvelope/attack", .3, false},
+             {"/filterEnvelope/decay", .5, false}, {"/filterEnvelope/release", .6, false},
+             {"/filter/lowPassHz", 300}, {"/filter/lowPassPeakHz", 6000}, {"/filter/highPassHz", 600},
+             {"/filter/highPassPeakHz", 900}, {"/filter/bandPassHz", 300}, {"/filter/bandPassPeakHz", 3000},
+             {"/filter/resonance", .9}, {"/filter/keyTrack", 1}, {"/filter/velocityOctaves", -2},
+             {"/filter/velocityResonance", -.3}, {"/filter/lfoHz", 9}, {"/filter/lfoOctaves", 2},
+             {"/pitchSequencer/enabled", false}, {"/pitchSequencer/rateHz", 20},
+             {"/pitchSequencer/steps", Json::array({0, 12})}, {"/pitchSequencer/pingPong", true},
+             {"/pitchSequencer/loop", false}, {"/pitchSequencer/keySync", false, false},
+             {"/portamento/enabled", false, false}, {"/portamento/seconds", .5, false}})
+        check(dual, edit);
+    for (const auto& edit : std::initializer_list<Edit>{
+             {"/partials/0", Json::array({1.5, .4})}, {"/partials/0", Json::array({1, .1})}, {"/partials/1/waveform", "saw"},
+             {"/partials/1/pulseWidth", .1}, {"/partials/2", {{"waveform", "sine"}, {"ratio", 3}, {"gain", .2}}},
+             {"/filter", {{"lowPassHz", 300}}}, {"/pitchSequencer", dual.at("pitchSequencer")},
+             {"/portamento", {{"enabled", true}, {"seconds", .3}}, false}})
+        check(additive, edit);
+}
+
+void mixerFollowsTracks() {
+    auto project = newProject();
+    addTrack(project);
+    addTrack(project);
+    auto& tracks = project["tracks"];
+    TrackMap map(tracks);
+    const auto is = [&](std::vector<std::optional<std::size_t>> expected) { return map.current() == expected; };
+    const auto before = tracks;
+    tracks[1]["gain"] = .25;
+    map.follow(tracks);
+    CHECK(is({0, 1, 2}));
+    const auto full = tracks;
+    tracks.erase(0);
+    map.follow(tracks);
+    CHECK(is({{}, 0, 1}));
+    addTrack(project); // A new track is not playing yet.
+    map.follow(tracks);
+    CHECK(is({{}, 0, 1}));
+    tracks.erase(2);
+    map.follow(tracks);
+    tracks = full; // Undo brings the removed track back.
+    map.follow(tracks);
+    CHECK(is({0, 1, 2}));
+    tracks = before;
+    map.follow(tracks);
+    CHECK(is({0, 1, 2}));
+
+    tracks[0]["solo"] = true;
+    tracks[2]["pan"] = -.5;
+    tracks[2]["delay"] = {{"wet", .3}};
+    project["reverb"] = {{"wet", .2}};
+    const auto mixer = decodeMixer(project);
+    CHECK(!mixer.tracks.at(0).mix.muted && mixer.tracks.at(1).mix.muted && mixer.tracks.at(2).mix.muted);
+    CHECK(mixer.tracks.at(2).mix.pan == -.5f && mixer.tracks.at(2).delay.wet == .3f && mixer.reverb.wet == .2f);
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
     Json project = newProject();
@@ -103,6 +221,8 @@ int main(int argc, char** argv) {
         CHECK(refuses(invalid));
         for (const auto& target : automationTargets()) CHECK(findAutomationTarget(target.id) == &target);
     }
+    liveInstrumentControls();
+    mixerFollowsTracks();
     const auto silent = renderMusicLoop(score.sequence, score.effects);
     CHECK(std::ranges::all_of(silent, [](auto sample) { return sample == 0; }));
     try {

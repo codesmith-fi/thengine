@@ -375,6 +375,19 @@ zero for an immediate mix change at the next render block. The direct
 `RealtimeMusic` transport exposes the same controls through `setTrackMix`
 and `crossfade`.
 
+For a mixer that works alongside automation, use `setRealtimeMusicTrackBaseMix`.
+It changes the track's own gain and pan, which apply wherever no gain or pan
+lane does, and its mute silences the track regardless of lanes. Set
+`useTrackSetting` on a `MusicMixPoint` to return a lane to the current track
+setting. `RealtimeMusicOptions::muted` mutes tracks from the first sample.
+
+Set `adjustableEffects` to change effects during playback with
+`setRealtimeMusicTrackDelay` and `setRealtimeMusicReverb`. Echoes and tails
+continue through a change. Gains ramp, and a new delay time or room size fades
+in, over 10 ms. The option reserves a two-second stereo buffer (768 KB) for every
+track and processes every effect even at zero wet gain. Both calls return false
+without it, and share the 64-command queue.
+
 The defaults are 16 concurrent notes and 32 sources. Set `voiceLimit` up to
 64, `oscillatorLimit` up to 128 and `instrumentCapacity` up to 32 at setup.
 The source budget counts all oscillators, including
@@ -417,9 +430,11 @@ buffer sizes depend on the backend, including after device recovery.
 instrument and returns an ID, and `noteOff(id)` starts the release from the
 current envelope level. Up to 16 notes sound at once. A held note renders like
 a sequencer note on a centred track with gain 0.8. With portamento enabled, a
-note glides from the most recently held one.
+note glides from the most recently held one. `setInstrument(id, instrument)`
+changes a sounding note with the same 4 ms crossfade as score instruments. It
+returns false while the note's previous change is pending, so retry the latest edit.
 
-`AudioManager::startLiveNote` and `stopLiveNote` play the same notes on the
+`AudioManager::startLiveNote`, `setLiveNoteInstrument` and `stopLiveNote` play the same notes on the
 device over any music, at the music volume.
 
 ## Synthesis effects
@@ -454,6 +469,9 @@ nothing. `reset` clears the effect history while retaining its buffers.
   of 0–0.8, and a wet gain of 0–1.
 - `Reverb` adds a stereo tail with a 0.5–2 room size scale, an approximate
   decay time of 0.2–8 seconds, a damping cutoff in hertz, and a wet gain of 0–1.
+- Construct `Delay` or `Reverb` with `EffectCapacity::Adjustable` to change it
+  while it runs. `set` allocates nothing and returns false for invalid settings
+  or a `Fixed` effect.
 - `applyLoopDelay` and `applyLoopReverb` process a complete stereo loop in
   place. They prime the processor from the repeating dry input so tails carry
   across the boundary. Run these helpers during loading or offline rendering.

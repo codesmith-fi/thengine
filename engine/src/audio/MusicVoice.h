@@ -80,6 +80,7 @@ public:
   [[nodiscard]] float next(const VoiceModulation *modulation = nullptr) noexcept;
   [[nodiscard]] bool active() const noexcept { return frame_ < length_; }
   [[nodiscard]] bool released() const noexcept { return frame_ >= gate_; }
+  [[nodiscard]] std::size_t gate() const noexcept { return gate_; }
   void stop() noexcept { frame_ = length_; }
   /// End the gate of a held note at its current age, or shortly after its onset.
   void release() noexcept;

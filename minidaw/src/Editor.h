@@ -20,6 +20,9 @@ public:
     bool requestClose();
     void initializeAudio();
     void openInstrument();
+    /// Reopen the windows that were open when the previous run ended, and keep the
+    /// file up to date. Instrument windows return only with the same project.
+    void restoreSession(const std::filesystem::path& file);
 
 private:
     void toolbar();
@@ -38,7 +41,11 @@ private:
     /// Sound a note until the key stays up, or the mouse button when no key is given.
     void audition(int pitch, const std::string& instrument, int key = 0);
     void releaseNotes();
+    /// Apply instrument edits to the held preview notes.
+    void syncNotes();
     void exitConfirmation();
+    [[nodiscard]] Json session() const;
+    void saveSession();
     void selectClip(std::size_t track, int clip);
     void selectPattern(const std::string& id);
     [[nodiscard]] double loopBeats() const;
@@ -59,12 +66,14 @@ private:
     std::map<std::string, InstrumentWindow> windows_;
     float previewVelocity_ = .8f;
     std::string previewInstrument_;
-    struct HeldNote { std::uint32_t id; int key; };
+    struct HeldNote { std::uint32_t id; int key; std::string instrument; Json patch; };
     std::vector<HeldNote> held_;
     std::string activePattern_;
     std::string activeInstrument_;
     std::string status_;
     std::string saved_;
+    std::filesystem::path sessionFile_;
+    Json session_;
     std::string placeSource_;
     std::optional<Json> patternClipboard_;
     std::optional<Json> trackClipboard_;

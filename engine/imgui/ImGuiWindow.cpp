@@ -6,6 +6,10 @@
 #include "imgui.h"
 #include <SDL3/SDL.h>
 
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -95,15 +99,113 @@ void renderGpu(SDL_GPUDevice* device, SDL_Window* window) {
     if (!texture) SDL_Delay(16);
 }
 
+// One file holds the main window in a section of its own, followed by ImGui's
+// settings. ImGui skips the section, because it has no handler for its type.
+class Layout {
+public:
+    explicit Layout(std::filesystem::path path) : path_(std::move(path)) {
+        if (path_.empty()) return;
+        std::ifstream input(path_, std::ios::binary);
+        text_.assign(std::istreambuf_iterator<char>(input), {});
+        Placement saved;
+        int maximized = 0;
+        if (std::sscanf(text_.c_str(), "[MainWindow][Main]\nPos=%d,%d\nSize=%d,%d\nMaximized=%d", &saved.x, &saved.y,
+                        &saved.width, &saved.height, &maximized) != 5) return;
+        if (saved.width < 320 || saved.height < 240 || saved.width > 16384 || saved.height > 16384) return;
+        saved.maximized = maximized != 0;
+        placement_ = saved;
+        known_ = true;
+    }
+
+    [[nodiscard]] bool active() const { return !path_.empty(); }
+
+    void restoreWindow(SDL_Window* window) {
+        if (!known_) return;
+        SDL_SetWindowSize(window, placement_.width, placement_.height);
+        if (reachable()) SDL_SetWindowPosition(window, placement_.x, placement_.y);
+        if (placement_.maximized) SDL_MaximizeWindow(window);
+    }
+
+    void restoreImGui() const {
+        if (!text_.empty()) ImGui::LoadIniSettingsFromMemory(text_.c_str(), text_.size());
+    }
+
+    /// Remember the size to return to from a maximized window.
+    void track(SDL_Window* window) {
+        const auto flags = SDL_GetWindowFlags(window);
+        if (flags & SDL_WINDOW_MINIMIZED) return;
+        placement_.maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+        if (!(flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN))) {
+            SDL_GetWindowPosition(window, &placement_.x, &placement_.y);
+            SDL_GetWindowSize(window, &placement_.width, &placement_.height);
+        }
+    }
+
+    void save() {
+        if (!active()) return;
+        ImGui::GetIO().WantSaveIniSettings = false;
+        char header[160];
+        std::snprintf(header, sizeof header, "[MainWindow][Main]\nPos=%d,%d\nSize=%d,%d\nMaximized=%d\n\n", placement_.x,
+                      placement_.y, placement_.width, placement_.height, placement_.maximized ? 1 : 0);
+        auto text = std::string(header) + ImGui::SaveIniSettingsToMemory();
+        if (text == text_) return;
+        // The layout is a convenience, so a failed write only loses the latest change.
+        auto temporary = path_;
+        temporary += ".tmp";
+        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+        output << text;
+        output.close();
+        if (!output) return;
+        std::error_code error;
+        std::filesystem::rename(temporary, path_, error);
+        if (!error) text_ = std::move(text);
+    }
+
+private:
+    struct Placement { int x = 0, y = 0, width = 0, height = 0; bool maximized = false; };
+
+    /// False when the title bar would be outside every display, such as an unplugged one.
+    [[nodiscard]] bool reachable() const {
+        int count = 0;
+        std::unique_ptr<SDL_DisplayID, decltype(&SDL_free)> displays(SDL_GetDisplays(&count), SDL_free);
+        const SDL_Rect title{placement_.x, placement_.y, placement_.width, 30};
+        for (int i = 0; displays && i < count; ++i) {
+            SDL_Rect bounds, visible;
+            if (SDL_GetDisplayUsableBounds(displays.get()[i], &bounds) &&
+                SDL_GetRectIntersection(&title, &bounds, &visible) && visible.w >= 100 && visible.h >= 10) return true;
+        }
+        return false;
+    }
+
+    std::filesystem::path path_;
+    std::string text_;
+    Placement placement_;
+    bool known_ = false;
+};
+
 } // namespace
+
+std::filesystem::path userSettingsDirectory(const std::string& application) {
+    const std::unique_ptr<char, decltype(&SDL_free)> path(SDL_GetPrefPath("thengine", application.c_str()), SDL_free);
+    return path ? std::filesystem::path(reinterpret_cast<const char8_t*>(path.get())) : std::filesystem::path{};
+}
 
 int runImGuiWindow(const ImGuiWindowOptions& options, const std::function<bool()>& frame) {
     Video video;
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (options.hidden) flags |= SDL_WINDOW_HIDDEN;
+    Layout layout(options.layoutFile);
+    // Place a remembered window before it appears.
+    if (options.hidden || layout.active()) flags |= SDL_WINDOW_HIDDEN;
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
         SDL_CreateWindow(options.title.c_str(), options.width, options.height, flags), SDL_DestroyWindow);
     if (!window) throw std::runtime_error(SDL_GetError());
+    if (layout.active()) {
+        layout.restoreWindow(window.get());
+        if (!options.hidden) SDL_ShowWindow(window.get());
+        // ImGui moves windows that fall outside the main window, so wait for its final size.
+        SDL_SyncWindow(window.get());
+        layout.track(window.get());
+    }
     Graphics graphics;
     const bool gpu = options.detachableWindows && !options.hidden && graphics.useGpu(window.get());
     if (!gpu) {
@@ -134,19 +236,24 @@ int runImGuiWindow(const ImGuiWindowOptions& options, const std::function<bool()
         if (!backends.renderer) throw std::runtime_error("Could not initialize the ImGui renderer.");
     }
     ImGui::GetIO().IniFilename = nullptr;
+    layout.restoreImGui();
     while (true) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL3_ProcessEvent(&event);
             if ((event.type == SDL_EVENT_QUIT ||
                  (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == windowId)) &&
-                (!options.closeRequested || options.closeRequested())) return 0;
+                (!options.closeRequested || options.closeRequested())) {
+                layout.save();
+                return 0;
+            }
         }
         if (gpu) ImGui_ImplSDLGPU3_NewFrame();
         else ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
         const bool running = frame();
+        if (layout.active()) layout.track(window.get());
         ImGui::Render();
         if (gpu) {
             renderGpu(graphics.device, window.get());
@@ -158,6 +265,7 @@ int runImGuiWindow(const ImGuiWindowOptions& options, const std::function<bool()
             ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), graphics.renderer);
             SDL_RenderPresent(graphics.renderer);
         }
+        if (!running || ImGui::GetIO().WantSaveIniSettings) layout.save();
         if (!running) return 0;
     }
 }

@@ -180,8 +180,9 @@ void Editor::audition(int pitch, const std::string& instrument, int key) {
     if (pitch < 0 || pitch > 127) return;
     runAction([&] {
         playback_.setVolume(project_.at("volume").get<int>());
-        const auto id = playback_.noteOn(decodeInstrument(project_.at("instruments").at(instrument)), pitch, previewVelocity_);
-        if (id) held_.push_back({id, key});
+        const auto& patch = project_.at("instruments").at(instrument);
+        const auto id = playback_.noteOn(decodeInstrument(patch), pitch, previewVelocity_);
+        if (id) held_.push_back({id, key, instrument, patch});
     });
 }
 
@@ -192,6 +193,15 @@ void Editor::releaseNotes() {
         if (!down) playback_.noteOff(note.id);
         return !down;
     });
+}
+
+void Editor::syncNotes() {
+    const auto& instruments = project_.at("instruments");
+    for (auto& note : held_) {
+        const auto patch = instruments.find(note.instrument);
+        if (patch == instruments.end() || *patch == note.patch) continue;
+        if (playback_.setNoteInstrument(note.id, decodeInstrument(*patch))) note.patch = *patch;
+    }
 }
 
 void Editor::keys() {
@@ -221,10 +231,9 @@ void Editor::toolbar() {
     ImGui::SameLine();
     ImGui::BeginDisabled(playback_.rendering() || playback_.playing());
     if (ImGui::Button("Play")) runAction([&] {
-        auto score = compileScore(project_, true);
         playback_.setVolume(project_.at("volume").get<int>());
-        playback_.play(std::move(score), loop_, project_.at("instruments"));
-        status_ = playback_.live() ? "" : "Buffered preview. Restart playback to hear instrument edits.";
+        playback_.play(project_, loop_);
+        status_ = playback_.live() ? "" : "Buffered preview. Restart playback to hear edits.";
     });
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -741,6 +750,43 @@ void Editor::automation(Json& pattern) {
     if (remove >= 0) { record(); lanes.erase(lanes.begin() + remove); }
 }
 
+Json Editor::session() const {
+    Json result = {{"formatVersion", 1}, {"mixer", mixerOpen_}, {"instruments", Json::array()},
+                   {"project", path_.empty() ? path_ : std::filesystem::absolute(path_).lexically_normal().string()}};
+    for (const auto& entry : windows_) result["instruments"].push_back(entry.first);
+    return result;
+}
+
+void Editor::restoreSession(const std::filesystem::path& file) {
+    sessionFile_ = file;
+    std::error_code error;
+    if (!std::filesystem::exists(file, error)) return;
+    // Window state is a convenience, so a damaged file only means the default windows.
+    try {
+        const auto previous = readDocument(file);
+        if (previous.at("formatVersion") != 1) {
+            sessionFile_.clear(); // Keep a newer version's file.
+            return;
+        }
+        mixerOpen_ = previous.at("mixer").get<bool>();
+        if (previous.at("project") == session().at("project"))
+            for (const auto& id : previous.at("instruments"))
+                if (project_.at("instruments").contains(id.get<std::string>()))
+                    windows_[id.get<std::string>()].focus = false;
+    } catch (const std::exception&) {
+    }
+    session_ = session();
+}
+
+void Editor::saveSession() {
+    if (sessionFile_.empty()) return;
+    auto current = session();
+    if (current == session_) return;
+    session_ = std::move(current);
+    try { writeDocument(sessionFile_, session_); }
+    catch (const std::exception&) { sessionFile_.clear(); }
+}
+
 bool Editor::requestClose() {
     exitRequested_ = project_.dump() != saved_;
     return !exitRequested_;
@@ -783,7 +829,9 @@ bool Editor::frame() {
     ImGui::End();
     runAction([&] { mixer(); });
     runAction([&] { inspector(); });
-    if (playback_.live()) runAction([&] { playback_.syncInstruments(project_.at("instruments")); });
+    if (playback_.live()) runAction([&] { playback_.sync(project_); });
+    runAction([&] { syncNotes(); });
+    saveSession();
     exitConfirmation();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);

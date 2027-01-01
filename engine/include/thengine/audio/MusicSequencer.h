@@ -113,6 +113,8 @@ struct MusicMixPoint {
   double beat = 0.0; ///< Quarter-note position in the rendered cycle.
   float value = 0.0f;
   bool linearToNext = false;
+  /// In a gain or pan lane, use the track's own setting here instead of `value`.
+  bool useTrackSetting = false;
 };
 
 /// Sound parameters that automation changes relative to the instrument's settings.

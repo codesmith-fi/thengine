@@ -28,8 +28,7 @@ std::size_t framesFor(double seconds, int sampleRate) noexcept {
 
 std::size_t delayLength(DelaySettings settings, int sampleRate) {
   checkSampleRate(sampleRate);
-  if (!inRange(settings.seconds, .005f, 2.0f) ||
-      !inRange(settings.feedback, 0.0f, .8f) || !inRange(settings.wet, 0.0f, 1.0f)) {
+  if (!Delay::valid(settings)) {
     throw std::invalid_argument("Invalid delay time, feedback or wet gain");
   }
   return framesFor(settings.seconds, sampleRate);
@@ -37,22 +36,44 @@ std::size_t delayLength(DelaySettings settings, int sampleRate) {
 
 void checkReverb(ReverbSettings settings, int sampleRate) {
   checkSampleRate(sampleRate);
-  if (!inRange(settings.size, .5f, 2.0f) || !inRange(settings.decaySeconds, .2f, 8.0f) ||
-      settings.dampingHz == 0.0f || !cutoffValid(settings.dampingHz, sampleRate) ||
-      !inRange(settings.wet, 0.0f, 1.0f)) {
+  if (!Reverb::valid(settings, sampleRate)) {
     throw std::invalid_argument("Invalid reverb size, decay, damping or wet gain");
   }
 }
 
+constexpr float kLargestRoom = 2.0f;
+
+unsigned rampFrames(int sampleRate) noexcept { return static_cast<unsigned>(sampleRate / 100); }
+
+/// The index written `length` samples before `next` in a ring of `size`.
+std::size_t tap(std::size_t next, std::size_t length, std::size_t size) noexcept {
+  return next >= length ? next - length : next + size - length;
+}
+
 class DelayLine {
 public:
-  explicit DelayLine(std::size_t length) : data_(length) {}
+  DelayLine(std::size_t length, std::size_t capacity)
+      : data_(std::max(length, capacity)), length_(length), previous_(length), requested_(length) {}
 
-  [[nodiscard]] float read() const noexcept { return data_[next_]; }
+  [[nodiscard]] float read() const noexcept {
+    const float value = data_[tap(next_, length_, data_.size())];
+    if (fade_ == 0) return value;
+    return std::lerp(value, data_[tap(next_, previous_, data_.size())],
+                     static_cast<float>(fade_) / fadeFrames_);
+  }
 
   void write(float value) noexcept {
     data_[next_] = value;
     if (++next_ == data_.size()) next_ = 0;
+    if (fade_ > 0) --fade_;
+    if (fade_ == 0 && requested_ != length_) startFade();
+  }
+
+  /// The capacity must cover the length. A change during a fade waits for its end.
+  void resize(std::size_t length, unsigned fadeFrames) noexcept {
+    requested_ = length;
+    fadeFrames_ = fadeFrames;
+    if (fade_ == 0 && requested_ != length_) startFade();
   }
 
   void reset() noexcept {
@@ -61,25 +82,44 @@ public:
   }
 
 private:
+  void startFade() noexcept {
+    previous_ = length_;
+    length_ = requested_;
+    fade_ = fadeFrames_;
+  }
+
   std::vector<float> data_;
   std::size_t next_ = 0;
+  std::size_t length_, previous_, requested_;
+  unsigned fade_ = 0, fadeFrames_ = 1;
 };
 
 struct Comb {
   DelayLine line;
   OnePoleLPF damping;
-  float feedback;
+  EffectRamp feedback;
   float cutoff;
 
-  Comb(double seconds, ReverbSettings settings, int sampleRate)
-      : line(framesFor(seconds, sampleRate)),
+  static float gain(double seconds, ReverbSettings settings) noexcept {
+    return static_cast<float>(std::pow(.001, seconds / settings.decaySeconds));
+  }
+
+  Comb(double unitSeconds, ReverbSettings settings, int sampleRate, float capacity)
+      : line(framesFor(unitSeconds * settings.size, sampleRate), framesFor(unitSeconds * capacity, sampleRate)),
         damping(sampleRate),
-        feedback(static_cast<float>(std::pow(.001, seconds / settings.decaySeconds))),
+        feedback(gain(unitSeconds * settings.size, settings)),
         cutoff(settings.dampingHz) {}
+
+  void set(double unitSeconds, ReverbSettings settings, int sampleRate) noexcept {
+    const auto ramp = rampFrames(sampleRate);
+    line.resize(framesFor(unitSeconds * settings.size, sampleRate), ramp);
+    feedback.set(gain(unitSeconds * settings.size, settings), ramp);
+    cutoff = settings.dampingHz;
+  }
 
   float process(float sample) noexcept {
     const float echo = line.read();
-    line.write(sample + feedback * damping.process(echo, cutoff));
+    line.write(sample + feedback.advance() * damping.process(echo, cutoff));
     return echo;
   }
 
@@ -89,21 +129,38 @@ struct Comb {
   }
 };
 
+constexpr std::array kCombSeconds{0.0297, 0.0371, 0.0411, 0.0531};
+constexpr std::array kDiffusionSeconds{.0049, .0091};
+
 struct ReverbChannel {
   std::array<Comb, 4> combs;
   std::array<DelayLine, 2> diffusion;
 
-  ReverbChannel(ReverbSettings settings, int sampleRate, double stereoOffset)
+  double offset;
+
+  /// Capacity is the largest size that set() can reach. Zero keeps the initial size only.
+  ReverbChannel(ReverbSettings settings, int sampleRate, double stereoOffset, float capacity)
       : combs{{
-          {(0.0297 + stereoOffset) * settings.size, settings, sampleRate},
-          {(0.0371 + stereoOffset) * settings.size, settings, sampleRate},
-          {(0.0411 + stereoOffset) * settings.size, settings, sampleRate},
-          {(0.0531 + stereoOffset) * settings.size, settings, sampleRate}
+          {kCombSeconds[0] + stereoOffset, settings, sampleRate, capacity},
+          {kCombSeconds[1] + stereoOffset, settings, sampleRate, capacity},
+          {kCombSeconds[2] + stereoOffset, settings, sampleRate, capacity},
+          {kCombSeconds[3] + stereoOffset, settings, sampleRate, capacity}
         }},
         diffusion{{
-          DelayLine(framesFor((.0049 + stereoOffset) * settings.size, sampleRate)),
-          DelayLine(framesFor((.0091 + stereoOffset) * settings.size, sampleRate))
-        }} {}
+          DelayLine(framesFor((kDiffusionSeconds[0] + stereoOffset) * settings.size, sampleRate),
+                    framesFor((kDiffusionSeconds[0] + stereoOffset) * capacity, sampleRate)),
+          DelayLine(framesFor((kDiffusionSeconds[1] + stereoOffset) * settings.size, sampleRate),
+                    framesFor((kDiffusionSeconds[1] + stereoOffset) * capacity, sampleRate))
+        }},
+        offset(stereoOffset) {}
+
+  void set(ReverbSettings settings, int sampleRate) noexcept {
+    for (std::size_t i = 0; i < combs.size(); ++i)
+      combs[i].set(kCombSeconds[i] + offset, settings, sampleRate);
+    for (std::size_t i = 0; i < diffusion.size(); ++i)
+      diffusion[i].resize(framesFor((kDiffusionSeconds[i] + offset) * settings.size, sampleRate),
+                          rampFrames(sampleRate));
+  }
 
   float process(float sample) noexcept {
     float wet = 0.0f;
@@ -246,15 +303,47 @@ void VoiceFilter::reset() noexcept {
 }
 
 Delay::Delay(DelaySettings settings, int sampleRate)
-    : history_(delayLength(settings, sampleRate)), settings_(settings) {}
+    : Delay(settings, sampleRate, EffectCapacity::Fixed) {}
+
+Delay::Delay(DelaySettings settings, int sampleRate, EffectCapacity capacity)
+    : length_(delayLength(settings, sampleRate)), previous_(length_), requested_(length_),
+      fadeFrames_(rampFrames(sampleRate)), feedback_(settings.feedback), wet_(settings.wet),
+      sampleRate_(sampleRate), adjustable_(capacity == EffectCapacity::Adjustable) {
+  history_.resize(adjustable_ ? framesFor(2.0, sampleRate) : length_);
+}
+
+bool Delay::valid(DelaySettings settings) noexcept {
+  return inRange(settings.seconds, .005f, 2.0f) && inRange(settings.feedback, 0.0f, .8f) &&
+         inRange(settings.wet, 0.0f, 1.0f);
+}
+
+bool Delay::set(DelaySettings settings) noexcept {
+  if (!adjustable_ || !valid(settings)) return false;
+  requested_ = framesFor(settings.seconds, sampleRate_);
+  feedback_.set(settings.feedback, fadeFrames_);
+  wet_.set(settings.wet, fadeFrames_);
+  return true;
+}
 
 StereoFrame Delay::process(StereoFrame dry) noexcept {
-  if (settings_.wet == 0.0f) return dry;
-  const auto echo = history_[next_];
-  history_[next_] = {dry.left + echo.left * settings_.feedback,
-                     dry.right + echo.right * settings_.feedback};
+  if (!adjustable_ && wet_.value == 0.0f) return dry;
+  // A time change during a fade waits for its end.
+  if (fade_ == 0 && requested_ != length_) {
+    previous_ = length_;
+    length_ = requested_;
+    fade_ = fadeFrames_;
+  }
+  auto echo = history_[tap(next_, length_, history_.size())];
+  if (fade_ > 0) {
+    const auto old = history_[tap(next_, previous_, history_.size())];
+    const float amount = static_cast<float>(fade_--) / fadeFrames_;
+    echo = {std::lerp(echo.left, old.left, amount), std::lerp(echo.right, old.right, amount)};
+  }
+  const float feedback = feedback_.advance();
+  const float wet = wet_.advance();
+  history_[next_] = {dry.left + echo.left * feedback, dry.right + echo.right * feedback};
   if (++next_ == history_.size()) next_ = 0;
-  return {dry.left + echo.left * settings_.wet, dry.right + echo.right * settings_.wet};
+  return {dry.left + echo.left * wet, dry.right + echo.right * wet};
 }
 
 void Delay::reset() noexcept {
@@ -265,24 +354,47 @@ void Delay::reset() noexcept {
 struct Reverb::Impl {
   ReverbChannel left;
   ReverbChannel right;
-  float wet;
+  EffectRamp wet;
+  int sampleRate;
+  bool adjustable;
 
-  Impl(ReverbSettings settings, int sampleRate)
-      : left(settings, sampleRate, 0.0), right(settings, sampleRate, .0017), wet(settings.wet) {}
+  Impl(ReverbSettings settings, int rate, bool canAdjust)
+      : left(settings, rate, 0.0, canAdjust ? kLargestRoom : 0),
+        right(settings, rate, .0017, canAdjust ? kLargestRoom : 0), wet(settings.wet),
+        sampleRate(rate), adjustable(canAdjust) {}
 };
 
-Reverb::Reverb(ReverbSettings settings, int sampleRate) {
+Reverb::Reverb(ReverbSettings settings, int sampleRate)
+    : Reverb(settings, sampleRate, EffectCapacity::Fixed) {}
+
+Reverb::Reverb(ReverbSettings settings, int sampleRate, EffectCapacity capacity) {
   checkReverb(settings, sampleRate);
-  if (settings.wet > 0.0f) impl_ = std::make_unique<Impl>(settings, sampleRate);
+  const bool adjustable = capacity == EffectCapacity::Adjustable;
+  if (adjustable || settings.wet > 0.0f) impl_ = std::make_unique<Impl>(settings, sampleRate, adjustable);
 }
 
 Reverb::~Reverb() = default;
+
+bool Reverb::valid(ReverbSettings settings, int sampleRate) noexcept {
+  return inRange(settings.size, .5f, kLargestRoom) && inRange(settings.decaySeconds, .2f, 8.0f) &&
+         settings.dampingHz != 0.0f && cutoffValid(settings.dampingHz, sampleRate) &&
+         inRange(settings.wet, 0.0f, 1.0f);
+}
+
+bool Reverb::set(ReverbSettings settings) noexcept {
+  if (!impl_ || !impl_->adjustable || !valid(settings, impl_->sampleRate)) return false;
+  impl_->left.set(settings, impl_->sampleRate);
+  impl_->right.set(settings, impl_->sampleRate);
+  impl_->wet.set(settings.wet, rampFrames(impl_->sampleRate));
+  return true;
+}
 
 StereoFrame Reverb::process(StereoFrame dry) noexcept {
   if (!impl_) return dry;
   const float left = impl_->left.process(.8f * dry.left + .2f * dry.right);
   const float right = impl_->right.process(.8f * dry.right + .2f * dry.left);
-  return {dry.left + left * impl_->wet, dry.right + right * impl_->wet};
+  const float wet = impl_->wet.advance();
+  return {dry.left + left * wet, dry.right + right * wet};
 }
 
 void Reverb::reset() noexcept {

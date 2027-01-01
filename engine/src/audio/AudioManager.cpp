@@ -1059,6 +1059,22 @@ bool AudioManager::setRealtimeMusicTrackMix(std::size_t track, MusicTrackMix mix
   return live && live->player.setTrackMix(track, mix, rampFrames);
 }
 
+bool AudioManager::setRealtimeMusicTrackBaseMix(std::size_t track, MusicTrackMix mix,
+                                                std::uint32_t rampFrames) noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.setTrackBaseMix(track, mix, rampFrames);
+}
+
+bool AudioManager::setRealtimeMusicTrackDelay(std::size_t track, synth::DelaySettings settings) noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.setTrackDelay(track, settings);
+}
+
+bool AudioManager::setRealtimeMusicReverb(synth::ReverbSettings settings) noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.setReverb(settings);
+}
+
 bool AudioManager::crossfadeRealtimeMusic(std::size_t outgoing, std::size_t incoming,
                                          float incomingGain, std::uint32_t rampFrames) noexcept {
   const auto &live = m_impl->realtimeMusic;
@@ -1080,6 +1096,10 @@ std::uint32_t AudioManager::startLiveNote(const MusicInstrument &instrument, int
     m_impl->liveInCallback.store(m_impl->liveInstrument.get(), std::memory_order_release);
   }
   return m_impl->liveInstrument->player.noteOn(instrument, pitch, velocity);
+}
+
+bool AudioManager::setLiveNoteInstrument(std::uint32_t id, const MusicInstrument &instrument) {
+  return m_impl->liveInstrument && m_impl->liveInstrument->player.setInstrument(id, instrument);
 }
 
 void AudioManager::stopLiveNote(std::uint32_t id) noexcept {

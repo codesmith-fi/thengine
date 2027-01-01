@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <string>
 
@@ -17,7 +18,16 @@ struct ImGuiWindowOptions {
     /// Called when the user asks to close the window. Return false to keep
     /// running, for example to confirm first in the frame callback. Unset closes.
     std::function<bool()> closeRequested{};
+    /// File that keeps the main window's size, position and maximized state and the
+    /// layout of ImGui windows between runs. Written a few seconds after a change and
+    /// on exit. A missing or damaged file gives the default layout. Empty keeps nothing.
+    /// The desktop may place the main window itself, as Wayland does.
+    std::filesystem::path layoutFile{};
 };
+
+/// Writable per-user directory for an application's settings, created when missing.
+/// Empty on failure.
+std::filesystem::path userSettingsDirectory(const std::string& application);
 
 /** Run an ImGui application on the calling thread. Available from thengine::imgui.
  * The frame callback runs between NewFrame and Render. Return false to exit.

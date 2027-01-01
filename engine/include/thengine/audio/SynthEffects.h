@@ -76,17 +76,53 @@ struct DelaySettings {
   float wet = 0.0f; ///< Echo gain added to the dry signal, from 0 to 1.
 };
 
-/** Stereo feedback delay. Construction allocates. Processing and reset do not. */
+enum class EffectCapacity {
+  Fixed, ///< Buffers for the initial settings. Zero wet gain skips the effect.
+  Adjustable, ///< Buffers for every valid setting. Runs at zero wet gain to keep its history.
+};
+
+/// A linear parameter change that settles exactly on its target.
+struct EffectRamp {
+  float value = 0;
+  float target = 0;
+  unsigned remaining = 0;
+
+  EffectRamp() = default;
+  explicit EffectRamp(float initial) noexcept : value(initial), target(initial) {}
+  void set(float next, unsigned frames) noexcept {
+    target = next;
+    remaining = frames;
+    if (frames == 0) value = next;
+  }
+  float advance() noexcept {
+    if (remaining > 0) {
+      value = remaining == 1 ? target : value + (target - value) / static_cast<float>(remaining);
+      --remaining;
+    }
+    return value;
+  }
+};
+
+/** Stereo feedback delay. Construction allocates. Processing, set and reset do not. */
 class Delay {
 public:
   explicit Delay(DelaySettings settings, int sampleRate = kSampleRate);
+  Delay(DelaySettings settings, int sampleRate, EffectCapacity capacity);
+  /// Change an Adjustable delay while it runs, keeping its echoes. Gains ramp and
+  /// a new time fades in over 10 ms. False for Fixed capacity or invalid settings.
+  bool set(DelaySettings settings) noexcept;
+  [[nodiscard]] static bool valid(DelaySettings settings) noexcept;
   [[nodiscard]] StereoFrame process(StereoFrame dry) noexcept;
   void reset() noexcept;
 
 private:
   std::vector<StereoFrame> history_;
   std::size_t next_ = 0;
-  DelaySettings settings_;
+  std::size_t length_, previous_, requested_; ///< Delay in frames. Changes fade from previous_.
+  unsigned fade_ = 0, fadeFrames_;
+  EffectRamp feedback_, wet_;
+  int sampleRate_;
+  bool adjustable_;
 };
 
 struct ReverbSettings {
@@ -96,10 +132,15 @@ struct ReverbSettings {
   float wet = 0.0f; ///< Reverb gain added to the dry signal, from 0 to 1.
 };
 
-/** Diffused stereo reverb. Construction allocates. Processing and reset do not. */
+/** Diffused stereo reverb. Construction allocates. Processing, set and reset do not. */
 class Reverb {
 public:
   explicit Reverb(ReverbSettings settings, int sampleRate = kSampleRate);
+  Reverb(ReverbSettings settings, int sampleRate, EffectCapacity capacity);
+  /// Change an Adjustable reverb while it runs, keeping its tail. Gains ramp and
+  /// a new size fades in over 10 ms. False for Fixed capacity or invalid settings.
+  bool set(ReverbSettings settings) noexcept;
+  [[nodiscard]] static bool valid(ReverbSettings settings, int sampleRate = kSampleRate) noexcept;
   ~Reverb();
   Reverb(const Reverb &) = delete;
   Reverb &operator=(const Reverb &) = delete;

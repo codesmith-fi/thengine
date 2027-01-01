@@ -28,6 +28,12 @@ int main(int argc, char** argv) {
         if (!smoke) editor.initializeAudio();
         unsigned frames = 0;
         thengine::ui::ImGuiWindowOptions window{"thengine MiniDAW", 1440, 900, smoke, true};
+        if (!smoke) {
+            if (const auto settings = thengine::ui::userSettingsDirectory("MiniDAW"); !settings.empty()) {
+                window.layoutFile = settings / "layout.ini";
+                editor.restoreSession(settings / "session.json");
+            }
+        }
         window.closeRequested = [&] { return editor.requestClose(); };
         return thengine::ui::runImGuiWindow(window, [&] {
             return editor.frame() && (!smoke || ++frames < 3);

@@ -341,6 +341,153 @@ void parameterAutomation() {
   CHECK(rejects({{static_cast<MusicParameter>(99), {{0, 0}}}}));
 }
 
+// Largest difference between neighbouring samples, for finding clicks.
+float largestStep(std::span<const synth::StereoFrame> data) {
+  float result = 0;
+  for (std::size_t i = 1; i < data.size(); ++i)
+    result = std::max({result, std::abs(data[i].left - data[i - 1].left), std::abs(data[i].right - data[i - 1].right)});
+  return result;
+}
+
+void liveMixer() {
+  auto song = score();
+  song.loopBeats = 2;
+  song.tracks.resize(1);
+  song.tracks[0] = {0, .5f, 0, {{0, 2, 69, 1}}};
+  const auto level = [](std::span<const synth::StereoFrame> data, bool right = false) {
+    float peak = 0;
+    for (const auto &f : data) peak = std::max(peak, std::abs(right ? f.right : f.left));
+    return peak;
+  };
+  const float centre = .2f * std::sqrt(.5f);
+  std::array<synth::StereoFrame, 4800> data;
+
+  // The lane holds 0.25 until 0.4 s, then returns to the track's own gain.
+  MusicTrackAutomation lane{{{0, .25f}, {.4, .5f, false, true}}, {}};
+  RealtimeMusic player(song, {.automation = {lane}});
+  render(player, data);
+  const float steady = largestStep(data);
+  CHECK(std::abs(level(data) - .25f * centre) < .001f);
+  CHECK(player.setTrackBaseMix(0, {1, 0}));
+  render(player, data);
+  CHECK(std::abs(level(data) - .25f * centre) < .001f);
+  CHECK(player.setTrackBaseMix(0, {1, 1}));
+  render(player, data);
+  render(player, data);
+  CHECK(level(data) < .001f && std::abs(level(data, true) - .25f * .2f) < .001f); // Pan has no lane.
+  render(player, data);
+  CHECK(std::abs(level(data, true) - .2f) < .001f);
+  CHECK(player.setTrackBaseMix(0, {1, 1, true}));
+  render(player, data);
+  CHECK(largestStep(data) < steady * 8); // Four times the level, with no click.
+  render(player, data);
+  CHECK(level(data, true) == 0);
+  // The mute also holds through the lane in the next cycle, and lifting it resumes the lane.
+  for (int i = 0; i < 14; ++i) { render(player, data); CHECK(level(data, true) == 0); }
+  CHECK(player.setTrackBaseMix(0, {1, 1}));
+  render(player, data);
+  render(player, data);
+  CHECK(std::abs(level(data, true) - .25f * .2f) < .001f);
+
+  // Without lanes it matches setTrackMix. An initial mute is silent from the first sample.
+  RealtimeMusic plain(song, {.muted = {true}});
+  render(plain, data);
+  CHECK(level(data) == 0);
+  CHECK(plain.setTrackBaseMix(0, {.5f, 0}));
+  render(plain, data);
+  render(plain, data);
+  CHECK(std::abs(level(data) - .5f * centre) < .001f);
+  CHECK(!plain.setTrackBaseMix(1, {}) && !plain.setTrackBaseMix(0, {2, 0}) && !plain.setTrackBaseMix(0, {1, 2}));
+  CHECK(!plain.setTrackDelay(0, {.wet = .5f}) && !plain.setReverb({.wet = .5f}));
+
+  // The point flag uses the track setting in offline renders too.
+  auto absolute = lane;
+  absolute.gain[1] = {.4, .5f};
+  CHECK(renderMusicLoop(song, {.automation = {lane}}) == renderMusicLoop(song, {.automation = {absolute}}));
+}
+
+void liveEffects() {
+  auto song = score();
+  song.loopBeats = 1;
+  song.tracks.resize(1);
+  song.tracks[0].notes = {{0, .5, 69, 1}};
+  const synth::DelaySettings echo{.seconds = .1f, .feedback = .4f, .wet = .5f};
+  const synth::ReverbSettings room{.wet = .3f};
+  // Reserved effects sound the same as fixed ones until they change.
+  RealtimeMusic fixed(song, {.reverb = room, .delays = {echo}});
+  RealtimeMusic adjustable(song, {.reverb = room, .delays = {echo}, .adjustableEffects = true});
+  std::array<synth::StereoFrame, 4800> a, b;
+  const auto compare = [&] {
+    render(fixed, a);
+    render(adjustable, b);
+    return std::ranges::equal(a, b, [](auto x, auto y) { return x.left == y.left && x.right == y.right; });
+  };
+  for (int i = 0; i < 5; ++i) CHECK(compare());
+
+  // Turning both off live reaches the dry signal, and every setting changes the sound.
+  RealtimeMusic dry(song);
+  RealtimeMusic wet(song, {.adjustableEffects = true});
+  for (int i = 0; i < 2; ++i) { render(dry, a); render(wet, b); }
+  CHECK(std::ranges::equal(a, b, [](auto x, auto y) { return x.left == y.left; }));
+  const float steady = largestStep(a);
+  const auto change = [&](bool sent) {
+    CHECK(sent);
+    render(dry, a);
+    render(wet, b);
+    CHECK(largestStep(b) < 3 * steady);
+    return !std::ranges::equal(a, b, [](auto x, auto y) { return x.left == y.left; });
+  };
+  CHECK(change(wet.setTrackDelay(0, echo)));
+  CHECK(change(wet.setReverb(room)));
+  for (float seconds = .02f; seconds < .4f; seconds += .03f) CHECK(change(wet.setTrackDelay(0, {seconds, .4f, .5f})));
+  for (float size = .5f; size <= 2; size += .25f) CHECK(change(wet.setReverb({size, 1 + size, 500 * size, .3f})));
+  (void)change(wet.setTrackDelay(0, {}));
+  (void)change(wet.setReverb({}));
+  CHECK(!change(true));
+  CHECK(!wet.setTrackDelay(1, {}) && !wet.setTrackDelay(0, {.seconds = 3}) && !wet.setReverb({.size = 3}));
+}
+
+// Editing a held preview note matches the same edit of a playing score note.
+void liveNotePatches() {
+  auto song = score();
+  song.loopBeats = 2;
+  song.tracks.resize(1);
+  song.tracks[0] = {0, .8f, 0, {{0, 2, 60, .9f}}};
+  auto patch = song.instruments.front();
+  patch.partials[0].waveform = MusicWaveform::Saw;
+  patch.filter = {.lowPassHz = 900};
+  song.instruments = {patch};
+  RealtimeMusic reference(song);
+  LiveInstrument live;
+  const auto id = live.noteOn(patch, 60, .9f);
+  std::array<synth::StereoFrame, 4800> a, b;
+  const auto same = [&] {
+    render(reference, a);
+    forbidAllocation = true;
+    live.render(b);
+    forbidAllocation = false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+      if (std::abs(a[i].left - b[i].left) > .0001f) return false;
+    return true;
+  };
+  CHECK(same());
+  for (const float cutoff : {3000.f, 200.f, 5000.f}) {
+    patch.filter.lowPassHz = cutoff;
+    CHECK(live.setInstrument(id, patch) && reference.setInstrument(0, patch));
+    CHECK(!live.setInstrument(id, patch)); // The previous edit is still pending.
+    CHECK(same());
+  }
+  live.noteOff(id);
+  for (int i = 0; i < 3; ++i) (void)same();
+  CHECK(std::ranges::all_of(b, [](auto f) { return f.left == 0; }));
+  CHECK(!live.setInstrument(id, patch) && !live.setInstrument(0, patch) && !live.setInstrument(99, patch));
+  patch.filter.resonance = 2;
+  try {
+    (void)live.setInstrument(id, patch);
+    CHECK(false);
+  } catch (const std::invalid_argument &) {}
+}
+
 void heldNotes() {
   MusicInstrument patch{.envelope = {.01f, .02f, .5f, .03f}};
   patch.filter = {.lowPassHz = 2000};
@@ -439,6 +586,9 @@ int main() {
   previewEffects();
   parameterAutomation();
   heldNotes();
+  liveMixer();
+  liveEffects();
+  liveNotePatches();
   deviceFormats();
   deviceCallback();
 }

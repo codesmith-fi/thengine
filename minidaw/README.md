@@ -22,6 +22,12 @@ soundtrack suggests a `.minidaw.json` path for the editable project.
 
 Closing the window with unsaved changes asks for confirmation first.
 
+MiniDAW remembers the size and position of its main, mixer and instrument
+windows, and whether the mixer was open. Instrument windows reopen with the
+project they were last open in. The files `layout.ini` and `session.json` are in
+the user's data directory, `~/.local/share/thengine/MiniDAW` on Linux. Delete
+them to restore the default layout. Under Wayland the desktop places the main window.
+
 ## Edit a score
 
 - Select a clip in the arrangement to edit its source pattern. Double-click empty
@@ -57,8 +63,8 @@ Closing the window with unsaved changes asks for confirmation first.
   editor anywhere on the desktop, and back to return it. This needs a GPU and
   a desktop that lets applications position windows. Under Wayland the editor
   stays inside the main window. A starts at C3 and Q at C4. A note sounds while its key, the piano-roll click or the
-  **Audition C4** button is held, up to 16 at once. Instrument edits apply
-  from the next key press. **Velocity** controls
+  **Audition C4** button is held, up to 16 at once. Instrument edits also
+  change held notes. **Velocity** controls
   preview strength. **Load as new** assigns a preset to the selected track.
 - **Mixer** in the toolbar opens and closes the mixer window, which moves, resizes
   and leaves the main window like an instrument editor. A larger window
@@ -70,7 +76,11 @@ Closing the window with unsaved changes asks for confirmation first.
   delay and master reverb are on the right. **Play** starts live synthesis on the device clock.
   Instrument edits, undo and redo affect held and future notes on every track
   using the same instrument. A 4 ms crossfade smooths changes. Master volume
-  also updates live. Restart for arrangement, routing, mixer or effect changes.
+  also updates live, and so do track volume, pan, mute, solo, delay and the master
+  reverb. Where a pattern automates gain or pan, its lane still replaces the
+  track's setting. Restart for arrangement, automation, tempo and routing
+  changes. A track added during playback stays silent and a removed one keeps
+  sounding until then.
   The playhead can lead output by the device buffer. MiniDAW requests 512 frames
   and allows 32 voices and 128 sources. If live playback is unavailable or
   more than 32 notes start on one sample, a buffered preview requires a restart

@@ -22,10 +22,14 @@ static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 bool validGain(float gain) noexcept { return gain >= 0.0f && gain <= 1.0f; }
 
 struct MixCommand {
-  std::size_t track;
-  MusicTrackMix mix;
-  std::uint32_t ramp;
-  std::size_t incoming = kMaxTracks;
+  enum class Kind { Override, Crossfade, Base, Delay, Reverb };
+  Kind kind = Kind::Override;
+  std::size_t track = 0;
+  MusicTrackMix mix{};
+  std::uint32_t ramp = 0;
+  std::size_t incoming = 0;
+  synth::DelaySettings delay{};
+  synth::ReverbSettings reverb{};
 };
 
 struct Channel {
@@ -37,6 +41,7 @@ struct Channel {
   float pan = 0;
   bool manual = false;
   std::optional<detail::MixCurve> gainCurve, panCurve;
+  synth::EffectRamp baseGain, basePan, audible{1}; ///< Used with the mix curves.
   std::optional<detail::ParameterCurves> parameters;
   detail::VoiceModulation modulation{};
   std::optional<synth::Delay> delay;
@@ -53,6 +58,24 @@ struct Channel {
       left = targetLeft;
       right = targetRight;
     }
+  }
+
+  void setBase(MusicTrackMix mix, std::uint32_t ramp) noexcept {
+    if (gainCurve) {
+      manual = false;
+      baseGain.set(mix.gain, ramp);
+      basePan.set(mix.pan, ramp);
+      audible.set(mix.muted ? 0.f : 1.f, ramp);
+    } else {
+      set(mix, ramp);
+    }
+  }
+
+  void followCurves(std::size_t position) noexcept {
+    if (!position) gainCurve->next = panCurve->next = 0;
+    gainCurve->fallback = baseGain.advance();
+    panCurve->fallback = basePan.advance();
+    set({gainCurve->at(position) * audible.advance(), panCurve->at(position)}, 0);
   }
 
   void advance() noexcept {
@@ -147,7 +170,7 @@ struct RealtimeMusic::Impl {
     if (options.trackCapacity < 1 || options.trackCapacity > kMaxTracks ||
         score.tracks.size() > options.trackCapacity || options.instrumentCapacity > 32 ||
         score.instruments.size() > options.instrumentCapacity ||
-        options.delays.size() > score.tracks.size() || options.automation.size() > score.tracks.size() ||
+        options.delays.size() > score.tracks.size() || options.muted.size() > score.tracks.size() || options.automation.size() > score.tracks.size() ||
         options.voiceLimit < 1 || options.voiceLimit > kMaxVoices ||
         options.oscillatorLimit < 1 || options.oscillatorLimit > 128) {
       throw std::invalid_argument("Invalid real-time music capacity");
@@ -157,7 +180,10 @@ struct RealtimeMusic::Impl {
     const double secondsPerBeat = 60.0 / score.bpm;
     detail::validate(score, {}, secondsPerBeat);
     loopFrames = detail::frames(musicLoopBeats(score) * secondsPerBeat);
-    if (options.reverb.wet != 0.0f) reverb.emplace(options.reverb);
+    const auto capacity = options.adjustableEffects ? synth::EffectCapacity::Adjustable
+                                                    : synth::EffectCapacity::Fixed;
+    if (options.adjustableEffects || options.reverb.wet != 0.0f)
+      reverb.emplace(options.reverb, synth::kSampleRate, capacity);
 
     for (auto &patch : score.instruments) {
       auto prepared = std::make_unique<PreparedPatch>(std::move(patch));
@@ -168,9 +194,9 @@ struct RealtimeMusic::Impl {
     for (std::size_t trackIndex = 0; trackIndex < score.tracks.size(); ++trackIndex) {
       const auto &track = score.tracks[trackIndex];
       auto &channel = channels[trackIndex];
-      channel.set({track.gain, track.pan}, 0);
-      if (trackIndex < options.delays.size() && options.delays[trackIndex].wet != 0)
-        channel.delay.emplace(options.delays[trackIndex]);
+      const auto echo = trackIndex < options.delays.size() ? options.delays[trackIndex] : synth::DelaySettings{};
+      if (options.adjustableEffects || echo.wet != 0)
+        channel.delay.emplace(echo, synth::kSampleRate, capacity);
       if (trackIndex < options.automation.size()) {
         const auto &lane = options.automation[trackIndex];
         detail::validateAutomation(lane, musicLoopBeats(score));
@@ -181,6 +207,8 @@ struct RealtimeMusic::Impl {
           channel.panCurve.emplace(detail::MixCurve{lane.pan, track.pan, secondsPerBeat});
         }
       }
+      const bool muted = trackIndex < options.muted.size() && options.muted[trackIndex];
+      channel.setBase({track.gain, track.pan, muted}, 0);
       // Portamento can be enabled live, so retain the potential legato offsets.
       const auto offsets = detail::portamentoOffsets(track, secondsPerBeat, loopFrames);
       for (std::size_t i = 0; i < track.notes.size(); ++i) {
@@ -220,14 +248,21 @@ struct RealtimeMusic::Impl {
     while (head != tail) {
       const auto &cmd = queue[head % kQueueSize];
       auto &out = channels[cmd.track];
-      out.manual = true;
-      if (cmd.incoming == kMaxTracks) {
+      switch (cmd.kind) {
+      case MixCommand::Kind::Override:
+        out.manual = true;
         out.set(cmd.mix, cmd.ramp);
-      } else {
+        break;
+      case MixCommand::Kind::Crossfade: {
         auto &in = channels[cmd.incoming];
-        in.manual = true;
+        out.manual = in.manual = true;
         out.set({0, out.pan, true}, cmd.ramp);
         in.set({cmd.mix.gain, in.pan}, cmd.ramp);
+        break;
+      }
+      case MixCommand::Kind::Base: out.setBase(cmd.mix, cmd.ramp); break;
+      case MixCommand::Kind::Delay: out.delay->set(cmd.delay); break;
+      case MixCommand::Kind::Reverb: reverb->set(cmd.reverb); break;
       }
       ++head;
     }
@@ -315,10 +350,7 @@ struct RealtimeMusic::Impl {
     }
     const auto activeChannels = std::span(channels).first(score.tracks.size());
     for (auto &channel : activeChannels) {
-      if (!channel.manual && channel.gainCurve) {
-        if (!position) channel.gainCurve->next = channel.panCurve->next = 0;
-        channel.set({channel.gainCurve->at(position), channel.panCurve->at(position)}, 0);
-      }
+      if (!channel.manual && channel.gainCurve) channel.followCurves(position);
       if (channel.parameters) {
         if (!position) channel.parameters->rewind();
         channel.modulation = channel.parameters->at(position);
@@ -383,14 +415,33 @@ std::uint32_t RealtimeMusic::frame() const noexcept {
 
 bool RealtimeMusic::setTrackMix(std::size_t track, MusicTrackMix mix, std::uint32_t rampFrames) noexcept {
   return track < impl_->score.tracks.size() && validGain(mix.gain) &&
-         mix.pan >= -1.0f && mix.pan <= 1.0f && impl_->enqueue({track, mix, rampFrames});
+         mix.pan >= -1.0f && mix.pan <= 1.0f &&
+         impl_->enqueue({.track = track, .mix = mix, .ramp = rampFrames});
+}
+
+bool RealtimeMusic::setTrackBaseMix(std::size_t track, MusicTrackMix mix, std::uint32_t rampFrames) noexcept {
+  return track < impl_->score.tracks.size() && validGain(mix.gain) &&
+         mix.pan >= -1.0f && mix.pan <= 1.0f &&
+         impl_->enqueue({.kind = MixCommand::Kind::Base, .track = track, .mix = mix, .ramp = rampFrames});
+}
+
+bool RealtimeMusic::setTrackDelay(std::size_t track, synth::DelaySettings settings) noexcept {
+  return impl_->options.adjustableEffects && track < impl_->score.tracks.size() &&
+         synth::Delay::valid(settings) &&
+         impl_->enqueue({.kind = MixCommand::Kind::Delay, .track = track, .delay = settings});
+}
+
+bool RealtimeMusic::setReverb(synth::ReverbSettings settings) noexcept {
+  return impl_->options.adjustableEffects && synth::Reverb::valid(settings) &&
+         impl_->enqueue({.kind = MixCommand::Kind::Reverb, .reverb = settings});
 }
 
 bool RealtimeMusic::crossfade(std::size_t outgoing, std::size_t incoming, float incomingGain,
                              std::uint32_t rampFrames) noexcept {
   const auto count = impl_->score.tracks.size();
   return outgoing != incoming && outgoing < count && incoming < count && validGain(incomingGain) &&
-         impl_->enqueue({outgoing, {incomingGain}, rampFrames, incoming});
+         impl_->enqueue({.kind = MixCommand::Kind::Crossfade, .track = outgoing, .mix = {incomingGain},
+                          .ramp = rampFrames, .incoming = incoming});
 }
 
 RealtimeMusicStats RealtimeMusic::stats() const noexcept {
@@ -400,13 +451,18 @@ RealtimeMusicStats RealtimeMusic::stats() const noexcept {
 struct LiveInstrument::Impl {
   static constexpr std::size_t kNotes = 16;
   enum class State { Free, Pending, Playing };
+  // The producer owns `next` when idle and the consumer otherwise.
+  enum class Change { Idle, Queued, Fading };
   // The producer owns a free slot and the consumer owns it otherwise. The state hands it over.
   struct Slot {
     std::atomic<State> state{State::Free};
     std::atomic<bool> released{false};
-    std::optional<PreparedPatch> patch;
-    detail::MusicVoice voice;
+    std::atomic<Change> change{Change::Idle};
+    std::unique_ptr<PreparedPatch> patch, next; ///< While fading, `next` holds the outgoing patch.
+    detail::MusicVoice voice, outgoing;
+    std::uint32_t fading = 0;
     MusicNote note;
+    float glide = 0;
     std::uint32_t id = 0;
   };
   std::array<Slot, kNotes> slots{};
@@ -416,21 +472,33 @@ struct LiveInstrument::Impl {
   void startPending() noexcept {
     for (auto &slot : slots) {
       if (slot.state.load(std::memory_order_acquire) != State::Pending) continue;
-      const auto &patch = *slot.patch;
-      float glide = 0;
-      if (patch.instrument.portamento.enabled) {
-        // Legato from the most recent note that is still held.
-        const Slot *previous = nullptr;
-        for (const auto &other : slots) {
-          if (other.state.load(std::memory_order_relaxed) == State::Playing && !other.voice.released() &&
-              (!previous || other.id > previous->id)) previous = &other;
-        }
-        if (previous) glide = 100.0f * (previous->note.pitch - slot.note.pitch);
+      // Legato from the most recent note that is still held. Portamento can be enabled later.
+      const Slot *previous = nullptr;
+      for (const auto &other : slots) {
+        if (other.state.load(std::memory_order_relaxed) == State::Playing && !other.voice.released() &&
+            (!previous || other.id > previous->id)) previous = &other;
       }
-      slot.voice.start(slot.note, patch.instrument, patch.filter, patch.stepper,
-                       std::numeric_limits<std::size_t>::max() / 2, clock, glide, 0, patch.filtered);
+      slot.glide = previous ? 100.0f * (previous->note.pitch - slot.note.pitch) : 0.f;
+      slot.fading = 0;
+      start(slot, std::numeric_limits<std::size_t>::max() / 2);
       slot.state.store(State::Playing, std::memory_order_relaxed);
     }
+  }
+
+  void start(Slot &slot, std::size_t gate) noexcept {
+    const auto &patch = *slot.patch;
+    slot.voice.start(slot.note, patch.instrument, patch.filter, patch.stepper, gate, clock,
+                     patch.instrument.portamento.enabled ? slot.glide : 0.f, 0, patch.filtered);
+  }
+
+  void applyChange(Slot &slot) noexcept {
+    if (slot.change.load(std::memory_order_acquire) != Change::Queued) return;
+    slot.patch.swap(slot.next);
+    slot.outgoing = slot.voice;
+    start(slot, slot.outgoing.gate());
+    slot.voice.resume(slot.outgoing, clock);
+    slot.fading = kFadeFrames;
+    slot.change.store(Change::Fading, std::memory_order_relaxed);
   }
 };
 
@@ -442,7 +510,9 @@ std::uint32_t LiveInstrument::noteOn(const MusicInstrument &instrument, int pitc
   if (pitch < 0 || pitch > 127 || !validGain(velocity)) return 0;
   for (auto &slot : impl_->slots) {
     if (slot.state.load(std::memory_order_acquire) != Impl::State::Free) continue;
-    slot.patch.emplace(instrument);
+    slot.patch = std::make_unique<PreparedPatch>(instrument);
+    // The previous note may have ended before its last change was applied.
+    slot.change.store(Impl::Change::Idle, std::memory_order_relaxed);
     slot.note = {0, 0, pitch, velocity};
     slot.id = ++impl_->lastId;
     slot.released.store(false, std::memory_order_relaxed);
@@ -450,6 +520,19 @@ std::uint32_t LiveInstrument::noteOn(const MusicInstrument &instrument, int pitc
     return slot.id;
   }
   return 0;
+}
+
+bool LiveInstrument::setInstrument(std::uint32_t id, const MusicInstrument &instrument) {
+  detail::validateInstrument(instrument);
+  for (auto &slot : impl_->slots) {
+    if (id == 0 || slot.id != id) continue;
+    if (slot.state.load(std::memory_order_acquire) == Impl::State::Free ||
+        slot.change.load(std::memory_order_acquire) != Impl::Change::Idle) return false;
+    slot.next = std::make_unique<PreparedPatch>(instrument);
+    slot.change.store(Impl::Change::Queued, std::memory_order_release);
+    return true;
+  }
+  return false;
 }
 
 void LiveInstrument::noteOff(std::uint32_t id) noexcept {
@@ -468,14 +551,21 @@ void LiveInstrument::render(std::span<synth::StereoFrame> output) noexcept {
   synth::constantPowerGains(0, left, right);
   for (auto &slot : impl_->slots) {
     if (slot.state.load(std::memory_order_relaxed) != Impl::State::Playing) continue;
+    if (!output.empty()) impl_->applyChange(slot);
     if (slot.released.load(std::memory_order_acquire)) slot.voice.release();
     for (auto &frame : output) {
-      if (!slot.voice.active()) break;
-      const float sample = slot.voice.next() * 0.8f;
+      if (!slot.voice.active() && slot.fading == 0) break;
+      float sample = slot.voice.active() ? slot.voice.next() * 0.8f : 0.f;
+      if (slot.fading > 0) {
+        const float old = slot.outgoing.active() ? slot.outgoing.next() * 0.8f : 0.f;
+        sample = std::lerp(sample, old, static_cast<float>(slot.fading) / kFadeFrames);
+        if (--slot.fading == 0) slot.change.store(Impl::Change::Idle, std::memory_order_release);
+      }
       frame.left += sample * left;
       frame.right += sample * right;
     }
-    if (!slot.voice.active()) slot.state.store(Impl::State::Free, std::memory_order_release);
+    if (!slot.voice.active() && slot.fading == 0)
+      slot.state.store(Impl::State::Free, std::memory_order_release);
   }
   for (auto &frame : output) {
     frame.left = std::clamp(frame.left, -1.0f, 1.0f);

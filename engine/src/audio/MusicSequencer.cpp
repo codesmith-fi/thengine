@@ -447,11 +447,14 @@ VoiceModulation ParameterCurves::at(std::size_t frame) noexcept {
 float MixCurve::at(std::size_t frame) noexcept {
   while (next < points.size() && frames(points[next].beat * secondsPerBeat) <= frame) ++next;
   if (next == 0) return fallback;
+  const auto level = [this](const MusicMixPoint &point) {
+    return point.useTrackSetting ? fallback : point.value;
+  };
   const auto &last = points[next - 1];
-  if (!last.linearToNext || next == points.size()) return last.value;
+  if (!last.linearToNext || next == points.size()) return level(last);
   const auto start = frames(last.beat * secondsPerBeat);
   const auto end = frames(points[next].beat * secondsPerBeat);
-  return std::lerp(last.value, points[next].value, static_cast<float>(frame - start) / (end - start));
+  return std::lerp(level(last), level(points[next]), static_cast<float>(frame - start) / (end - start));
 }
 
 // Automation applies to the mixed dry track, including any wrapped releases.

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "thengine/audio/MusicSequencer.h"
+#include "thengine/audio/RealtimeMusic.h"
 #include "thengine/nlohmann/json.hpp"
 
 #include <filesystem>
@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace minidaw {
 
@@ -30,6 +31,35 @@ struct AutomationTarget {
 [[nodiscard]] std::span<const AutomationTarget> automationTargets();
 /// Null for a target this version does not know. Its lane stays in the project unchanged.
 [[nodiscard]] const AutomationTarget* findAutomationTarget(std::string_view id);
+
+/// What the mixer makes audible for one track, with solo resolved into mute.
+struct TrackMixer {
+    thengine::audio::MusicTrackMix mix;
+    thengine::audio::synth::DelaySettings delay;
+};
+struct MixerSettings {
+    std::vector<TrackMixer> tracks;
+    thengine::audio::synth::ReverbSettings reverb;
+};
+[[nodiscard]] MixerSettings decodeMixer(const Json& project);
+
+/** Finds the tracks of a playing score in the project while tracks are added and
+ * removed. A track that undo brings back is found again.
+ */
+class TrackMap {
+public:
+    TrackMap() = default;
+    explicit TrackMap(const Json& tracks);
+    /// Call after every edit that changes the number of tracks.
+    void follow(const Json& tracks);
+    /// Current index of each playing track, or empty while it is removed.
+    [[nodiscard]] const std::vector<std::optional<std::size_t>>& current() const { return current_; }
+
+private:
+    Json tracks_ = Json::array();
+    std::vector<std::optional<std::size_t>> current_;
+    std::vector<Json> removed_;
+};
 
 Json newProject();
 Json importSoundtrack(Json source);

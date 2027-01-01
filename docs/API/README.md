@@ -146,7 +146,9 @@ Start here if you are integrating the engine or working as a coding agent. All p
 - [`ui/UIWindow.h`](../../engine/include/thengine/ui/UIWindow.h)
 
 [Optional ImGui desktop window](../../engine/include/thengine/ui/ImGuiWindow.h)
-is available from `thengine::imgui` when MiniDAW is enabled. See the [editor build guide](../../minidaw/README.md).
+is available from `thengine::imgui` when MiniDAW is enabled. Set
+`ImGuiWindowOptions::layoutFile`, for example in `userSettingsDirectory`, to keep
+window positions and sizes between runs. See the [editor build guide](../../minidaw/README.md).
 
 ### Audio
 [Usage guide](AudioNetworking.md)

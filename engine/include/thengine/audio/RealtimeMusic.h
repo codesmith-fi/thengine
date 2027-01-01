@@ -18,6 +18,9 @@ struct RealtimeMusicOptions {
   std::vector<synth::DelaySettings> delays{}; ///< Optional delay by track index.
   std::vector<MusicTrackAutomation> automation{}; ///< Optional mix and parameter curves by track index.
   bool deriveNoiseSeed = true; ///< False uses the original offline noise sequence.
+  std::vector<bool> muted{}; ///< Optional initial mute by track index. See setTrackBaseMix.
+  /// Reserve a delay for every track and the reverb, so setTrackDelay and setReverb work.
+  bool adjustableEffects = false;
 };
 
 struct MusicTrackMix {
@@ -56,6 +59,16 @@ public:
   /// False for invalid arguments or a full queue. Ramp length is in 48 kHz frames.
   /// A later update starts from the channel's current gain, including during a ramp.
   bool setTrackMix(std::size_t track, MusicTrackMix mix, std::uint32_t rampFrames = 480) noexcept;
+
+  /// Change the track's own gain, pan and mute, and keep its automation. Gain and pan
+  /// lanes replace those settings where they apply, and mute silences the track
+  /// regardless. Ends an override from setTrackMix. Otherwise like setTrackMix.
+  bool setTrackBaseMix(std::size_t track, MusicTrackMix mix, std::uint32_t rampFrames = 480) noexcept;
+
+  /// Need `adjustableEffects`. Existing echoes and tails continue through the change.
+  /// False without that option, for invalid settings or a full queue.
+  bool setTrackDelay(std::size_t track, synth::DelaySettings settings) noexcept;
+  bool setReverb(synth::ReverbSettings settings) noexcept;
 
   /// Submit both track changes together. Pan is preserved, incoming gain is explicit.
   bool crossfade(std::size_t outgoing, std::size_t incoming, float incomingGain,

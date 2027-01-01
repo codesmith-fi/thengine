@@ -11,13 +11,18 @@ namespace minidaw {
 class Playback {
 public:
     bool initialize();
-    void play(Score score, bool loop, const Json& instruments);
-    void syncInstruments(const Json& instruments);
+    void play(const Json& project, bool loop);
+    /// Make instrument and mixer edits audible in live playback. Call every frame.
+    void sync(const Json& project);
     [[nodiscard]] bool live() const { return live_; }
     void stop();
     void update();
     /// Returns an ID for noteOff, or zero when nothing started.
     std::uint32_t noteOn(const thengine::audio::MusicInstrument& patch, int pitch, float velocity);
+    /// False when the edit should be tried again on a later frame.
+    bool setNoteInstrument(std::uint32_t id, const thengine::audio::MusicInstrument& patch) {
+        return audio_.setLiveNoteInstrument(id, patch);
+    }
     void noteOff(std::uint32_t id) { audio_.stopLiveNote(id); }
     void setVolume(int volume);
     [[nodiscard]] double beat() const;
@@ -26,6 +31,8 @@ public:
     std::string takeError();
 
 private:
+    void syncInstruments(const Json& instruments);
+    void syncMixer(const Json& project);
     struct Rendered {
         std::vector<std::int16_t> pcm;
         double bpm;
@@ -34,6 +41,8 @@ private:
     thengine::audio::AudioManager audio_;
     std::future<Rendered> scoreJob_;
     Json submitted_;
+    TrackMap tracks_;
+    MixerSettings mixer_;
     bool live_ = false;
     bool playing_ = false;
     bool rendering_ = false;

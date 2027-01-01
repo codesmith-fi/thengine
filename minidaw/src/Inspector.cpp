@@ -341,7 +341,6 @@ void sources(Json& patch, Json& scratch, const Changed& changed) {
 void Editor::openInstrument() {
     auto& window = windows_[activeInstrument_];
     window.focus = true;
-    window.title = "THENGINE    /    " + activeInstrument_;
 }
 
 void Editor::instrumentBar() {
@@ -403,6 +402,7 @@ void Editor::inspector() {
         ImGui::PushStyleColor(ImGuiCol_SliderGrab, {.29f, .78f, .69f, 1});
         ImGui::PushStyleColor(ImGuiCol_CheckMark, {.39f, .92f, .8f, 1});
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7);
+        if (window.title.empty()) window.title = "THENGINE    /    " + id;
         if (ImGui::Begin(window.title.c_str(), &open, ImGuiWindowFlags_HorizontalScrollbar)) {
             bool preview = previewInstrument_ == id;
             if (ImGui::Checkbox("Keyboard preview", &preview)) previewInstrument_ = preview ? id : "";

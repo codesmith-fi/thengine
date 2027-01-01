@@ -178,7 +178,7 @@ synth::ReverbSettings reverb(const Json& json) {
 using Lane = std::map<double, MusicMixPoint>;
 
 void compileLane(Lane& points, const Json& lane, double start, double length,
-                 float base, float minValue, float maxValue) {
+                 float base, float minValue, float maxValue, bool mixer) {
     double previous = -1;
     const auto& keys = lane.at("points");
     if (keys.empty()) return;
@@ -192,7 +192,8 @@ void compileLane(Lane& points, const Json& lane, double start, double length,
         points[start + offset] = {start + offset, value, key.at(2).get<bool>()};
     }
     points.at(start + previous).linearToNext = false;
-    points[start + length] = {start + length, base, false};
+    // The mixer can move during playback, so a mixer lane refers to its current setting.
+    points[start + length] = {start + length, base, false, mixer};
 }
 
 void copyLane(const Lane& source, std::vector<MusicMixPoint>& target) {
@@ -202,6 +203,24 @@ void copyLane(const Lane& source, std::vector<MusicMixPoint>& target) {
 AutomationTarget soundTarget(const char* id, const char* label, const char* format, MusicParameter parameter) {
     const auto range = musicParameterRange(parameter);
     return {id, label, format, range.minimum, range.maximum, parameter};
+}
+
+float trackGain(const Json& track) { return static_cast<float>(number(track.at("gain"), "track gain", 0, 1)); }
+float trackPan(const Json& track) { return static_cast<float>(number(track.at("pan"), "track pan", -1, 1)); }
+
+bool anySolo(const Json& tracks) {
+    return std::ranges::any_of(tracks, [](const Json& t) { return t.value("solo", false); });
+}
+bool silenced(const Json& track, bool solo) {
+    return track.value("mute", false) || (solo && !track.value("solo", false));
+}
+
+synth::DelaySettings trackDelay(const Json& track) {
+    const auto echo = track.find("delay");
+    if (echo == track.end()) return {};
+    return {.seconds = setting(*echo, "delay", "seconds", .005, 2, .35f),
+            .feedback = setting(*echo, "delay", "feedback", 0, .8, .25f),
+            .wet = setting(*echo, "delay", "wet", 0, 1)};
 }
 
 } // namespace
@@ -265,15 +284,15 @@ Score compileScore(const Json& project, bool audition) {
     if (!patterns.is_object()) reject("patterns", "expected named patterns");
     const auto& tracks = project.at("tracks");
     if (!tracks.is_array() || tracks.size() > 32) reject("tracks", "expected up to 32 tracks");
-    const bool solo = audition && std::ranges::any_of(tracks, [](const Json& t) { return t.value("solo", false); });
+    const bool solo = audition && anySolo(tracks);
     std::size_t noteCount = 0;
     for (const auto& track : tracks) {
         const auto id = std::ranges::find(instrumentIds, track.at("instrument").get<std::string>());
         if (id == instrumentIds.end()) reject("track", "unknown instrument");
         MusicTrack typed;
         typed.instrument = static_cast<std::size_t>(id - instrumentIds.begin());
-        typed.gain = static_cast<float>(number(track.at("gain"), "track gain", 0, 1));
-        typed.pan = static_cast<float>(number(track.at("pan"), "track pan", -1, 1));
+        typed.gain = trackGain(track);
+        typed.pan = trackPan(track);
         const auto& clips = track.at("clips");
         if (!clips.is_array() || clips.size() > 4096) reject("clips", "expected up to 4096 clips per track");
         std::vector<std::pair<double, const Json*>> ordered;
@@ -297,7 +316,7 @@ Score compileScore(const Json& project, bool audition) {
             }
             ordered.emplace_back(start, &pattern);
         }
-        const bool muted = audition && (track.value("mute", false) || (solo && !track.value("solo", false)));
+        const bool muted = audition && silenced(track, solo);
         if (muted) typed.gain = 0;
         auto& automation = result.effects.automation.emplace_back();
         std::ranges::sort(ordered, {}, &std::pair<double, const Json*>::first);
@@ -320,7 +339,8 @@ Score compileScore(const Json& project, bool audition) {
                 const float base = target->parameter ? musicParameterRange(*target->parameter).neutral
                     : std::string_view(target->id) == "pan" ? typed.pan : typed.gain;
                 if (!muted)
-                    compileLane(output.points, lane, start, length, base, target->minimum, target->maximum);
+                    compileLane(output.points, lane, start, length, base, target->minimum, target->maximum,
+                                !target->parameter);
             }
         }
         for (const auto& [target, lane] : compiled) {
@@ -333,15 +353,58 @@ Score compileScore(const Json& project, bool audition) {
                 copyLane(lane.points, std::string_view(target->id) == "pan" ? automation.pan : automation.gain);
             }
         }
-        auto& delay = result.effects.delays.emplace_back();
-        if (const auto echo = track.find("delay"); echo != track.end()) {
-            delay = {.seconds = setting(*echo, "delay", "seconds", .005, 2, .35f),
-                     .feedback = setting(*echo, "delay", "feedback", 0, .8, .25f),
-                     .wet = setting(*echo, "delay", "wet", 0, 1)};
-        }
+        result.effects.delays.push_back(trackDelay(track));
         song.tracks.push_back(std::move(typed));
     }
     return result;
+}
+
+MixerSettings decodeMixer(const Json& project) {
+    MixerSettings result;
+    const auto& tracks = project.at("tracks");
+    const bool solo = anySolo(tracks);
+    for (const auto& track : tracks)
+        result.tracks.push_back({{trackGain(track), trackPan(track), silenced(track, solo)}, trackDelay(track)});
+    if (const auto room = project.find("reverb"); room != project.end()) result.reverb = reverb(*room);
+    return result;
+}
+
+TrackMap::TrackMap(const Json& tracks) : tracks_(tracks), removed_(tracks.size()) {
+    for (std::size_t i = 0; i < tracks.size(); ++i) current_.emplace_back(i);
+}
+
+void TrackMap::follow(const Json& tracks) {
+    if (tracks == tracks_) return;
+    const auto firstDifference = [&] {
+        std::size_t i = 0;
+        while (i < tracks.size() && i < tracks_.size() && tracks.at(i) == tracks_.at(i)) ++i;
+        return i;
+    };
+    while (tracks_.size() > tracks.size()) {
+        const auto gone = firstDifference();
+        for (std::size_t i = 0; i < current_.size(); ++i) {
+            auto& index = current_[i];
+            if (index == gone) {
+                removed_[i] = tracks_.at(gone);
+                index.reset();
+            } else if (index && *index > gone) {
+                --*index;
+            }
+        }
+        tracks_.erase(gone);
+    }
+    while (tracks_.size() < tracks.size()) {
+        const auto added = firstDifference();
+        for (auto& index : current_)
+            if (index && *index >= added) ++*index;
+        for (std::size_t i = 0; i < current_.size(); ++i) {
+            if (current_[i] || removed_[i] != tracks.at(added)) continue;
+            current_[i] = added;
+            break;
+        }
+        tracks_.insert(tracks_.begin() + static_cast<std::ptrdiff_t>(added), tracks.at(added));
+    }
+    tracks_ = tracks;
 }
 
 } // namespace minidaw
