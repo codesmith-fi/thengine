@@ -14,6 +14,7 @@ int main(int argc, char** argv) {
             if (command == "--ui-smoke") {
                 smoke = true;
                 if (argc == 3) editor.open(argv[2]);
+                editor.openInstrument();
             }
             else if (command == "--help") {
                 std::cout << "Usage: thengine_minidaw [project.json | soundtrack.json | --ui-smoke]\n";

@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "InstrumentControls.h"
 
 #include "imgui.h"
 #include "misc/cpp/imgui_stdlib.h"
@@ -8,8 +9,6 @@
 
 namespace minidaw {
 namespace {
-
-using Changed = std::function<void()>;
 
 void slider(Json& object, const char* field, const char* label, float fallback, float low, float high,
             const Changed& changed, const char* format = "%.3f") {
@@ -22,26 +21,22 @@ void slider(Json& object, const char* field, const char* label, float fallback, 
 
 void flag(Json& object, const char* field, const char* label, bool fallback, const Changed& changed) {
     bool value = object.value(field, fallback);
-    if (ImGui::Checkbox(label, &value)) { changed(); object[field] = value; }
+    if (ImGui::Checkbox(label, &value)) {
+        changed();
+        object[field] = value;
+    }
 }
 
-Json defaultEnvelope() {
-    return {{"attack", .01}, {"decay", .05}, {"sustain", .7}, {"release", .1}};
-}
-
-void envelope(Json& value, const Changed& changed) {
-    slider(value, "delay", "Delay (s)", 0, 0, 10, changed);
-    slider(value, "attack", "Attack (s)", .01f, .001f, 10, changed);
-    slider(value, "decay", "Decay (s)", .05f, 0, 10, changed);
-    slider(value, "sustain", "Sustain", .7f, 0, 1, changed);
-    slider(value, "release", "Release (s)", .1f, .001f, 10, changed);
-}
+Json defaultEnvelope() { return {{"attack", .01}, {"decay", .05}, {"sustain", .7}, {"release", .1}}; }
 
 void wave(Json& object, const Changed& changed) {
     const auto selection = object.value("waveform", std::string("sine"));
     if (ImGui::BeginCombo("Wave", selection.c_str())) {
         for (const auto* name : {"sine", "triangle", "saw", "pulse", "noise"}) {
-            if (ImGui::Selectable(name, selection == name)) { changed(); object["waveform"] = name; }
+            if (ImGui::Selectable(name, selection == name)) {
+                changed();
+                object["waveform"] = name;
+            }
         }
         ImGui::EndCombo();
     }
@@ -49,15 +44,51 @@ void wave(Json& object, const Changed& changed) {
 }
 
 void source(Json& object, const Changed& changed, bool osc) {
-    wave(object, changed);
+    waveCards(object, changed);
+    ImGui::SetNextItemWidth(105);
     slider(object, "gain", "Level", 1, 0, 1, changed);
-    if (object.value("waveform", std::string("sine")) == "noise") return;
-    slider(object, "ratio", "Frequency ratio", 1, .1f, 16, changed);
+    const auto& shape = object.at("waveform");
+    if (shape != "noise") {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(106);
+        slider(object, "ratio", "Ratio", 1, .1f, 16, changed);
+        if (osc) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(90);
+            slider(object, "detuneCents", "Cents", 0, -100, 100, changed, "%.1f");
+        }
+    }
+    if (shape == "pulse") {
+        ImGui::SetNextItemWidth(130);
+        slider(object, "pulseWidth", "Width", .5f, .01f, .99f, changed);
+        if (osc) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(130);
+            slider(object, "pwmHz", "PWM Hz", 2, .01f, 30, changed);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(130);
+            slider(object, "pwmDepth", "PWM depth", 0, 0, .49f, changed);
+        }
+    }
     if (!osc) return;
-    slider(object, "detuneCents", "Detune (cents)", 0, -100, 100, changed);
+    for (const auto& names : {std::array{"enabled", "Filter"}, std::array{"resonance", "Res"},
+                              std::array{"keyTrack", "Key"}, std::array{"lfo", "LFO"},
+                              std::array{"velocityCutoff", "Vel > Hz"}, std::array{"velocityResonance", "Vel > Res"}}) {
+        bool on = !object.contains("filterRouting") || object.at("filterRouting").value(names[0], true);
+        if (ImGui::Checkbox(names[1], &on)) {
+            changed();
+            object["filterRouting"][names[0]] = on;
+        }
+        ImGui::SameLine();
+    }
+    if (shape == "noise") {
+        ImGui::NewLine();
+        return;
+    }
     if (!object.contains("vibrato")) {
         if (ImGui::SmallButton("Add Vibrato")) {
-            changed(); object["vibrato"] = {{"waveform", "sine"}, {"rateHz", 5}, {"depthCents", 10}};
+            changed();
+            object["vibrato"] = {{"waveform", "sine"}, {"rateHz", 5}, {"depthCents", 10}};
         }
     } else {
         ImGui::PushID("vibrato");
@@ -66,57 +97,107 @@ void source(Json& object, const Changed& changed, bool osc) {
             wave(vibrato, changed);
             slider(vibrato, "rateHz", "Rate (Hz)", 5, .01f, 30, changed);
             slider(vibrato, "depthCents", "Depth (cents)", 0, 0, 200, changed);
-            if (ImGui::SmallButton("Remove Vibrato")) { changed(); object.erase("vibrato"); }
+            if (ImGui::SmallButton("Remove Vibrato")) {
+                changed();
+                object.erase("vibrato");
+            }
             ImGui::TreePop();
         }
         ImGui::PopID();
     }
 }
 
-void optionalEnvelope(Json& patch, const char* field, const char* label, const Changed& changed) {
-    ImGui::PushID(field);
-    if (!patch.contains(field)) {
-        if (ImGui::SmallButton(label)) { changed(); patch[field] = defaultEnvelope(); }
-    } else if (ImGui::TreeNode(label)) {
-        envelope(patch.at(field), changed);
-        if (ImGui::SmallButton("Remove Envelope")) { changed(); patch.erase(field); }
-        ImGui::TreePop();
+void envelopes(Json& patch, int& target, const Changed& changed) {
+    const bool hasB = patch.contains("oscillators") && patch.at("oscillators").contains("b");
+    if (!hasB && target == 1) target = 0;
+    ImGui::TextColored({.36f, .89f, .78f, 1}, "04   DADSR");
+    ImGui::SameLine();
+    ImGui::RadioButton(hasB ? "Osc A" : "Amplitude", &target, 0);
+    if (hasB) {
+        ImGui::SameLine();
+        ImGui::RadioButton("Osc B", &target, 1);
     }
+    ImGui::SameLine();
+    ImGui::RadioButton("Filter", &target, 2);
+    auto& main = patch.at("envelope");
+    auto& parent = target == 1 ? patch.at("oscillators") : patch;
+    const char* field = target == 1 ? "bEnvelope" : "filterEnvelope";
+    bool linked = target != 0 && !parent.contains(field);
+    ImGui::SameLine();
+    if (target != 0) {
+        if (ImGui::Checkbox("Follow amplitude", &linked)) {
+            changed();
+            if (linked)
+                parent.erase(field);
+            else
+                parent[field] = main;
+        }
+        ImGui::SameLine();
+    }
+    ImGui::TextDisabled(linked ? "Unlink to edit independently"
+                               : "Drag points or knobs   /   Shift for fine adjustment");
+    ImGui::PushID(target);
+    ImGui::BeginDisabled(linked);
+    amplitude(target == 0 || linked ? main : parent.at(field), changed);
+    ImGui::EndDisabled();
     ImGui::PopID();
 }
 
-void filters(Json& patch, const Changed& changed) {
-    if (!patch.contains("filter")) {
-        if (ImGui::Button("Add Filter")) { changed(); patch["filter"] = {{"lowPassHz", 5000}}; }
-        return;
-    }
-    auto& filter = patch.at("filter");
-    for (const auto& names : {std::array{"highPassHz", "highPassPeakHz", "High-pass"},
+void filters(Json& patch, Json& defaults, const Changed& changed) {
+    auto& filter = patch.contains("filter") ? patch.at("filter") : defaults;
+    filterGraph(filter);
+    for (const auto& names : {std::array{"bandPassHz", "bandPassPeakHz", "Band-pass"},
+                              std::array{"highPassHz", "highPassPeakHz", "High-pass"},
                               std::array{"lowPassHz", "lowPassPeakHz", "Low-pass"}}) {
         ImGui::PushID(names[0]);
         float cutoff = filter.value(names[0], 0.0f);
         bool enabled = cutoff > 0;
         if (ImGui::Checkbox(names[2], &enabled)) {
-            changed(); filter[names[0]] = enabled ? 1500 : 0;
+            changed();
+            filter[names[0]] = enabled ? 1500 : 0;
             if (!enabled) filter.erase(names[1]);
         }
         if (enabled) {
+            ImGui::SameLine(105);
+            ImGui::SetNextItemWidth(100);
             slider(filter, names[0], "Base (Hz)", 1500, 20, 20000, changed, "%.0f");
+            ImGui::SameLine();
             bool sweep = filter.value(names[1], 0.0f) > 0;
             if (ImGui::Checkbox("Sweep", &sweep)) {
                 changed();
-                if (sweep) filter[names[1]] = filter.value(names[0], 1500.0f);
-                else filter.erase(names[1]);
+                if (sweep)
+                    filter[names[1]] = filter.value(names[0], 1500.0f);
+                else
+                    filter.erase(names[1]);
             }
-            if (sweep) slider(filter, names[1], "Peak (Hz)", 2500, 20, 20000, changed, "%.0f");
+            if (sweep) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(90);
+                slider(filter, names[1], "Peak Hz", 2500, 20, 20000, changed, "%.0f");
+            }
         }
         ImGui::PopID();
     }
-    optionalEnvelope(patch, "filterEnvelope", "Filter Envelope", changed);
+    ImGui::PushItemWidth(124);
+    slider(filter, "resonance", "Resonance", 0, 0, 1, changed);
+    ImGui::SameLine(250);
+    slider(filter, "keyTrack", "Key track", 0, -1, 1, changed);
+    slider(filter, "velocityOctaves", "Vel > Oct", 0, -4, 4, changed);
+    ImGui::SameLine(250);
+    slider(filter, "velocityResonance", "Vel > Res", 0, -1, 1, changed);
+    slider(filter, "lfoHz", "LFO Hz", 2, .01f, 30, changed);
+    ImGui::SameLine(250);
+    slider(filter, "lfoOctaves", "LFO octaves", 0, 0, 4, changed);
+    ImGui::PopItemWidth();
+    if (!defaults.empty()) {
+        patch["filter"] = std::move(defaults);
+        defaults = Json::object();
+    }
 }
 
 void pitchSteps(Json& patch, const Changed& changed) {
     if (!patch.contains("pitchSequencer")) {
+        ImGui::TextDisabled("Semitone offsets per step");
         if (ImGui::Button("Add Pitch Steps")) {
             changed();
             patch["pitchSequencer"] = {{"enabled", true}, {"rateHz", 8}, {"steps", Json::array({0, 4, 7})}};
@@ -126,12 +207,16 @@ void pitchSteps(Json& patch, const Changed& changed) {
     auto& pitch = patch.at("pitchSequencer");
     flag(pitch, "enabled", "Enabled", false, changed);
     bool loop = pitch.value("loop", true);
+    ImGui::SameLine();
     if (ImGui::Checkbox("Repeat", &loop)) {
         changed();
         pitch["loop"] = loop;
         if (!loop) pitch["pingPong"] = false;
     }
-    if (loop) flag(pitch, "pingPong", "Ping-pong", false, changed);
+    if (loop) {
+        ImGui::SameLine();
+        flag(pitch, "pingPong", "Ping-pong", false, changed);
+    }
     flag(pitch, "keySync", "Restart with note", true, changed);
     slider(pitch, "rateHz", "Steps per second", 50, .125f, 1000, changed);
     if (!pitch.contains("steps")) return;
@@ -139,133 +224,255 @@ void pitchSteps(Json& patch, const Changed& changed) {
     for (std::size_t n = 0; n < offsets.size(); ++n) {
         ImGui::PushID(static_cast<int>(n));
         int offset = offsets.at(n).get<int>();
-        if (ImGui::DragInt("Semitones", &offset, .15f, -48, 48)) {
-            changed(); offsets.at(n) = std::clamp(offset, -48, 48);
+        if (n % 6) ImGui::SameLine();
+        ImGui::SetNextItemWidth(40);
+        if (ImGui::DragInt("##Semitones", &offset, .15f, -48, 48)) {
+            changed();
+            offsets.at(n) = std::clamp(offset, -48, 48);
         }
+        ImGui::SetItemTooltip("Step %d (semitones)", static_cast<int>(n + 1));
         ImGui::PopID();
     }
-    if (offsets.size() < 32 && ImGui::SmallButton("+ Step")) { changed(); offsets.push_back(0); }
-    ImGui::SameLine();
-    if (offsets.size() > 1 && ImGui::SmallButton("Remove Last")) { changed(); offsets.erase(offsets.end() - 1); }
+    if (offsets.size() < 32 && ImGui::SmallButton("+ Step")) {
+        changed();
+        offsets.push_back(0);
+    }
+    if (offsets.size() < 32) ImGui::SameLine();
+    if (offsets.size() > 1 && ImGui::SmallButton("Remove Last")) {
+        changed();
+        offsets.erase(offsets.end() - 1);
+    }
+}
+
+void sources(Json& patch, Json& scratch, const Changed& changed) {
+    bool dual = patch.contains("oscillators");
+    if (ImGui::Checkbox("Dual oscillators", &dual)) {
+        changed();
+        if (dual) {
+            patch.erase("partials");
+            patch["oscillators"] = {{"a", {{"waveform", "sine"}, {"gain", .6}}},
+                                    {"b", {{"waveform", "triangle"}, {"gain", .3}, {"ratio", 2}}}};
+        } else {
+            patch.erase("oscillators");
+            patch["partials"] = Json::array({Json::array({1, .6})});
+        }
+    }
+    ImGui::SetItemTooltip("Switching resets the source bank. Undo restores the previous bank.");
+    if (dual) {
+        auto& pair = patch.at("oscillators");
+        if (pair.contains("b")) {
+            ImGui::SameLine();
+            const bool pitched = pair.at("a").at("waveform") != "noise" && pair.at("b").at("waveform") != "noise";
+            ImGui::BeginDisabled(!pitched);
+            flag(pair, "hardSync", "Hard sync A > B", false, changed);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Restart B on each A cycle. Requires two pitched waves.");
+            ImGui::SameLine();
+            flag(pair, "ringMod", "Ring B x A", false, changed);
+            ImGui::SetItemTooltip("Multiply B by A's raw wave. Set A level to zero to hear B alone.");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(110);
+            slider(pair, "bVelocityAmount", "B velocity", 0, 0, 1, changed);
+        }
+        for (const auto* key : {"a", "b"}) {
+            ImGui::PushID(key);
+            if (pair.contains(key)) {
+                ImGui::Separator();
+                ImGui::TextColored({.36f, .89f, .78f, 1}, "OSC %c", key[0] == 'a' ? 'A' : 'B');
+                ImGui::SameLine();
+                source(pair.at(key), changed, true);
+            }
+            ImGui::PopID();
+        }
+        if (!pair.contains("b") && ImGui::SmallButton("Add Oscillator B")) {
+            changed();
+            pair["b"] = {{"waveform", "sine"}, {"gain", .3}};
+        }
+        if (pair.contains("b") && ImGui::SmallButton("Remove B")) {
+            changed();
+            pair.erase("b");
+        }
+    } else {
+        auto& partials = patch.at("partials");
+        int remove = -1;
+        for (int n = 0; n < static_cast<int>(partials.size()); ++n) {
+            ImGui::PushID(n);
+            {
+                ImGui::TextColored({.36f, .89f, .78f, 1}, "P %02d", n + 1);
+                ImGui::SameLine();
+                auto& partial = partials.at(n);
+                if (partial.is_array()) {
+                    scratch["ratio"] = partial.at(0);
+                    scratch["gain"] = partial.at(1);
+                    scratch["waveform"] = "sine";
+                    scratch.erase("pulseWidth");
+                    bool edited = false;
+                    source(
+                        scratch,
+                        [&] {
+                            changed();
+                            edited = true;
+                        },
+                        false);
+                    if (edited) partial = scratch;
+                } else
+                    source(partial, changed, false);
+                ImGui::SameLine();
+                if (partials.size() > 1 && ImGui::SmallButton("Remove")) remove = n;
+            }
+            ImGui::PopID();
+        }
+        if (remove >= 0) {
+            changed();
+            partials.erase(partials.begin() + remove);
+        }
+        if (partials.size() < 8 && ImGui::SmallButton("+ Partial")) {
+            changed();
+            partials.push_back({{"waveform", "sine"}, {"ratio", 2}, {"gain", .15}});
+        }
+    }
 }
 
 } // namespace
 
-void Editor::inspector() {
-    const Changed changed = [this] { record(); };
-    ImGui::TextUnformatted("Instrument");
+void Editor::openInstrument() {
+    auto& window = windows_[activeInstrument_];
+    window.focus = true;
+    window.title = "THENGINE    /    " + activeInstrument_;
+}
+
+void Editor::instrumentBar() {
     if (ImGui::Button("+ Instrument")) {
         record();
         const auto id = nextId(project_["instruments"], "instrument-");
-        project_["instruments"][id] = {{"envelope", defaultEnvelope()}, {"partials", Json::array({Json::array({1, .6})})}};
+        project_["instruments"][id] = {{"envelope", defaultEnvelope()},
+                                       {"partials", Json::array({Json::array({1, .6})})}};
         activeInstrument_ = id;
+        openInstrument();
         if (!project_.at("tracks").empty()) project_["tracks"][track_]["instrument"] = id;
     }
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1);
+    ImGui::SetNextItemWidth(120);
     auto& instruments = project_.at("instruments");
     if (ImGui::BeginCombo("##instrument", activeInstrument_.c_str())) {
         for (const auto& entry : instruments.items()) {
             if (ImGui::Selectable(entry.key().c_str(), entry.key() == activeInstrument_)) {
-                record(); activeInstrument_ = entry.key();
+                record();
+                activeInstrument_ = entry.key();
                 if (!project_.at("tracks").empty()) project_["tracks"][track_]["instrument"] = entry.key();
             }
         }
         ImGui::EndCombo();
     }
-    ImGui::Checkbox("Keyboard preview", &keyboardPreview_);
     ImGui::SameLine();
-    if (ImGui::Button("Audition C4")) audition(60);
-    if (keyboardPreview_) ImGui::TextDisabled("Q–P upper octave, A–Ö lower octave");
-    if (!instruments.contains(activeInstrument_)) return;
-    if (ImGui::BeginChild("Instrument controls", {0, 452}, ImGuiChildFlags_Borders)) {
-        auto& patch = instruments.at(activeInstrument_);
-        bool dual = patch.contains("oscillators");
-        if (ImGui::Checkbox("Dual oscillators", &dual)) {
-            record();
-            if (dual) {
-                patch.erase("partials");
-                patch["oscillators"] = {{"a", {{"waveform", "sine"}, {"gain", .6}}}};
-            } else {
-                patch.erase("oscillators");
-                patch["partials"] = Json::array({Json::array({1, .6})});
-            }
+    if (ImGui::Button("Edit instrument")) openInstrument();
+}
+
+void Editor::inspector() {
+    const Changed changed = [this] { record(); };
+    auto& instruments = project_.at("instruments");
+    const auto* view = ImGui::GetMainViewport();
+    int index = 0;
+    for (auto it = windows_.begin(); it != windows_.end();) {
+        auto current = it++;
+        const auto& id = current->first;
+        auto& window = current->second;
+        if (!instruments.contains(id)) {
+            if (previewInstrument_ == id) previewInstrument_.clear();
+            windows_.erase(current);
+            continue;
         }
-        if (ImGui::CollapsingHeader("Oscillators", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (dual) {
-                auto& pair = patch.at("oscillators");
-                for (const auto* key : {"a", "b"}) {
-                    ImGui::PushID(key);
-                    if (pair.contains(key) && ImGui::TreeNode(key, "Oscillator %c", key[0] == 'a' ? 'A' : 'B')) {
-                        source(pair.at(key), changed, true);
-                        if (key[0] == 'b' && ImGui::SmallButton("Remove B")) { record(); pair.erase("b"); }
-                        ImGui::TreePop();
-                    }
-                    ImGui::PopID();
-                }
-                if (!pair.contains("b") && ImGui::SmallButton("Add Oscillator B")) {
-                    record(); pair["b"] = {{"waveform", "sine"}, {"gain", .3}};
-                }
-                if (pair.contains("b")) {
-                    slider(pair, "bVelocityAmount", "B Velocity Amount", 0, 0, 1, changed);
-                    optionalEnvelope(pair, "bEnvelope", "Oscillator B Envelope", changed);
-                }
-            } else {
-                auto& partials = patch.at("partials");
-                int remove = -1;
-                for (int n = 0; n < static_cast<int>(partials.size()); ++n) {
-                    ImGui::PushID(n);
-                    if (ImGui::TreeNode("Partial", "Partial %d", n + 1)) {
-                        auto& partial = partials.at(n);
-                        if (partial.is_array()) {
-                            Json updated = {{"ratio", partial.at(0)}, {"gain", partial.at(1)}, {"waveform", "sine"}};
-                            const auto original = updated;
-                            source(updated, changed, false);
-                            if (updated != original) partial = std::move(updated);
-                        } else source(partial, changed, false);
-                        if (partials.size() > 1 && ImGui::SmallButton("Remove Partial")) remove = n;
-                        ImGui::TreePop();
-                    }
-                    ImGui::PopID();
-                }
-                if (remove >= 0) { record(); partials.erase(partials.begin() + remove); }
-                if (partials.size() < 8 && ImGui::SmallButton("+ Partial")) {
-                    record(); partials.push_back({{"waveform", "sine"}, {"ratio", 2}, {"gain", .15}});
-                }
-            }
+        const float offset = 24.f * (index++ % 5);
+        ImGui::SetNextWindowPos({view->WorkPos.x + 35 + offset, view->WorkPos.y + 45 + offset}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({std::min(view->WorkSize.x, 1000.f), std::min(view->WorkSize.y - 60, 810.f)},
+                                 ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints({440, 310}, {FLT_MAX, FLT_MAX});
+        if (window.focus) {
+            ImGui::SetNextWindowFocus();
+            ImGui::SetNextWindowCollapsed(false);
+            window.focus = false;
         }
-        if (ImGui::CollapsingHeader("Amplitude Envelope")) envelope(patch.at("envelope"), changed);
-        if (ImGui::CollapsingHeader("Filter")) filters(patch, changed);
-        if (ImGui::CollapsingHeader("Pitch Steps")) pitchSteps(patch, changed);
-        if (ImGui::CollapsingHeader("Portamento")) {
-            if (!patch.contains("portamento")) {
-                if (ImGui::Button("Enable Portamento")) { record(); patch["portamento"] = {{"enabled", true}, {"seconds", .08}}; }
-            } else {
-                auto& glide = patch.at("portamento");
-                flag(glide, "enabled", "Enabled", false, changed);
-                slider(glide, "seconds", "Glide (s)", .08f, .001f, 2, changed);
+        bool open = true;
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, {0.105f, .139f, .19f, 1});
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, {.29f, .78f, .69f, 1});
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, {.39f, .92f, .8f, 1});
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7);
+        if (ImGui::Begin(window.title.c_str(), &open, ImGuiWindowFlags_HorizontalScrollbar)) {
+            bool preview = previewInstrument_ == id;
+            if (ImGui::Checkbox("Keyboard preview", &preview)) previewInstrument_ = preview ? id : "";
+            ImGui::SameLine();
+            if (ImGui::Button("Audition C4")) audition(60, id);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(115);
+            ImGui::SliderFloat("Velocity", &previewVelocity_, .01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(260);
+            ImGui::InputTextWithHint("##preset", "Instrument preset path", &window.presetPath);
+            ImGui::SameLine();
+            if (ImGui::Button("Save preset"))
+                runAction([&] {
+                    if (window.presetPath.empty()) throw std::invalid_argument("Enter a preset path.");
+                    writeDocument(window.presetPath, {{"formatVersion", 1}, {"instrument", instruments.at(id)}});
+                    status_ = "Preset saved.";
+                });
+            ImGui::SameLine();
+            if (ImGui::Button("Load as new"))
+                runAction([&] {
+                    auto preset = readDocument(window.presetPath);
+                    if (preset.at("formatVersion") != 1) throw std::invalid_argument("Unsupported preset format.");
+                    (void)decodeInstrument(preset.at("instrument"));
+                    record();
+                    activeInstrument_ = nextId(instruments, "instrument-");
+                    instruments[activeInstrument_] = std::move(preset.at("instrument"));
+                    if (!project_.at("tracks").empty()) project_["tracks"][track_]["instrument"] = activeInstrument_;
+                    openInstrument();
+                });
+            auto& patch = instruments.at(id);
+            const float width = std::max(925.f, ImGui::GetContentRegionAvail().x);
+            ImGui::SeparatorText("01   SOUND SOURCE");
+            ImGui::BeginChild("Sources", {width, 257}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
+            sources(patch, window.partial, changed);
+            ImGui::EndChild();
+            ImGui::BeginChild("Filter", {width * .58f, 294}, ImGuiChildFlags_Borders);
+            ImGui::SeparatorText("02   FILTER   /   MODULATION");
+            filters(patch, window.emptyFilter, changed);
+            ImGui::EndChild();
+            ImGui::SameLine();
+            ImGui::BeginChild("Motion", {width * .42f - 8, 294}, ImGuiChildFlags_Borders);
+            ImGui::SeparatorText("03   PITCH STEPS");
+            ImGui::PushItemWidth(160);
+            pitchSteps(patch, changed);
+            ImGui::SeparatorText("PORTAMENTO");
+            ImGui::PushID("glide");
+            {
+                if (!patch.contains("portamento")) {
+                    if (ImGui::Button("Enable Portamento")) {
+                        record();
+                        patch["portamento"] = {{"enabled", true}, {"seconds", .08}};
+                    }
+                } else {
+                    auto& glide = patch.at("portamento");
+                    flag(glide, "enabled", "Enabled", false, changed);
+                    slider(glide, "seconds", "Glide (s)", .08f, .001f, 2, changed);
+                }
             }
+            ImGui::PopID();
+            ImGui::PopItemWidth();
+            ImGui::EndChild();
+            ImGui::BeginChild("Amplitude", {width, 148}, ImGuiChildFlags_Borders);
+            envelopes(patch, window.envelopeTarget, changed);
+            ImGui::EndChild();
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(3);
+        if (!open) {
+            if (previewInstrument_ == id) previewInstrument_.clear();
+            windows_.erase(current);
         }
     }
-    ImGui::EndChild();
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##preset", "Instrument preset path", &presetPath_);
-    if (ImGui::Button("Save Preset")) runAction([&] {
-        if (presetPath_.empty()) throw std::invalid_argument("Enter a preset path.");
-        writeDocument(presetPath_, {{"formatVersion", 1}, {"instrument", instruments.at(activeInstrument_)}});
-        status_ = "Preset saved.";
-    });
-    ImGui::SameLine();
-    if (ImGui::Button("Load Preset")) runAction([&] {
-        auto preset = readDocument(presetPath_);
-        if (preset.at("formatVersion") != 1) throw std::invalid_argument("Unsupported preset format.");
-        (void)decodeInstrument(preset.at("instrument"));
-        record();
-        const auto id = nextId(instruments, "instrument-");
-        instruments[id] = std::move(preset.at("instrument"));
-        activeInstrument_ = id;
-        if (!project_.at("tracks").empty()) project_["tracks"][track_]["instrument"] = id;
-    });
 }
 
 void Editor::mixer() {

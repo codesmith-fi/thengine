@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -16,11 +17,13 @@ public:
     void open(const std::filesystem::path& path);
     bool frame();
     void initializeAudio();
+    void openInstrument();
 
 private:
     void toolbar();
     void arrangement();
     void pianoRoll();
+    void instrumentBar();
     void inspector();
     void mixer();
     void automation(Json& pattern);
@@ -29,7 +32,7 @@ private:
     void undo();
     void redo();
     void runAction(const std::function<void()>& action);
-    void audition(int pitch);
+    void audition(int pitch, const std::string& instrument);
     void selectClip(std::size_t track, int clip);
     void selectPattern(const std::string& id);
     [[nodiscard]] double loopBeats() const;
@@ -39,7 +42,17 @@ private:
     std::vector<Json> redo_;
     Playback playback_;
     std::string path_;
-    std::string presetPath_;
+    struct InstrumentWindow {
+        std::string presetPath;
+        bool focus = true;
+        int envelopeTarget = 0;
+        Json emptyFilter = Json::object();
+        Json partial = {{"ratio", 1}, {"gain", 1}, {"waveform", "sine"}};
+        std::string title;
+    };
+    std::map<std::string, InstrumentWindow> windows_;
+    float previewVelocity_ = .8f;
+    std::string previewInstrument_;
     std::string activePattern_;
     std::string activeInstrument_;
     std::string status_;
@@ -56,7 +69,7 @@ private:
     float arrangementScale_ = 24.0f;
     double snap_ = .25;
     bool loop_ = true;
-    bool keyboardPreview_ = false;
+
     bool openFilePanel_ = false;
     bool fileConfirmation_ = false;
     int fileAction_ = 0;

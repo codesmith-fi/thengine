@@ -38,20 +38,46 @@ soundtrack suggests a `.minidaw.json` path for the editable project.
   to edit velocity. Pattern gain and pan lanes accept points by clicking the
   graph. Right-click a point to remove it. Linear lanes interpolate between
   points. The track's base value resumes at the end of the clip.
-- The instrument inspector edits partials or dual oscillators, amplitude and
-  filter envelopes, vibrato, pitch steps and portamento. Toggle **Keyboard
-  preview** for short auditions from the computer keyboard. The A row starts
-  at C3 and the Q row at C4. The inspector can load and save standalone presets.
+- Double-click a track name or choose **Edit instrument** to open its
+  movable editor inside MiniDAW. Each instrument has one window. Edits
+  affect every track using it. **Keyboard preview** selects one window
+  for auditioning. A starts at C3 and Q at C4. **Velocity** controls
+  preview strength. **Load as new** assigns a preset to the selected track.
 - The mixer has per-track gain, pan, mute and solo, plus track delay and master
   reverb under **Effects**. **Play** renders a snapshot in a worker and plays
   it on the device clock. Stop and play again to hear arrangement or mixer edits.
   The master volume takes effect during playback. The playhead follows PCM
   frames queued by the device callback.
 
+## Instrument editor
+
+Select waveform cards to change partials or A/B oscillators. Switching
+**Dual oscillators** resets the source bank. Undo restores it. Drag the
+lower edge of the source section for more room. Pulse oscillators expose
+PWM depth and rate. Hard sync restarts B on A's cycle for pitched waves.
+Ring modulation multiplies B by A before A's level control. Set A's level
+to zero to hear the result alone.
+
+Enable one or more filter stages. The diagram estimates the base (green)
+and full-envelope (orange) responses before key, velocity and LFO changes.
+**Sweep** adds a second cutoff. Key tracking is relative to C4. **Vel > Oct**
+and **Vel > Res** set signed changes at full strength. LFO depth is in
+octaves. The switches under each oscillator route these shared controls.
+Resonance affects low-pass and band-pass stages. Reduce levels if peaks clip.
+
+Select amplitude, B or filter in **DADSR**. B and the filter follow amplitude
+until you uncheck **Follow amplitude** to copy and edit a separate curve.
+Rechecking it discards the separate curve. Drag delay, attack, decay and
+release horizontally within their individual time ranges, and sustain
+vertically. The graph uses a separate nonlinear scale per stage. Drag knobs
+vertically with Shift for fine adjustment. Times are seconds.
+
 MiniDAW projects preserve JSON fields that the editor does not use. Emberborn
 schema-1 export flattens pattern placements into ordered notes per track.
 Export reports features that Emberborn's current format cannot represent,
-including pattern automation, track delay and enabled portamento.
+including pattern automation, track delay, enabled portamento, hard sync, ring
+modulation, PWM, band-pass, resonance, modulation and per-oscillator filter bypass.
+Use the editable MiniDAW project or a preset to preserve those settings.
 
 ## Verification
 

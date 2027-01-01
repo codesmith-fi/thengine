@@ -2,7 +2,7 @@ add_library(minidaw_project STATIC src/Project.cpp src/Score.cpp)
 target_include_directories(minidaw_project PUBLIC src)
 target_link_libraries(minidaw_project PUBLIC thengine::thengine)
 
-add_executable(thengine_minidaw src/Main.cpp src/Editor.cpp src/Inspector.cpp src/Playback.cpp)
+add_executable(thengine_minidaw src/Main.cpp src/Editor.cpp src/Inspector.cpp src/InstrumentControls.cpp src/Playback.cpp)
 target_link_libraries(thengine_minidaw PRIVATE minidaw_project thengine::imgui)
 
 if(BUILD_TESTING)

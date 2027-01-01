@@ -58,7 +58,7 @@ void Editor::open(const std::filesystem::path& path) {
     playback_.stop();
     project_ = std::move(document);
     saved_ = project_.dump();
-    undo_.clear();
+    windows_.clear(); previewInstrument_.clear(); undo_.clear();
     redo_.clear();
     auto destination = path;
     if (soundtrack) destination.replace_extension(".minidaw.json");
@@ -135,9 +135,9 @@ void Editor::selectClip(std::size_t track, int clip) {
     if (clip_ >= 0) selectPattern(clips.at(clip_).at("pattern").get<std::string>());
 }
 
-void Editor::audition(int pitch) {
+void Editor::audition(int pitch, const std::string& instrument) {
     if (pitch < 0 || pitch > 127) return;
-    runAction([&] { playback_.audition(decodeInstrument(project_.at("instruments").at(activeInstrument_)), pitch); });
+    runAction([&] { playback_.audition(decodeInstrument(project_.at("instruments").at(instrument)), pitch, previewVelocity_); });
 }
 
 void Editor::keys() {
@@ -145,7 +145,7 @@ void Editor::keys() {
     if (io.WantTextInput) return;
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) io.KeyShift ? redo() : undo();
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) redo();
-    if (io.KeyCtrl || io.KeyAlt || !keyboardPreview_) return;
+    if (io.KeyCtrl || io.KeyAlt || previewInstrument_.empty() || !project_.at("instruments").contains(previewInstrument_)) return;
     constexpr std::array lower{ImGuiKey_A, ImGuiKey_Z, ImGuiKey_S, ImGuiKey_X, ImGuiKey_D, ImGuiKey_F,
         ImGuiKey_V, ImGuiKey_G, ImGuiKey_B, ImGuiKey_H, ImGuiKey_N, ImGuiKey_J, ImGuiKey_K,
         ImGuiKey_Comma, ImGuiKey_L, ImGuiKey_Period, ImGuiKey_Semicolon};
@@ -153,8 +153,8 @@ void Editor::keys() {
         ImGuiKey_5, ImGuiKey_T, ImGuiKey_6, ImGuiKey_Y, ImGuiKey_7, ImGuiKey_U, ImGuiKey_I,
         ImGuiKey_9, ImGuiKey_O, ImGuiKey_0, ImGuiKey_P};
     for (int i = 0; i < static_cast<int>(lower.size()); ++i) {
-        if (ImGui::IsKeyPressed(lower[i], false)) audition(48 + i);
-        if (ImGui::IsKeyPressed(upper[i], false)) audition(60 + i);
+        if (ImGui::IsKeyPressed(lower[i], false)) audition(48 + i, previewInstrument_);
+        if (ImGui::IsKeyPressed(upper[i], false)) audition(60 + i, previewInstrument_);
     }
 }
 
@@ -210,13 +210,16 @@ void Editor::toolbar() {
     ImGui::SameLine();
     if (project_.dump() != saved_) ImGui::TextColored({1, .77f, .43f, 1}, "Unsaved");
 
+    if (ImGui::GetContentRegionAvail().x > 1320) ImGui::SameLine();
+    instrumentBar();
+
     if (openFilePanel_) {
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##project-path", "Project or soundtrack path", &path_);
         const auto perform = [&] {
             if (fileAction_ == 1) {
                 playback_.stop(); project_ = newProject(); saved_ = project_.dump();
-                undo_.clear(); redo_.clear(); path_.clear(); selectClip(0, 0);
+                windows_.clear(); previewInstrument_.clear(); undo_.clear(); redo_.clear(); path_.clear(); selectClip(0, 0);
             } else if (fileAction_ == 2) open(path_);
         };
         const auto request = [&](int action) {
@@ -363,7 +366,7 @@ void Editor::arrangement() {
                 placementBeat_ = static_cast<float>(std::max(0.0, quantize((mouse.x - start.x) / arrangementScale_, snap_)));
             }
             if (click && mouse.y >= y && mouse.y < y + row && !hit) {
-                if (mouse.x < start.x) selectClip(t, 0);
+                if (mouse.x < start.x) { selectClip(t, 0); if (dbl) openInstrument(); }
                 else if (dbl) {
                     const auto beat = quantize((mouse.x - start.x) / arrangementScale_, barBeats(project_));
                     const auto length = std::min(barBeats(project_), loopBeats() - beat);
@@ -528,8 +531,8 @@ void Editor::pianoRoll() {
                 record();
                 notes.push_back(Json::array({beat, std::min(snap_, length - beat), pointerPitch, .75}));
                 note_ = static_cast<int>(notes.size()) - 1;
-                audition(pointerPitch);
-            } else if (pointerBeat < 0) audition(pointerPitch);
+                audition(pointerPitch, activeInstrument_);
+            } else if (pointerBeat < 0) audition(pointerPitch, activeInstrument_);
         }
         if (hover && hit >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             record(); notes.erase(notes.begin() + hit); note_ = -1; drag_.reset();
@@ -663,18 +666,11 @@ bool Editor::frame() {
     keys();
     runAction([&] { toolbar(); });
     ImGui::Separator();
-    if (ImGui::BeginTable("Editor columns", 2, ImGuiTableFlags_Resizable)) {
-        ImGui::TableSetupColumn("Score", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Instrument", ImGuiTableColumnFlags_WidthFixed, 320.0f);
-        ImGui::TableNextColumn();
-        runAction([&] { arrangement(); pianoRoll(); });
-        ImGui::TableNextColumn();
-        runAction([&] { inspector(); });
-        ImGui::EndTable();
-    }
+    runAction([&] { arrangement(); pianoRoll(); });
     runAction([&] { mixer(); });
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
     ImGui::End();
+    runAction([&] { inspector(); });
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
     return true;

@@ -66,6 +66,13 @@ MusicOscillator oscillator(const Json& json, const std::string& path) {
     MusicOscillator result{
         .partial = waveformSource(json, path),
         .detuneCents = setting(json, path, "detuneCents", -100, 100)};
+    result.pwmHz = setting(json, path, "pwmHz", .01, 30, 2);
+    result.pwmDepth = setting(json, path, "pwmDepth", 0, .49);
+    if (const auto route = json.find("filterRouting"); route != json.end()) {
+        result.filterRouting = {route->value("enabled", true), route->value("resonance", true),
+            route->value("keyTrack", true), route->value("velocityCutoff", true),
+            route->value("velocityResonance", true), route->value("lfo", true)};
+    }
     if (const auto vibrato = json.find("vibrato"); vibrato != json.end()) {
         const auto vibratoPath = path + ".vibrato";
         result.vibrato = MusicVibrato{
@@ -86,18 +93,29 @@ MusicOscillators oscillators(const Json& json, const std::string& path) {
     if (const auto env = json.find("bEnvelope"); env != json.end()) {
         result.bEnvelope = envelope(*env, path + ".bEnvelope");
     }
+    result.hardSync = json.value("hardSync", false);
+    result.ringMod = json.value("ringMod", false);
     result.bVelocityAmount = setting(json, path, "bVelocityAmount", 0, 1);
     return result;
 }
 
 synth::VoiceFilterSettings voiceFilter(const Json& json, const std::string& path) {
+    if (!json.is_object()) reject(path, "expected filter settings");
     const auto cutoff = [&](const char* key) {
         const float hz = setting(json, path, key, 0, 20000);
         if (hz > 0.0f && hz < 20.0f) reject(path + "." + key, "expected zero or at least 20 Hz");
         return hz;
     };
     const synth::VoiceFilterSettings filter{cutoff("highPassHz"), cutoff("lowPassHz"),
-                                           cutoff("lowPassPeakHz"), cutoff("highPassPeakHz")};
+                                           cutoff("lowPassPeakHz"), cutoff("highPassPeakHz"),
+                                           setting(json, path, "resonance", 0, 1),
+                                           setting(json, path, "keyTrack", -1, 1),
+                                           setting(json, path, "velocityOctaves", -4, 4),
+                                           setting(json, path, "velocityResonance", -1, 1),
+                                           setting(json, path, "lfoHz", .01, 30, 2),
+                                           setting(json, path, "lfoOctaves", 0, 4),
+                                           cutoff("bandPassHz"), cutoff("bandPassPeakHz")};
+    if (filter.bandPassPeakHz && !filter.bandPassHz) reject(path + ".bandPassPeakHz", "requires bandPassHz");
     if (filter.lowPassPeakHz && !filter.lowPassHz) reject(path + ".lowPassPeakHz", "requires lowPassHz");
     if (filter.highPassPeakHz && !filter.highPassHz) reject(path + ".highPassPeakHz", "requires highPassHz");
     return filter;

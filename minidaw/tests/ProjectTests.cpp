@@ -16,6 +16,23 @@ int main(int argc, char** argv) {
     project["patterns"][id]["notes"].push_back(Json::array({.25, .75, 64, .5}));
     project["tracks"][0]["clips"].push_back({{"pattern", id}, {"beat", 4}});
     CHECK(compileScore(project).sequence.tracks.at(0).notes.at(1).beat == 4.25);
+    {
+        auto extended = project;
+        auto& patch = extended["instruments"].begin().value();
+        patch.erase("partials");
+        patch["oscillators"] = {{"a", {{"waveform", "pulse"}, {"pwmDepth", .2}}},
+            {"b", {{"waveform", "saw"}, {"filterRouting", {{"lfo", false}}}}},
+            {"hardSync", true}, {"ringMod", true}};
+        patch["filter"] = {{"bandPassHz", 800}, {"keyTrack", .5}, {"velocityResonance", -.3},
+                           {"resonance", .7}, {"lfoOctaves", 2}};
+        const auto typed = decodeInstrument(Json::parse(patch.dump()));
+        CHECK(typed.oscillators->hardSync && typed.oscillators->ringMod);
+        CHECK(!typed.oscillators->b.filterRouting.lfo && typed.oscillators->a.pwmDepth == .2f);
+        CHECK(typed.filter.bandPassHz == 800 && typed.filter.velocityResonance == -.3f);
+        bool refused = false;
+        try { (void)exportSoundtrack(extended); } catch (const std::invalid_argument&) { refused = true; }
+        CHECK(refused);
+    }
     const auto copy = makeUnique(project, 0, 1);
     project["patterns"][id]["notes"][0][2] = 60;
     const auto sequence = compileScore(project).sequence;

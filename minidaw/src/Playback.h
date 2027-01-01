@@ -14,7 +14,7 @@ public:
     void play(Score score, bool loop);
     void stop();
     void update();
-    void audition(thengine::audio::MusicInstrument patch, int pitch);
+    void audition(thengine::audio::MusicInstrument patch, int pitch, float velocity);
     void setVolume(int volume);
     [[nodiscard]] double beat() const;
     [[nodiscard]] bool playing() const { return playing_; }

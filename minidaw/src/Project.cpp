@@ -120,9 +120,35 @@ Json exportSoundtrack(const Json& project) {
         const auto& patch = entry.value();
         if (patch.contains("portamento") && patch.at("portamento").value("enabled", false))
             throw std::invalid_argument("Emberborn export cannot include portamento.");
+        if (patch.contains("filter")) {
+            for (const char* key : {"bandPassHz", "resonance", "keyTrack", "velocityOctaves", "velocityResonance", "lfoOctaves"})
+                if (patch.at("filter").value(key, 0.f) != 0)
+                    throw std::invalid_argument("Emberborn export cannot include band-pass, resonance or filter modulation.");
+        }
         auto exported = filterFields(patch, {"envelope", "oscillators", "partials", "filter",
                                              "filterEnvelope", "pitchSequencer"});
-        if (exported.contains("oscillators")) exported.erase("partials");
+        if (exported.contains("filter"))
+            for (const char* key : {"bandPassHz", "bandPassPeakHz", "resonance", "keyTrack", "velocityOctaves", "velocityResonance", "lfoOctaves", "lfoHz"})
+                exported["filter"].erase(key);
+        if (exported.contains("oscillators")) {
+            exported.erase("partials");
+            auto& pair = exported["oscillators"];
+            if (pair.contains("b") && (pair.value("hardSync", false) || pair.value("ringMod", false)))
+                throw std::invalid_argument("Emberborn export cannot include hard sync or ring modulation.");
+            pair.erase("hardSync");
+            pair.erase("ringMod");
+            for (const char* key : {"a", "b"}) {
+                if (!pair.contains(key)) continue;
+                if (pair[key].value("pwmDepth", 0.f) > 0 && pair[key].at("waveform") == "pulse")
+                    throw std::invalid_argument("Emberborn export cannot include pulse-width modulation.");
+                pair[key].erase("pwmDepth");
+                pair[key].erase("pwmHz");
+                if (!pair[key].contains("filterRouting")) continue;
+                if (patch.contains("filter") && !pair[key]["filterRouting"].value("enabled", true))
+                    throw std::invalid_argument("Emberborn export cannot bypass individual oscillator filters.");
+                pair[key].erase("filterRouting");
+            }
+        }
         result["instruments"][entry.key()] = std::move(exported);
     }
     return result;

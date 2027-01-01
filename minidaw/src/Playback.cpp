@@ -64,9 +64,9 @@ void Playback::update() {
     if (playing_ && !loop_ && audio_.getMusicBufferFrame() >= length_) playing_ = false;
 }
 
-void Playback::audition(MusicInstrument patch, int pitch) {
+void Playback::audition(MusicInstrument patch, int pitch, float velocity) {
     if (noteJob_.valid()) return;
-    noteJob_ = std::async(std::launch::async, [patch = std::move(patch), pitch] {
+    noteJob_ = std::async(std::launch::async, [patch = std::move(patch), pitch, velocity] {
         MusicSequence score;
         score.bpm = 60;
         const double gate = std::clamp<double>(patch.envelope.delay + patch.envelope.attack + .18, .35, 10.5);
@@ -75,7 +75,7 @@ void Playback::audition(MusicInstrument patch, int pitch) {
             tail = std::max(tail, patch.oscillators->bEnvelope->release);
         score.loopBeats = gate + tail + .15;
         score.instruments.push_back(patch);
-        score.tracks = {{0, .8f, -1.0f, {{0, gate, pitch, .8f}}}};
+        score.tracks = {{0, .8f, -1.0f, {{0, gate, pitch, velocity}}}};
         const auto stereo = renderMusicLoop(score);
         std::vector<std::int16_t> mono;
         mono.reserve(stereo.size() / 2);
