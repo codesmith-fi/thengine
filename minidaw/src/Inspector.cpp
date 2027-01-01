@@ -4,6 +4,7 @@
 #include "imgui.h"
 #include "misc/cpp/imgui_stdlib.h"
 
+#include <utility>
 #include <algorithm>
 #include <array>
 
@@ -363,9 +364,11 @@ void Editor::instrumentBar() {
         const auto id = nextId(project_["instruments"], "instrument-");
         project_["instruments"][id] = {{"envelope", defaultEnvelope()},
                                        {"partials", Json::array({Json::array({1, .6})})}};
-        activeInstrument_ = id;
+        // Open its editor without changing which instrument the selected track plays.
+        const auto selected = std::exchange(activeInstrument_, id);
         openInstrument();
-        if (!project_.at("tracks").empty()) project_["tracks"][track_]["instrument"] = id;
+        activeInstrument_ = selected;
+        status_ = id + " created. Choose it in the instrument list to use it on the selected track.";
     }
 }
 

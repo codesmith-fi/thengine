@@ -45,8 +45,10 @@ soundtrack suggests a `.minidaw.json` path for the editable project.
   neutral line, and affect only the track that plays the clip. The track's or
   instrument's value resumes at the end of the clip. A note beside the lane
   says when the instrument lacks the feature it controls.
+- **New Instrument** creates a patch and opens its editor without changing
+  any track. Choose it in the instrument list to use it on the selected track.
 - Double-click a track name or choose **Edit instrument** to open its
-  movable editor inside MiniDAW. Each instrument has one window. Edits
+  movable editor. Each instrument has one window. Edits
   affect every track using it. **Keyboard preview** selects one window
   for auditioning. Drag the title bar outside the main window to place the
   editor anywhere on the desktop, and back to return it. This needs a GPU and
