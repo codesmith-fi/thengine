@@ -183,23 +183,25 @@ struct Adsr {
   float decay = 0.05f;
   float sustain = 0.7f; ///< Level in [0, 1], not a time.
   float release = 0.1f;
+  float delay = 0.0f; ///< Time in seconds from note-on to the attack.
 
   /**
    * Level at `t` seconds after note on, for a note released at `gate` seconds.
-   * Silent before 0 and from `gate` + `release` onwards.
+   * Silent before the delay and from `gate` + `release` onwards.
+   * A gate that closes during the delay stays silent.
    */
   [[nodiscard]] float level(float t, float gate) const noexcept {
-    if (t < 0.0f) {
+    if (t < delay || (delay > 0.0f && gate <= delay)) {
       return 0.0f;
     }
     if (t < gate) {
-      return held(t);
+      return held(t - delay);
     }
     const float since = t - gate;
     if (since >= release) {
       return 0.0f;
     }
-    return held(std::max(0.0f, gate)) * (1.0f - since / release);
+    return held(std::max(0.0f, gate - delay)) * (1.0f - since / release);
   }
 
 private:

@@ -1,0 +1,215 @@
+#include "thengine/audio/AudioManager.h"
+#include "thengine/audio/RealtimeMusic.h"
+#include "audio/RealtimeMusicOutput.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <new>
+#include <ranges>
+#include <stdexcept>
+#include <thread>
+
+using namespace thengine::audio;
+
+namespace {
+thread_local bool forbidAllocation = false;
+}
+
+void *operator new(std::size_t size) {
+  if (forbidAllocation) std::abort();
+  if (auto *memory = std::malloc(size > 0 ? size : 1)) return memory;
+  throw std::bad_alloc();
+}
+
+void *operator new[](std::size_t size) { return ::operator new(size); }
+
+void operator delete[](void *memory) noexcept { std::free(memory); }
+void operator delete[](void *memory, std::size_t) noexcept { std::free(memory); }
+void operator delete(void *memory) noexcept { std::free(memory); }
+void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
+
+namespace {
+#define CHECK(condition)                                                        \
+  do {                                                                         \
+    if (!(condition)) {                                                        \
+      std::cerr << "FAIL line " << __LINE__ << ": " #condition << "\n";             \
+      std::exit(1);                                                            \
+    }                                                                          \
+  } while (0)
+
+constexpr std::size_t kRate = synth::kSampleRate;
+
+void render(RealtimeMusic &player, std::span<synth::StereoFrame> out) {
+  forbidAllocation = true;
+  player.render(out);
+  forbidAllocation = false;
+}
+
+MusicSequence score() {
+  MusicSequence song;
+  song.bpm = 60;
+  song.loopBeats = .1;
+  song.instruments = {{{.001f, 0, 1, .02f}, {{1, .2f}}}};
+  song.tracks = {{0, 1, -1, {{0, .1, 69, 1}}}, {0, 0, 1, {{0, .1, 69, 1}}}};
+  return song;
+}
+
+void clockAndDelay() {
+  auto song = score();
+  song.tracks.resize(1);
+  song.tracks.front().notes = {{.075, .05, 69, 1}};
+  song.instruments[0].envelope.delay = .01f;
+  song.instruments[0].oscillators = MusicOscillators{.bEnabled = true,
+      .bEnvelope = synth::Adsr{.attack = .001f, .release = .02f, .delay = .06f}};
+  RealtimeMusic player(song);
+  std::vector<synth::StereoFrame> data(kRate / 5);
+  render(player, data);
+  const auto offline = renderMusicLoop(song);
+  for (std::size_t frame = 0; frame < data.size(); ++frame) {
+    if (frame < 4080) CHECK(data[frame].left == 0.0f);
+    if (frame >= 3600 && frame < 8400) {
+      CHECK(synth::floatToS16(data[frame].left) == offline[2 * (frame % (kRate / 10))]);
+    }
+  }
+  CHECK(std::abs(data[4799].left - data[4800].left) < .07f);
+  CHECK(std::abs(data[4801].left) > .001f);
+  song.instruments[0].envelope.delay = .05f;
+  const auto muted = renderMusicLoop(song);
+  CHECK(std::ranges::all_of(muted, [](auto sample) { return sample == 0; }));
+}
+
+void seedAndBlockSize() {
+  auto song = score();
+  song.instruments[0].partials[0].waveform = MusicWaveform::Noise;
+  song.instruments[0].filter = {.lowPassHz = 400, .lowPassPeakHz = 3200};
+  song.instruments[0].filterEnvelope = synth::Adsr{.delay = .01f};
+  RealtimeMusic whole(song, {.seed = 125, .reverb = {.wet = .2f}});
+  RealtimeMusic split(song, {.seed = 125, .reverb = {.wet = .2f}});
+  RealtimeMusic different(song, {.seed = 126, .reverb = {.wet = .2f}});
+  std::vector<synth::StereoFrame> a(10000), b(a.size()), c(a.size());
+  render(whole, a);
+  for (std::size_t start = 0; start < b.size(); start += 137) {
+    render(split, std::span(b).subspan(start, std::min<std::size_t>(137, b.size() - start)));
+  }
+  render(different, c);
+  const auto equal = [](auto x, auto y) { return x.left == y.left && x.right == y.right; };
+  CHECK(std::ranges::equal(a, b, equal));
+  CHECK(!std::ranges::equal(a, c, equal));
+}
+
+void mixerAndBudget() {
+  auto song = score();
+  RealtimeMusic both(song);
+  std::array<synth::StereoFrame, 50> data;
+  render(both, data);
+  CHECK(both.crossfade(0, 1, 1, 20));
+  render(both, data);
+  CHECK(std::abs(data[0].left) > std::abs(data[0].right));
+  CHECK(std::abs(data[10].left) < std::abs(data[10].right));
+  CHECK(std::abs(data[19].left) < 1e-7f && std::abs(data[19].right) > 0.0f);
+  CHECK(both.setTrackMix(1, {.muted = true}, 2));
+  render(both, data);
+  CHECK(std::abs(data[0].right) > 0.0f && data[1].right == 0.0f);
+  unsigned accepted = 0;
+  while (both.setTrackMix(0, {}, 0)) ++accepted;
+  CHECK(accepted == 64 && both.stats().droppedCommands == 1);
+  render(both, data);
+  CHECK(both.setTrackMix(0, {}, 0));
+
+  RealtimeMusic limited(song, {.voiceLimit = 1});
+  render(limited, data);
+  CHECK(limited.stats().stolenVoices == 1);
+  CHECK(std::ranges::all_of(data, [](auto frame) { return frame.left == 0 && frame.right == 0; }));
+
+  song.tracks[0].notes.push_back({.001, .001, 71, 1});
+  song.tracks[1].notes = {{.002, .01, 70, 1}};
+  song.instruments[0].partials.resize(2, {2, .15f});
+  RealtimeMusic limitedSources(song, {.voiceLimit = 4, .oscillatorLimit = 4});
+  std::array<synth::StereoFrame, 200> busy;
+  render(limitedSources, busy);
+  CHECK(limitedSources.stats().stolenVoices == 1);
+}
+
+void meterAndPingPong() {
+  auto song = score();
+  song.timeSignature = {7, 8};
+  song.loopBars = 2;
+  CHECK(musicBeatsPerBar(song.timeSignature) == 3.5);
+  CHECK(musicStepsPerBar(song.timeSignature) == 14);
+  CHECK(renderMusicLoop(song).size() == 14 * kRate);
+  song.timeSignature = {7, 3};
+  try {
+    RealtimeMusic invalid(song);
+    CHECK(false);
+  } catch (const std::invalid_argument &) {
+  }
+
+  MusicPitchSequencer settings{true, 1000, {0, 12, 24}, true, true, true};
+  MusicPitchStepper stepper(settings, 8000);
+  for (const double value : {1, 2, 4, 2, 1, 2}) {
+    for (int i = 0; i < 8; ++i) CHECK(stepper.nextMultiplier() == value);
+  }
+  settings.keySync = false;
+  CHECK(parseMusicPitchSequencer(serializeMusicPitchSequencer(settings)).pingPong);
+  stepper = MusicPitchStepper(settings, 8000);
+  stepper.noteOn(30);
+  CHECK(stepper.nextMultiplier() == 2 && stepper.nextMultiplier() == 2);
+  CHECK(stepper.nextMultiplier() == 1);
+  settings.rateHz = .125f;
+  settings.steps = {12};
+  stepper = MusicPitchStepper(settings, 8000);
+  stepper.noteOn(9876543210);
+  CHECK(stepper.nextMultiplier() == 2 && stepper.nextMultiplier() == 2);
+}
+
+void deviceFormats() {
+  RealtimeMusic reference(score());
+  std::array<synth::StereoFrame, 250> expected;
+  render(reference, expected);
+  detail::RealtimeMusicOutput adapter(score(), {});
+  std::array<float, 400 * 4> output{};
+  forbidAllocation = true;
+  adapter.mix(output.data(), output.size(), 4, 96000, 0.5f);
+  forbidAllocation = false;
+  for (std::size_t i = 0; i < 400; ++i) {
+    const auto sample = std::lerp(expected[i / 2].left, expected[i / 2 + 1].left,
+                                  i % 2 ? 0.5f : 0.0f);
+    CHECK(output[4 * i] == sample * 0.5f);
+    CHECK(output[4 * i + 1] == 0.0f && output[4 * i + 2] == 0.0f && output[4 * i + 3] == 0.0f);
+  }
+  std::array<float, 50> mono{};
+  adapter.mix(mono.data(), mono.size(), 1, 48000, 1.0f);
+  for (std::size_t i = 0; i < mono.size(); ++i) {
+    CHECK(mono[i] == 0.5f * expected[i + 200].left);
+  }
+}
+
+void deviceCallback() {
+  AudioManager audio;
+  CHECK(audio.initialize());
+  CHECK(audio.playRealtimeMusic(score(), {.voiceLimit = 1}));
+  for (int i = 0; i < 100 && audio.realtimeMusicStats().stolenVoices == 0; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  CHECK(audio.realtimeMusicStats().stolenVoices > 0);
+  CHECK(audio.crossfadeRealtimeMusic(0, 1, .5f));
+  for (int i = 0; i < 16; ++i) CHECK(audio.playRealtimeMusic(score()));
+  CHECK(audio.playMusicLoop({1, 1, 0, 0}));
+  CHECK(!audio.setRealtimeMusicTrackMix(0, {}));
+  audio.stopMusic();
+}
+
+} // namespace
+
+int main() {
+  clockAndDelay();
+  seedAndBlockSize();
+  mixerAndBudget();
+  meterAndPingPong();
+  deviceFormats();
+  deviceCallback();
+}

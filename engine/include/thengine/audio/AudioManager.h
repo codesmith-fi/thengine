@@ -1,5 +1,7 @@
 #pragma once
 
+#include "thengine/audio/RealtimeMusic.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -224,6 +226,16 @@ public:
    * Returns false for empty or misaligned data or without a playback device.
    */
   bool playMusicLoop(std::vector<int16_t> stereo) noexcept;
+  /** Prepare and start a live score on the sound device's callback clock.
+   * Call from the main thread. Invalid scores throw before changing playback.
+   * Returns false if the audio device or its postmix callback is unavailable.
+   */
+  bool playRealtimeMusic(MusicSequence score, RealtimeMusicOptions options = {});
+  bool setRealtimeMusicTrackMix(std::size_t track, MusicTrackMix mix,
+                                std::uint32_t rampFrames = 480) noexcept;
+  bool crossfadeRealtimeMusic(std::size_t outgoing, std::size_t incoming, float incomingGain,
+                              std::uint32_t rampFrames = 4800) noexcept;
+  [[nodiscard]] RealtimeMusicStats realtimeMusicStats() const noexcept;
   void stopMusic() noexcept;
   /** Music bus volume in [0, 100], independent of SFX and ambient loops. */
   void setMusicVolume(int volume) noexcept;

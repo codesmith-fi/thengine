@@ -52,7 +52,7 @@ renders a typed score to one cycle of interleaved stereo S16 PCM at 48 kHz.
 A score sets a tempo in beats per minute and a loop duration in beats.
 Tracks select an instrument, gain and pan. Each note specifies its onset and
 gate length in beats, MIDI pitch (69 is A4 at 440 Hz), and velocity from 0 to 1.
-Each instrument mixes up to eight partials under one amplitude ADSR. Each
+Each instrument mixes up to eight partials under one amplitude DADSR. Each
 partial has a gain from 0 to 1 and a waveform selected from `Sine`,
 `Triangle`, `Saw`, `Pulse` and `Noise`. Pitched partials use a frequency
 ratio from 0.1 to 16 relative to the note. Pulse width is a duty cycle from
@@ -63,13 +63,17 @@ Notes mix at sample positions, and tails wrap across the cycle boundary.
 An instrument can use a low-pass or high-pass filter, or both stages in
 series for a band-pass response. The high-pass cutoff sets the lower edge
 of the band and the low-pass cutoff sets the upper edge. Set a base cutoff
-for either stage and optionally its peak cutoff. The normalized ADSR level interpolates from
+for either stage and optionally its peak cutoff. The normalized envelope level interpolates from
 the base at level 0 to the peak at level 1. The peak may be below the base
-for a downward sweep. The optional `filterEnvelope` has its own ADSR and
+for a downward sweep. The optional `filterEnvelope` has its own envelope and
 uses the same note-on and note-off times as the amplitude envelope. If it
 is absent, the amplitude envelope also controls the filter. With neither
 peak cutoff set, the filter is static. Attack and release range from
-0.001 to 10 seconds, decay from 0 to 10 seconds and sustain from 0 to 1.
+0.001 to 10 seconds, delay and decay from 0 to 10 seconds, and sustain
+from 0 to 1. Set the trailing `synth::Adsr::delay` field to hold the
+envelope at zero before its attack. The gate remains relative to note-on.
+A gate that closes before or at the end of the delay stays silent. The
+oscillator phases, pitch modulations and gate clock run during the delay.
 
 ```cpp
 #include "thengine/audio/MusicSequencer.h"
@@ -102,10 +106,10 @@ range on a dedicated bus. Use `stopMusic` to release the loop.
 Set `MusicInstrument::oscillators` to select A/B synthesis in place of its
 partial list. A and B each use a `MusicPartial` for waveform, ratio, gain
 and pulse width, plus `detuneCents` from −100 to +100 for pitched waveforms.
-B is disabled by default. A uses the instrument's amplitude ADSR. When
-enabled, B shares that ADSR unless `bEnvelope` supplies its own. Both use
+B is disabled by default. A uses the instrument's amplitude envelope. When
+enabled, B shares that envelope unless `bEnvelope` supplies its own. Both use
 the note's gate. The combined signal passes through the instrument's voice
-filter, whose cutoff uses the filter ADSR or A's ADSR as before.
+filter, whose cutoff uses the filter envelope or A's envelope as before.
 
 Note velocity scales the whole note. `bVelocityAmount` also adjusts B's
 level relative to A, using `lerp(1, velocity, bVelocityAmount)`. A value
@@ -155,7 +159,7 @@ pitched oscillators.
 ### Pitch step sequencer
 
 Set `MusicInstrument::pitchSequencer` to apply a SID-style arpeggio or a
-pitch attack. Each voice advances at an audio-clock rate from 1 to 100 Hz
+pitch attack. Each voice advances at an audio-clock rate from 0.125 to 1000 Hz
 (default 50 Hz). Supply 1–32 signed offsets from −48 to +48 semitones.
 For example, `[0, 4, 7]` cycles through a major chord, and `[24, 12, 0]`
 with looping disabled gives a one-shot descending pitch attack. Each step
@@ -165,7 +169,9 @@ filter envelopes keep running through each change. Vibrato, tuning and
 portamento still apply. Unpitched noise ignores pitch steps.
 
 The effect is disabled by default. With `loop` disabled, the last offset
-holds until the voice ends. With `keySync` enabled, each note starts at
+holds until the voice ends. Set `pingPong: true` together with `loop: true`
+to alternate directions without playing either endpoint twice. Three
+steps play as 0, 1, 2, 1, 0, 1, and a single-step patch stays on that step. With `keySync` enabled, each note starts at
 step zero. With it disabled, each voice starts from the shared sample
 clock, including the fraction of the current step already elapsed.
 A non-looping free-running sequence therefore holds the final step for
@@ -181,6 +187,7 @@ repeats the rendered cycle, including its clock phase.
     "rateHz": 50,
     "steps": [0, 3, 7],
     "loop": true,
+    "pingPong": true,
     "keySync": true
   }
 }
@@ -200,6 +207,66 @@ to all its pitched oscillators. Advance the oscillator phases with the
 resulting frequency. The clock uses bounded integer state. Voice reset
 and stepping allocate nothing. The offline music renderer uses the same
 cursor.
+
+### Meter and loop length
+
+Tempo is measured in quarter notes per minute. `MusicSequence::timeSignature`
+defaults to 4/4. The numerator may be 1–32 and the denominator may be 2, 4,
+8 or 16. `musicBeatsPerBar` reports quarter-note beats per bar, and
+`musicStepsPerBar` reports sixteenth-note steps for an editor grid.
+For example, 7/8 has 3.5 beats and 14 steps per bar. Multiply the beat count
+by `60 / bpm` for the duration in seconds. Set `loopBars` to a positive
+value to derive the loop length from whole bars. With its default of zero,
+playback uses the authored `loopBeats` value. Note positions and lengths
+always use quarter-note beats.
+
+### Real-time playback
+
+Use [RealtimeMusic.h](../../engine/include/thengine/audio/RealtimeMusic.h)
+to render blocks of 48 kHz stereo float frames. The transport owns its
+score, validates it and prepares its events, filters, pitch cursors and
+optional master reverb during construction. Call `render` from one audio
+consumer and enqueue controls from one producer. Rendering and mix
+commands use fixed storage and lock-free atomics. Repeating events use the
+same seeded per-track and per-note noise streams. When generating score
+or arpeggio data in game code, `deriveMusicSeed(gameSeed, trackId, stepId)`
+provides repeatable per-step seeds that are independent of generation order.
+Voices, filter tails,
+reverb and the free-running pitch clock continue across loop boundaries.
+Portamento uses the same overlap and envelope retrigger rules as offline
+rendering.
+
+For device playback, `AudioManager::playRealtimeMusic` takes the score by
+value and runs the transport in SDL's audio callback. The device path
+converts the 48 kHz output to the device rate using linear interpolation
+and mixes it into the front pair or mono channel. It shares the existing
+music bus volume and replaces the current music loop. Invalid scores
+throw before replacement. The method returns false if the device or its
+postmix callback is unavailable. Use `stopMusic` for either mode. Device
+playback was verified with SDL's native dummy driver.
+
+```cpp
+// Track 0 is exploration, track 1 is combat. Start track 1 at gain 0.
+audio.playRealtimeMusic(score, {.trackCapacity = 4, .seed = levelSeed});
+// Fade exploration out and combat in over 250 ms.
+audio.crossfadeRealtimeMusic(0, 1, 0.8f, 12000);
+```
+
+One score can address 16 instrument slots and 4 mixer tracks by default.
+Set `trackCapacity` up to 32 at setup. `setRealtimeMusicTrackMix` changes
+track gain, pan or mute, with a timed ramp from the current stereo gains.
+`crossfadeRealtimeMusic` queues both track changes together and keeps
+each track's pan. Both controls return false for invalid values or when the
+64-command queue is full. Commands take effect at the next render block.
+
+Playback allows up to 16 concurrent notes and 32 sources, including
+additive partials. Set lower limits for constrained devices. A new
+note that exceeds either budget replaces the oldest released voice first,
+then the oldest held voice. A score can schedule up to 32 note starts on
+one sample. `realtimeMusicStats` reports stolen voices, queue saturation
+and callback deadline overruns. The deadline counter measures music work
+against the device buffer's duration. Hardware underrun telemetry depends
+on the device backend.
 
 ## Synthesis effects
 

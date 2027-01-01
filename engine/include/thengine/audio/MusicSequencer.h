@@ -69,12 +69,29 @@ struct MusicTrack {
   std::vector<MusicNote> notes;
 };
 
+struct MusicTimeSignature {
+  int numerator = 4;
+  int denominator = 4;
+};
+
+/// Quarter-note beats and sixteenth-note steps per bar. Invalid meters throw.
+[[nodiscard]] double musicBeatsPerBar(MusicTimeSignature meter);
+[[nodiscard]] int musicStepsPerBar(MusicTimeSignature meter);
+
+/// Derive a repeatable procedural stream from a game seed, track and note or step ID.
+[[nodiscard]] std::uint32_t deriveMusicSeed(std::uint32_t seed, std::uint32_t track,
+                                           std::uint32_t step) noexcept;
+
 struct MusicSequence {
   double bpm = 64.0;
   double loopBeats = 16.0;
   std::vector<MusicInstrument> instruments;
   std::vector<MusicTrack> tracks;
+  MusicTimeSignature timeSignature{};
+  unsigned loopBars = 0; ///< If nonzero, derive the loop length from the meter.
 };
+
+[[nodiscard]] double musicLoopBeats(const MusicSequence &sequence);
 
 /**
  * Render one cycle as interleaved stereo S16 PCM at synth::kSampleRate.

@@ -29,6 +29,7 @@ set(THENGINE_SOURCES
     src/audio/AudioManager.cpp
     src/audio/MusicLoopStream.cpp
     src/audio/MusicSequencer.cpp
+    src/audio/RealtimeMusic.cpp
     src/audio/MusicPitchSequencer.cpp
     src/audio/SynthEffects.cpp
     src/audio/StbVorbis.cpp
@@ -222,6 +223,12 @@ if(BUILD_TESTING)
     target_link_libraries(thengine_music_sequencer_tests PRIVATE thengine ${_THENGINE_SDL3_TARGET})
     add_test(NAME thengine_music_sequencer_tests COMMAND thengine_music_sequencer_tests)
     set_tests_properties(thengine_music_sequencer_tests PROPERTIES ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
+
+    add_executable(thengine_realtime_music_tests tests/RealtimeMusicTests.cpp)
+    target_include_directories(thengine_realtime_music_tests PRIVATE src)
+    target_link_libraries(thengine_realtime_music_tests PRIVATE thengine)
+    add_test(NAME thengine_realtime_music_tests COMMAND thengine_realtime_music_tests)
+    set_tests_properties(thengine_realtime_music_tests PROPERTIES ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
 
     add_executable(thengine_audio_manager_tests tests/AudioManagerTests.cpp)
     target_link_libraries(thengine_audio_manager_tests PRIVATE thengine)

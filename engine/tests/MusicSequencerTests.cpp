@@ -312,7 +312,7 @@ void pitchSequenceJson() {
   CHECK(!disabled.active() && disabled.nextMultiplier() == 1);
   for (const auto invalid : {R"({"enabled":true})", R"({"steps":[-49]})", R"({"steps":[1.25]})",
                              R"({"steps":[18446744073709551615]})", R"({"rateHz":0})",
-                             R"({"rateHz":100.0001})", R"({"keySync":1})", R"({"typo":1})", "{"}) {
+                             R"({"rateHz":1000.0001})", R"({"keySync":1})", R"({"typo":1})", "{"}) {
     bool rejected = false;
     try {
       (void)parseMusicPitchSequencer(invalid);

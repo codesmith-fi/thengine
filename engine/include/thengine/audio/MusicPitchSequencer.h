@@ -13,10 +13,11 @@ namespace thengine::audio {
 
 struct MusicPitchSequencer {
   bool enabled = false;
-  float rateHz = 50.0f; ///< 1–100 steps per second.
+  float rateHz = 50.0f; ///< 0.125–1000 steps per second.
   std::vector<int> steps{}; ///< Up to 32 offsets, each from -48 to +48 semitones.
   bool loop = true; ///< Hold the last step when false.
   bool keySync = true; ///< Start at step zero on each note when true.
+  bool pingPong = false; ///< Alternate directions without repeating endpoints. Requires loop.
 };
 
 /** Per-voice sample clock. Construction validates and copies the settings.
@@ -36,6 +37,7 @@ private:
   std::array<double, 32> multipliers_{};
   std::size_t size_ = 0;
   std::size_t step_ = 0;
+  std::size_t cycleSteps_ = 0;
   std::uint64_t phase_ = 0;
   std::uint64_t period_ = 0;
   std::uint64_t increment_ = 0;

@@ -10,11 +10,12 @@
 namespace thengine::audio {
 namespace {
 
-// All float rates between 1 and 100 are exact in this clock's fixed-point units.
-constexpr std::uint64_t kRateUnits = std::uint64_t{1} << 23;
+// All float rates between 0.125 and 1000 are exact in this clock's fixed-point units.
+constexpr std::uint64_t kRateUnits = std::uint64_t{1} << 26;
 
 void validate(const MusicPitchSequencer &settings) {
-  if (!(settings.rateHz >= 1 && settings.rateHz <= 100) || settings.steps.size() > 32 ||
+  if (!(settings.rateHz >= .125f && settings.rateHz <= 1000) || settings.steps.size() > 32 ||
+      (settings.pingPong && !settings.loop) ||
       (settings.enabled && settings.steps.empty()) ||
       !std::ranges::all_of(settings.steps, [](int step) { return step >= -48 && step <= 48; })) {
     throw std::invalid_argument("Invalid music pitch sequencer rate or steps");
@@ -46,6 +47,7 @@ MusicPitchStepper::MusicPitchStepper(const MusicPitchSequencer &settings, int sa
   if (!settings.enabled || std::ranges::all_of(settings.steps, [](int step) { return step == 0; })) return;
 
   size_ = settings.steps.size();
+  cycleSteps_ = settings.pingPong && size_ > 1 ? 2 * (size_ - 1) : size_;
   period_ = kRateUnits * static_cast<std::uint64_t>(sampleRate);
   increment_ = static_cast<std::uint64_t>(settings.rateHz * static_cast<double>(kRateUnits));
   for (std::size_t i = 0; i < size_; ++i) {
@@ -63,19 +65,19 @@ void MusicPitchStepper::noteOn(std::uint64_t absoluteSample) noexcept {
     step_ = size_ - 1;
     return;
   }
-  const auto phase = clockPhase(absoluteSample, increment_, period_ * size_);
+  const auto phase = clockPhase(absoluteSample, increment_, period_ * cycleSteps_);
   step_ = static_cast<std::size_t>(phase / period_);
   phase_ = phase % period_;
 }
 
 double MusicPitchStepper::nextMultiplier() noexcept {
   if (!active()) return 1.0;
-  const double multiplier = multipliers_[step_];
+  const double multiplier = multipliers_[step_ < size_ ? step_ : cycleSteps_ - step_];
   if (loop_ || step_ + 1 < size_) {
     phase_ += increment_;
     if (phase_ >= period_) {
       phase_ -= period_;
-      if (++step_ == size_) step_ = 0;
+      if (++step_ == cycleSteps_) step_ = 0;
     }
   }
   return multiplier;
@@ -92,10 +94,11 @@ MusicPitchSequencer parseMusicPitchSequencer(std::string_view text) {
       const auto &value = field.value();
       if (key == "enabled") result.enabled = value.get<bool>();
       else if (key == "loop") result.loop = value.get<bool>();
+      else if (key == "pingPong") result.pingPong = value.get<bool>();
       else if (key == "keySync") result.keySync = value.get<bool>();
       else if (key == "rateHz") {
         const double rate = value.get<double>();
-        if (!(rate >= 1 && rate <= 100)) throw std::invalid_argument("Invalid pitch sequencer rateHz");
+        if (!(rate >= .125 && rate <= 1000)) throw std::invalid_argument("Invalid pitch sequencer rateHz");
         result.rateHz = static_cast<float>(rate);
       } else if (key == "steps") {
         if (!value.is_array() || value.size() > 32) throw std::invalid_argument("Expected up to 32 pitch steps");
@@ -120,9 +123,11 @@ MusicPitchSequencer parseMusicPitchSequencer(std::string_view text) {
 
 std::string serializeMusicPitchSequencer(const MusicPitchSequencer &settings) {
   validate(settings);
-  return nlohmann::json{{"enabled", settings.enabled}, {"rateHz", settings.rateHz},
+  nlohmann::json object{{"enabled", settings.enabled}, {"rateHz", settings.rateHz},
                         {"steps", settings.steps}, {"loop", settings.loop},
-                        {"keySync", settings.keySync}}.dump();
+                        {"keySync", settings.keySync}};
+  if (settings.pingPong) object["pingPong"] = true;
+  return object.dump();
 }
 
 } // namespace thengine::audio

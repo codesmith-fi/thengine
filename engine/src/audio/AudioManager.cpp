@@ -2,6 +2,7 @@
 #include "thengine/audio/Synth.h"
 #include "thengine/DebugLogger.h"
 #include "audio/MusicLoopStream.h"
+#include "audio/RealtimeMusicOutput.h"
 
 #include <SDL3/SDL.h>
 
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -217,6 +219,27 @@ void renderEngineVoiceSegment(EngineVoiceState &voice, float intensity,
 struct AudioManager::Impl {
   SDL_AudioDeviceID deviceId = 0;
   MusicLoopStream music;
+  std::unique_ptr<detail::RealtimeMusicOutput> realtimeMusic;
+  std::atomic<detail::RealtimeMusicOutput *> realtimeInCallback{nullptr};
+  std::atomic<bool> realtimeReading{false};
+  std::atomic<int> realtimeVolume{100};
+  bool postmixInstalled = false;
+
+  static_assert(decltype(realtimeInCallback)::is_always_lock_free);
+  static_assert(decltype(realtimeReading)::is_always_lock_free);
+  static_assert(decltype(realtimeVolume)::is_always_lock_free);
+  static_assert(std::atomic<float>::is_always_lock_free);
+
+  void suspendRealtimeMusic() noexcept {
+    realtimeInCallback.store(nullptr);
+    // Sequential consistency pairs this with the callback's reader flag and pointer reload.
+    while (realtimeReading.load()) std::this_thread::yield();
+  }
+
+  void stopRealtimeMusic() noexcept {
+    suspendRealtimeMusic();
+    realtimeMusic.reset();
+  }
   static constexpr size_t kChannelCount = 8;
   std::array<SDL_AudioStream *, kChannelCount> streams{};
   /** Dedicated stream for continuous mining drill loop (not mixed with one-shot SFX). */
@@ -262,7 +285,7 @@ struct AudioManager::Impl {
   int sfxVolume = 100;
   float sfxGain = 1.0f;
   float timeDilation = 1.0f;
-  float lowPassCutoff = 22000.0f;
+  std::atomic<float> lowPassCutoff{22000.0f};
   float lpfState[2] = {0.0f, 0.0f};
   float reconnectTimer = 0.0f;
   bool initialized = false;
@@ -619,6 +642,7 @@ struct AudioManager::Impl {
   }
 
   bool reopenDevice() noexcept {
+    postmixInstalled = false;
     if (deviceId != 0) {
       SDL_CloseAudioDevice(deviceId);
       deviceId = 0;
@@ -642,7 +666,7 @@ struct AudioManager::Impl {
       return false;
     }
 
-    SDL_SetAudioPostmixCallback(deviceId, Impl::postmixCallback, this);
+    postmixInstalled = SDL_SetAudioPostmixCallback(deviceId, Impl::postmixCallback, this);
     SDL_ResumeAudioDevice(deviceId);
     initialized = true;
 
@@ -662,16 +686,24 @@ struct AudioManager::Impl {
   static void SDLCALL postmixCallback(void *userdata, const SDL_AudioSpec *spec,
                                       float *buffer, int buflen) noexcept {
     auto *impl = static_cast<AudioManager::Impl *>(userdata);
-    if (!impl || impl->lowPassCutoff >= 18000.0f || !buffer) {
-      return;
-    }
+    if (!impl || !buffer) return;
     const int sampleCount = buflen / static_cast<int>(sizeof(float));
+    if (spec && impl->realtimeInCallback.load()) {
+      impl->realtimeReading.store(true);
+      if (auto *live = impl->realtimeInCallback.load()) {
+        live->mix(buffer, sampleCount, spec->channels, spec->freq,
+                  impl->realtimeVolume.load(std::memory_order_relaxed) / 100.0f);
+      }
+      impl->realtimeReading.store(false);
+    }
+    const float cutoff = impl->lowPassCutoff.load(std::memory_order_relaxed);
+    if (cutoff >= 18000.0f) return;
     const int channels = (spec && spec->channels > 0) ? spec->channels : 2;
     const float sampleRate = (spec && spec->freq > 0)
                                  ? static_cast<float>(spec->freq)
                                  : static_cast<float>(kSampleRate);
     const float dt = 1.0f / sampleRate;
-    const float rc = 1.0f / (static_cast<float>(kTwoPi) * std::max(20.0f, impl->lowPassCutoff));
+    const float rc = 1.0f / (static_cast<float>(kTwoPi) * std::max(20.0f, cutoff));
     const float alpha = std::clamp(dt / (rc + dt), 0.001f, 1.0f);
 
     for (int i = 0; i < sampleCount; ++i) {
@@ -728,7 +760,7 @@ bool AudioManager::initialize() {
     return false;
   }
 
-  SDL_SetAudioPostmixCallback(m_impl->deviceId, Impl::postmixCallback, m_impl.get());
+  m_impl->postmixInstalled = SDL_SetAudioPostmixCallback(m_impl->deviceId, Impl::postmixCallback, m_impl.get());
   SDL_ResumeAudioDevice(m_impl->deviceId);
   m_impl->initialized = true;
 
@@ -966,12 +998,55 @@ void AudioManager::stopAllLoops() noexcept {
 }
 
 bool AudioManager::playMusicLoop(std::vector<int16_t> stereo) noexcept {
-  return m_impl->initialized && m_impl->music.play(m_impl->deviceId, std::move(stereo));
+  if (!m_impl->initialized || stereo.empty() || stereo.size() % 2 != 0) return false;
+  m_impl->suspendRealtimeMusic();
+  if (!m_impl->music.play(m_impl->deviceId, std::move(stereo))) {
+    m_impl->realtimeInCallback.store(m_impl->realtimeMusic.get());
+    return false;
+  }
+  m_impl->realtimeMusic.reset();
+  return true;
 }
 
-void AudioManager::stopMusic() noexcept { m_impl->music.stop(); }
+bool AudioManager::playRealtimeMusic(MusicSequence score, RealtimeMusicOptions options) {
+  if (!m_impl->initialized || !m_impl->postmixInstalled) return false;
+  auto prepared = std::make_unique<detail::RealtimeMusicOutput>(std::move(score), options);
+  m_impl->stopRealtimeMusic();
+  m_impl->music.stop();
+  m_impl->realtimeMusic = std::move(prepared);
+  m_impl->realtimeInCallback.store(m_impl->realtimeMusic.get());
+  return true;
+}
 
-void AudioManager::setMusicVolume(int volume) noexcept { m_impl->music.setVolume(volume); }
+bool AudioManager::setRealtimeMusicTrackMix(std::size_t track, MusicTrackMix mix,
+                                            std::uint32_t rampFrames) noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.setTrackMix(track, mix, rampFrames);
+}
+
+bool AudioManager::crossfadeRealtimeMusic(std::size_t outgoing, std::size_t incoming,
+                                         float incomingGain, std::uint32_t rampFrames) noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.crossfade(outgoing, incoming, incomingGain, rampFrames);
+}
+
+RealtimeMusicStats AudioManager::realtimeMusicStats() const noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  if (!live) return {};
+  auto stats = live->player.stats();
+  stats.callbackOverruns = live->overruns.load(std::memory_order_relaxed);
+  return stats;
+}
+
+void AudioManager::stopMusic() noexcept {
+  m_impl->stopRealtimeMusic();
+  m_impl->music.stop();
+}
+
+void AudioManager::setMusicVolume(int volume) noexcept {
+  m_impl->music.setVolume(volume);
+  m_impl->realtimeVolume.store(m_impl->music.volume(), std::memory_order_relaxed);
+}
 
 int AudioManager::getMusicVolume() const noexcept { return m_impl->music.volume(); }
 
