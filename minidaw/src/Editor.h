@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Playback.h"
+#include "Recorder.h"
 
 #include <filesystem>
 #include <functional>
@@ -41,6 +42,16 @@ private:
     /// Sound a note until the key stays up, or the mouse button when no key is given.
     void audition(int pitch, const std::string& instrument, int key = 0);
     void releaseNotes();
+    /// Start a take on the selected track, with a count-in when the song is stopped.
+    void startRecording();
+    void beginTake();
+    /// Advance the count-in or the take. Call before the notes of the frame.
+    void updateRecording();
+    void stopRecording();
+    /// Apply an edit of the take, and make the whole take one undo step.
+    void editTake(const std::function<void(Json&)>& edit);
+    [[nodiscard]] double takeTime();
+    void recordingControls();
     /// Apply instrument edits to the held preview notes.
     void syncNotes();
     void exitConfirmation();
@@ -66,8 +77,14 @@ private:
     std::map<std::string, InstrumentWindow> windows_;
     float previewVelocity_ = .8f;
     std::string previewInstrument_;
-    struct HeldNote { std::uint32_t id; int key; std::string instrument; Json patch; };
+    struct HeldNote { std::uint32_t id; int key; std::string instrument; Json patch; int pitch; double since; };
     std::vector<HeldNote> held_;
+    std::optional<Recorder> recorder_;
+    std::optional<std::size_t> countingTrack_;
+    Json takeStart_; ///< The project before the take changed it.
+    bool takeChanged_ = false;
+    bool overwrite_ = false;
+    bool metronome_ = true;
     std::string activePattern_;
     std::string activeInstrument_;
     std::string status_;

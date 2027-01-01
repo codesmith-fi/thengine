@@ -13,6 +13,17 @@ class Playback {
 public:
     bool initialize();
     void play(const Json& project);
+    /// Click one bar. Call play() when countedIn() turns true.
+    void countIn(const Json& project);
+    [[nodiscard]] bool countingIn() const { return countingIn_; }
+    [[nodiscard]] bool countedIn() const { return countingIn_ && audio_.realtimeMusicEnded(); }
+    [[nodiscard]] double countInBeat() const { return audio_.getRealtimeMusicBeat(); }
+    /// Make the metronome of the playing song audible or silent.
+    void setMetronome(bool on) { metronome_ = on; }
+    /// Silence one track of the playing song, or none.
+    void silence(std::optional<std::size_t> track) { silenced_ = track; }
+    /// Beats from the rendered position back to the one that is audible now.
+    [[nodiscard]] double latencyBeats() const;
     /// Make edits audible in live playback. Call every frame.
     void sync(const Json& project);
     /// Why the latest arrangement cannot play, while live playback continues the previous one.
@@ -36,6 +47,7 @@ public:
 private:
     void syncScore(const Json& project);
     bool submitScore(const Json& project);
+    void syncMetronome();
     void syncInstruments(const Json& instruments);
     void syncMixer(const Json& project);
     struct Rendered {
@@ -54,6 +66,11 @@ private:
     std::vector<Instrument> instruments_;
     TrackMap tracks_;
     MixerSettings mixer_;
+    std::size_t first_ = 0; ///< Score index of the first song track. One after the metronome.
+    std::optional<std::size_t> silenced_;
+    bool metronome_ = false;
+    bool clickAudible_ = false;
+    bool countingIn_ = false;
     bool live_ = false;
     bool playing_ = false;
     bool rendering_ = false;

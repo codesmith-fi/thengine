@@ -89,6 +89,8 @@ void Editor::open(const std::filesystem::path& path) {
     const bool soundtrack = document.contains("schemaVersion");
     if (soundtrack) document = importSoundtrack(std::move(document));
     else (void)compileScore(document);
+    recorder_.reset();
+    countingTrack_.reset();
     playback_.stop();
     project_ = std::move(document);
     saved_ = project_.dump();
@@ -123,6 +125,7 @@ void Editor::setVolume(int volume) {
 }
 
 void Editor::undo() {
+    stopRecording();
     if (undo_.empty()) return;
     redo_.push_back(std::move(project_));
     project_ = std::move(undo_.back());
@@ -131,6 +134,7 @@ void Editor::undo() {
 }
 
 void Editor::redo() {
+    stopRecording();
     if (redo_.empty()) return;
     undo_.push_back(std::move(project_));
     project_ = std::move(redo_.back());
@@ -182,7 +186,9 @@ void Editor::audition(int pitch, const std::string& instrument, int key) {
         playback_.setVolume(project_.at("volume").get<int>());
         const auto& patch = project_.at("instruments").at(instrument);
         const auto id = playback_.noteOn(decodeInstrument(patch), pitch, previewVelocity_);
-        if (id) held_.push_back({id, key, instrument, patch});
+        if (!id) return;
+        held_.push_back({id, key, instrument, patch, pitch, ImGui::GetTime()});
+        if (key && recorder_) recorder_->noteOn(id, pitch, previewVelocity_, takeTime());
     });
 }
 
@@ -190,7 +196,12 @@ void Editor::releaseNotes() {
     std::erase_if(held_, [this](const HeldNote& note) {
         const bool down = note.key ? ImGui::IsKeyDown(static_cast<ImGuiKey>(note.key))
                                    : ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        if (!down) playback_.noteOff(note.id);
+        if (!down) {
+            playback_.noteOff(note.id);
+            if (recorder_) runAction([&] {
+                editTake([&](Json& project) { recorder_->noteOff(project, note.id, takeTime()); });
+            });
+        }
         return !down;
     });
 }
@@ -209,7 +220,11 @@ void Editor::keys() {
     if (io.WantTextInput) return;
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) io.KeyShift ? redo() : undo();
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) redo();
-    if (io.KeyCtrl || io.KeyAlt || previewInstrument_.empty() || !project_.at("instruments").contains(previewInstrument_)) return;
+    // A take plays the instrument of its track.
+    const auto take = recorder_ ? std::optional(recorder_->track()) : countingTrack_;
+    const auto instrument = take && *take < project_.at("tracks").size()
+        ? project_.at("tracks").at(*take).at("instrument").get<std::string>() : previewInstrument_;
+    if (io.KeyCtrl || io.KeyAlt || instrument.empty() || !project_.at("instruments").contains(instrument)) return;
     constexpr std::array lower{ImGuiKey_A, ImGuiKey_Z, ImGuiKey_S, ImGuiKey_X, ImGuiKey_D, ImGuiKey_F,
         ImGuiKey_V, ImGuiKey_G, ImGuiKey_B, ImGuiKey_H, ImGuiKey_N, ImGuiKey_J, ImGuiKey_K,
         ImGuiKey_Comma, ImGuiKey_L, ImGuiKey_Period, ImGuiKey_Semicolon};
@@ -217,9 +232,127 @@ void Editor::keys() {
         ImGuiKey_5, ImGuiKey_T, ImGuiKey_6, ImGuiKey_Y, ImGuiKey_7, ImGuiKey_U, ImGuiKey_I,
         ImGuiKey_9, ImGuiKey_O, ImGuiKey_0, ImGuiKey_P};
     for (int i = 0; i < static_cast<int>(lower.size()); ++i) {
-        if (ImGui::IsKeyPressed(lower[i], false)) audition(48 + i, previewInstrument_, lower[i]);
-        if (ImGui::IsKeyPressed(upper[i], false)) audition(60 + i, previewInstrument_, upper[i]);
+        if (ImGui::IsKeyPressed(lower[i], false)) audition(48 + i, instrument, lower[i]);
+        if (ImGui::IsKeyPressed(upper[i], false)) audition(60 + i, instrument, upper[i]);
     }
+}
+
+double Editor::takeTime() {
+    if (!playback_.playing()) return recorder_->latest();
+    // The keyboard is read once per frame, so a press is half a frame old on average.
+    const double frame = ImGui::GetIO().DeltaTime * .5 * project_.at("bpm").get<double>() / 60;
+    return recorder_->time(playback_.beat(), playback_.latencyBeats() + frame);
+}
+
+void Editor::editTake(const std::function<void(Json&)>& edit) {
+    auto next = project_;
+    edit(next);
+    if (next == project_) return;
+    if (!takeChanged_) {
+        if (undo_.size() == 64) undo_.erase(undo_.begin());
+        undo_.push_back(takeStart_);
+        redo_.clear();
+        takeChanged_ = true;
+        lastEditItem_ = 0;
+    }
+    project_ = std::move(next);
+}
+
+void Editor::startRecording() {
+    if (project_.at("tracks").empty()) throw std::runtime_error("Add a track to record on.");
+    if (playback_.playing()) {
+        if (!playback_.live()) throw std::runtime_error("Restart playback before you record.");
+        countingTrack_ = track_;
+        beginTake();
+        return;
+    }
+    playback_.setVolume(project_.at("volume").get<int>());
+    playback_.countIn(project_);
+    countingTrack_ = track_;
+    status_.clear();
+}
+
+void Editor::beginTake() {
+    const auto track = countingTrack_.value();
+    countingTrack_.reset();
+    recorder_.emplace(project_, track, overwrite_);
+    takeStart_ = project_;
+    takeChanged_ = false;
+    if (overwrite_) playback_.silence(track);
+    playback_.setMetronome(metronome_);
+    editTake([&](Json& project) { recorder_->advance(project, takeTime()); });
+}
+
+void Editor::updateRecording() {
+    if (countingTrack_) {
+        if (!playback_.countingIn() || *countingTrack_ >= project_.at("tracks").size()) {
+            countingTrack_.reset();
+        } else if (playback_.countedIn()) {
+            playback_.play(project_);
+            if (!playback_.live()) {
+                countingTrack_.reset();
+                playback_.stop();
+                throw std::runtime_error("This song is too dense to record over.");
+            }
+            beginTake();
+            // A key that went down just before the first beat belongs to the take.
+            for (const auto& note : held_)
+                if (note.key && ImGui::GetTime() - note.since < .15)
+                    recorder_->noteOn(note.id, note.pitch, previewVelocity_, 0);
+        }
+        return;
+    }
+    if (!recorder_) return;
+    if (!playback_.playing() || !recorder_->matches(project_)) {
+        stopRecording();
+        return;
+    }
+    playback_.setMetronome(metronome_);
+    const double now = takeTime();
+    if (recorder_->overwrite()) editTake([&](Json& project) { recorder_->advance(project, now); });
+}
+
+void Editor::stopRecording() {
+    if (countingTrack_) {
+        countingTrack_.reset();
+        if (playback_.countingIn()) playback_.stop();
+    }
+    if (!recorder_) return;
+    if (recorder_->matches(project_))
+        runAction([&] { editTake([&](Json& project) { recorder_->finish(project, takeTime()); }); });
+    const auto track = recorder_->track();
+    recorder_.reset();
+    playback_.silence(std::nullopt);
+    playback_.setMetronome(false);
+    // Show what was recorded.
+    if (takeChanged_ && track < project_.at("tracks").size())
+        selectClip(track, track == track_ ? std::max(0, clip_) : 0);
+}
+
+void Editor::recordingControls() {
+    const bool active = recorder_ || countingTrack_;
+    if (active) {
+        ImGui::PushStyleColor(ImGuiCol_Button, {.75f, .18f, .2f, 1});
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, {.85f, .26f, .28f, 1});
+    }
+    const char* label = countingTrack_ ? "Count-in###rec" : recorder_ ? "Recording###rec" : "Rec###rec";
+    const bool pressed = ImGui::Button(label);
+    if (active) ImGui::PopStyleColor(2);
+    ImGui::SetItemTooltip("Play the selected track's instrument on the computer keyboard.");
+    if (pressed) {
+        if (active) stopRecording();
+        else runAction([&] { startRecording(); });
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(recorder_.has_value());
+    ImGui::SetNextItemWidth(110);
+    int mode = overwrite_;
+    if (ImGui::Combo("##record-mode", &mode, "Mix\0Overwrite\0")) overwrite_ = mode == 1;
+    ImGui::SetItemTooltip("Mix adds notes. Overwrite replaces the notes of the recorded span, rests included.");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::Checkbox("Metronome", &metronome_);
+    ImGui::SetItemTooltip("Click while recording.");
 }
 
 void Editor::toolbar() {
@@ -229,8 +362,9 @@ void Editor::toolbar() {
     ImGui::SameLine();
     if (ImGui::Button("Redo")) redo();
     ImGui::SameLine();
-    ImGui::BeginDisabled(playback_.rendering() || playback_.playing());
+    ImGui::BeginDisabled(playback_.rendering() || playback_.playing() || playback_.countingIn());
     if (ImGui::Button("Play")) runAction([&] {
+        stopRecording();
         playback_.setVolume(project_.at("volume").get<int>());
         playback_.play(project_);
         status_ = playback_.live() ? "" : "Buffered preview. Restart playback to hear edits.";
@@ -238,9 +372,12 @@ void Editor::toolbar() {
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Stop")) {
-        playback_.stop();
         status_.clear();
+        stopRecording();
+        playback_.stop();
     }
+    ImGui::SameLine();
+    recordingControls();
     ImGui::SameLine();
     bool loop = loops(project_);
     if (ImGui::Checkbox("Loop", &loop)) { record(); project_["loop"] = loop; }
@@ -283,6 +420,7 @@ void Editor::toolbar() {
         ImGui::InputTextWithHint("##project-path", "Project or soundtrack path", &path_);
         const auto perform = [&] {
             if (fileAction_ == 1) {
+                recorder_.reset(); countingTrack_.reset();
                 playback_.stop(); project_ = newProject(); saved_ = project_.dump();
                 windows_.clear(); previewInstrument_.clear(); undo_.clear(); redo_.clear(); path_.clear(); selectClip(0, 0);
             } else if (fileAction_ == 2) open(path_);
@@ -399,7 +537,9 @@ void Editor::arrangement() {
             const auto& track = tracks[t];
             const float y = start.y + ruler + t * row;
             draw->AddRectFilled({origin.x, y + 1}, {start.x - 4, y + row - 2},
-                                t == track_ ? IM_COL32(49, 65, 87, 255) : IM_COL32(34, 45, 61, 255), 3);
+                                (recorder_ && recorder_->track() == t) || countingTrack_ == t
+                                    ? IM_COL32(150, 45, 55, 255)
+                                    : t == track_ ? IM_COL32(49, 65, 87, 255) : IM_COL32(34, 45, 61, 255), 3);
             const auto labelText = track.value("name", track.at("instrument").get<std::string>());
             draw->AddText({origin.x + 7, y + 7}, IM_COL32_WHITE, labelText.c_str());
             const auto& clips = track.at("clips");
@@ -543,6 +683,12 @@ void Editor::pianoRoll() {
     ImGui::SetNextItemWidth(68);
     float snap = static_cast<float>(snap_);
     if (ImGui::DragFloat("Snap", &snap, .01f, .0625f, 2.0f, "%.3f")) snap_ = std::clamp(snap, .0625f, 2.0f);
+    ImGui::SameLine();
+    if (ImGui::Button("Quantize")) {
+        auto snapped = pattern;
+        if (quantizeNotes(snapped, snap_)) { record(); pattern = std::move(snapped); }
+    }
+    ImGui::SetItemTooltip("Move the note starts of this pattern to the Snap grid. Undo restores them.");
     if (note_ >= 0 && static_cast<std::size_t>(note_) < notes.size()) {
         auto& current = notes.at(note_);
         ImGui::SetNextItemWidth(135);
@@ -822,6 +968,7 @@ bool Editor::frame() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, {0.071f, 0.086f, 0.12f, 1});
     ImGui::Begin("MiniDAW", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    runAction([&] { updateRecording(); });
     releaseNotes();
     keys();
     runAction([&] { toolbar(); });

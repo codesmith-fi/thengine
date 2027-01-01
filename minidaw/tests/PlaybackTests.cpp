@@ -88,4 +88,22 @@ int main() {
     CHECK(!playback.live() && playback.rendering());
     CHECK(reached([] { return playback.playing(); }));
     CHECK(reached([] { return !playback.playing(); }) && playback.takeError().empty());
+
+    // Recording counts one bar, then plays the song with the metronome and takes notes.
+    project = newProject();
+    project["bpm"] = 300;
+    playback.countIn(project);
+    CHECK(playback.countingIn() && !playback.playing());
+    CHECK(reached([] { return playback.countedIn(); }));
+    playback.play(project);
+    CHECK(!playback.countingIn() && playback.live() && plays());
+    playback.setMetronome(true);
+    playback.silence(0);
+    CHECK(plays() && playback.problem().empty());
+    addTrack(project);
+    CHECK(plays() && playback.problem().empty());
+    playback.setMetronome(false);
+    playback.silence(std::nullopt);
+    CHECK(plays() && playback.problem().empty());
+    playback.stop();
 }

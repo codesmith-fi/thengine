@@ -95,6 +95,27 @@ them to restore the default layout. Under Wayland the desktop places the main wi
   more than 32 notes start on one sample, a buffered preview requires a restart
   for edits. Live output clips at full scale, so leave headroom for resonance.
 
+## Record
+
+Select a track, press **Rec** and play on the computer keyboard. The keys play
+that track's instrument. From a stopped song, recording counts in one bar of
+clicks and starts at the beginning. While the song plays, **Rec** punches in at
+the current position. Press **Rec** again to stop recording and let the song
+continue, or press **Stop**. One **Undo** removes the whole take.
+
+- Where the track has a pattern, notes go into it. A pattern that is also placed
+  elsewhere first gets a copy of its own. Elsewhere, a new pattern starts at the
+  bar where recording started and covers whole bars up to the last note. An empty
+  pattern that is placed once grows in the same way.
+- **Mix** adds notes, so each loop round adds a layer. **Overwrite** replaces the
+  notes of the recorded span, rests included, and keeps the rest of the pattern.
+  The track's own notes are silent while you overwrite it.
+- **Metronome** clicks while recording. The count-in always clicks.
+- Notes are stored as you played them, moved back by the audio buffer's length.
+  **Quantize** in the pattern editor moves the note starts of the pattern to the
+  **Snap** grid.
+- Recording needs live playback. MIDI controllers are not supported yet.
+
 ## Instrument editor
 
 Select waveform cards to change partials or A/B oscillators. Switching
@@ -133,7 +154,7 @@ Use the editable MiniDAW project or a preset to preserve those settings.
 Run the headless editor and project tests after building the corresponding targets:
 
 ```sh
-cmake --build build-minidaw --target thengine_minidaw minidaw_project_tests minidaw_playback_tests minidaw_layout_tests
+cmake --build build-minidaw --target thengine_minidaw minidaw_project_tests minidaw_recorder_tests minidaw_playback_tests minidaw_layout_tests
 ctest --test-dir build-minidaw -R minidaw --output-on-failure
 ```
 

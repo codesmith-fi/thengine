@@ -26,9 +26,50 @@ bool same(const synth::ReverbSettings& a, const synth::ReverbSettings& b) {
     return a.size == b.size && a.decaySeconds == b.decaySeconds && a.dampingHz == b.dampingHz && a.wet == b.wet;
 }
 
+constexpr std::uint32_t kBufferFrames = 512;
+constexpr float kClickGain = .6f;
+
+Json clickPatch() {
+    return {{"envelope", {{"attack", .001}, {"decay", .05}, {"sustain", 0}, {"release", .02}}},
+            {"partials", Json::array({Json::array({1, 1})})}};
+}
+
+MusicTrack clickTrack(const MusicSequence& song, std::size_t instrument) {
+    MusicTrack track;
+    track.instrument = instrument;
+    track.gain = kClickGain;
+    const double beat = 4.0 / song.timeSignature.denominator;
+    const double length = musicLoopBeats(song);
+    for (int i = 0; i * beat < length - 1e-6; ++i) {
+        const bool downbeat = i % song.timeSignature.numerator == 0;
+        track.notes.push_back({i * beat, std::min(.1, length - i * beat), downbeat ? 96 : 84,
+                               downbeat ? .8f : .45f});
+    }
+    return track;
+}
+
 } // namespace
 
-bool Playback::initialize() { return audio_.initializeWithBufferFrames(512); }
+bool Playback::initialize() { return audio_.initializeWithBufferFrames(kBufferFrames); }
+
+double Playback::latencyBeats() const {
+    return kBufferFrames * score_.sequence.bpm / (60.0 * synth::kSampleRate);
+}
+
+void Playback::countIn(const Json& project) {
+    auto song = compileScore(project).sequence;
+    if (scoreJob_.valid()) throw std::runtime_error("Wait for the current render to finish.");
+    stop();
+    song.loopBeats = musicBeatsPerBar(song.timeSignature);
+    song.loopBars = 0;
+    song.instruments = {decodeInstrument(clickPatch())};
+    song.tracks = {clickTrack(song, 0)};
+    RealtimeMusicOptions options;
+    options.loop = false;
+    if (!audio_.playRealtimeMusic(std::move(song), std::move(options)))
+        throw std::runtime_error("Recording needs an audio device.");
+    countingIn_ = true;
+}
 
 void Playback::play(const Json& project) {
     // Live playback applies mute and solo in the mixer, where they can change.
@@ -51,8 +92,21 @@ void Playback::play(const Json& project) {
     options.automation = score.effects.automation;
     for (const auto& track : mixer.tracks) options.muted.push_back(track.mix.muted);
     options.adjustableEffects = true;
+    // The metronome is a silent first track of the live score, when there is room for it.
+    auto live = score;
+    const std::size_t click = live.sequence.tracks.size() < 32 && live.sequence.instruments.size() < 32;
+    if (click) {
+        const auto instrument = live.sequence.instruments.size();
+        live.sequence.instruments.push_back(decodeInstrument(clickPatch()));
+        live.sequence.tracks.insert(live.sequence.tracks.begin(), clickTrack(live.sequence, instrument));
+        options.muted.insert(options.muted.begin(), true);
+        options.delays.insert(options.delays.begin(), synth::DelaySettings{});
+        options.automation.insert(options.automation.begin(), MusicTrackAutomation{});
+        live.effects.delays.insert(live.effects.delays.begin(), synth::DelaySettings{});
+        live.effects.automation.insert(live.effects.automation.begin(), MusicTrackAutomation{});
+    }
     try {
-        live_ = audio_.playRealtimeMusic(score.sequence, std::move(options));
+        live_ = audio_.playRealtimeMusic(live.sequence, std::move(options));
     } catch (const std::invalid_argument&) {
         // Scores above the simultaneous-onset limit still support buffered playback.
         live_ = false;
@@ -60,10 +114,13 @@ void Playback::play(const Json& project) {
     if (live_) {
         instruments_.clear();
         for (const auto& entry : project.at("instruments").items()) instruments_.push_back({entry.key(), entry.value()});
+        if (click) instruments_.push_back({"", clickPatch()});
+        first_ = click;
+        clickAudible_ = false;
         arrangement_ = project;
         tracks_ = TrackMap(project.at("tracks"));
         mixer_ = std::move(mixer);
-        score_ = std::move(score);
+        score_ = std::move(live);
         playing_ = true;
         return;
     }
@@ -81,7 +138,14 @@ void Playback::sync(const Json& project) {
     tracks_.follow(project.at("tracks"));
     syncScore(project);
     syncMixer(project);
+    syncMetronome();
     syncInstruments(project.at("instruments"));
+}
+
+void Playback::syncMetronome() {
+    if (first_ && clickAudible_ != metronome_ &&
+        audio_.setRealtimeMusicTrackBaseMix(0, {kClickGain, 0.0f, !metronome_}))
+        clickAudible_ = metronome_;
 }
 
 void Playback::syncScore(const Json& project) {
@@ -120,6 +184,12 @@ bool Playback::submitScore(const Json& project) {
     next.loop = score_.loop;
     const auto mixer = decodeMixer(project);
     RealtimeScoreSettings settings;
+    if (first_) {
+        next.sequence.tracks.push_back(clickTrack(next.sequence, indexOf("")));
+        next.effects.automation.emplace_back();
+        next.effects.delays.emplace_back();
+        settings.muted.push_back(!clickAudible_);
+    }
     for (const auto& index : tracks_.current()) {
         auto& track = next.sequence.tracks.emplace_back();
         auto& automation = next.effects.automation.emplace_back();
@@ -153,9 +223,11 @@ void Playback::syncMixer(const Json& project) {
         if (!index) continue;
         const auto& track = wanted.tracks.at(*index);
         auto& playing = mixer_.tracks.at(i);
-        if (!same(playing.mix, track.mix) && audio_.setRealtimeMusicTrackBaseMix(i, track.mix))
-            playing.mix = track.mix;
-        if (!same(playing.delay, track.delay) && audio_.setRealtimeMusicTrackDelay(i, track.delay))
+        auto mix = track.mix;
+        if (index == silenced_) mix.muted = true;
+        if (!same(playing.mix, mix) && audio_.setRealtimeMusicTrackBaseMix(first_ + i, mix))
+            playing.mix = mix;
+        if (!same(playing.delay, track.delay) && audio_.setRealtimeMusicTrackDelay(first_ + i, track.delay))
             playing.delay = track.delay;
     }
     if (!same(mixer_.reverb, wanted.reverb) && audio_.setRealtimeMusicReverb(wanted.reverb))
@@ -174,6 +246,9 @@ void Playback::syncInstruments(const Json& instruments) {
 
 void Playback::stop() {
     live_ = false;
+    countingIn_ = false;
+    silenced_.reset();
+    first_ = 0;
     rendering_ = false;
     playing_ = false;
     tailEnd_.reset();
@@ -207,8 +282,8 @@ void Playback::update() {
         auto sounding = score_;
         if (live_) {
             sounding.effects.reverb = mixer_.reverb;
-            for (std::size_t i = 0; i < sounding.effects.delays.size(); ++i)
-                sounding.effects.delays[i] = mixer_.tracks.at(i).delay;
+            for (std::size_t i = 0; i < mixer_.tracks.size(); ++i)
+                sounding.effects.delays.at(first_ + i) = mixer_.tracks[i].delay;
         }
         const auto tail = std::chrono::duration<double>(musicTailSeconds(sounding.sequence, sounding.effects) + .1);
         tailEnd_ = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(tail);
