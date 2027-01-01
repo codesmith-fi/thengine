@@ -37,6 +37,9 @@ Applies to every task and every agent. Details: docs/Architecture.md, "Git Workf
 - Merge into `master` only after Erno has accepted the task. Finishing the work or passing tests is not acceptance.
 - After the merge, remove the worktree and delete the branch.
 
+## Build sanity
+- Absolutely no warnings or errors in the build. Everything must compile cleanly. Fix before committing, if necessary.
+
 ## Token efficiency (Säästöliekki, default)
 
 - Start with targeted searches. Never dump entire files over ~200 lines. Inspect only matching symbols, relevant surrounding lines or diff hunks.
