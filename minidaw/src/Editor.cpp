@@ -232,7 +232,7 @@ void Editor::toolbar() {
     ImGui::BeginDisabled(playback_.rendering() || playback_.playing());
     if (ImGui::Button("Play")) runAction([&] {
         playback_.setVolume(project_.at("volume").get<int>());
-        playback_.play(project_, loop_);
+        playback_.play(project_);
         status_ = playback_.live() ? "" : "Buffered preview. Restart playback to hear edits.";
     });
     ImGui::EndDisabled();
@@ -242,7 +242,9 @@ void Editor::toolbar() {
         status_.clear();
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Loop", &loop_);
+    bool loop = loops(project_);
+    if (ImGui::Checkbox("Loop", &loop)) { record(); project_["loop"] = loop; }
+    ImGui::SetItemTooltip("Saved with the song. Off plays it once, in games too.");
     ImGui::SameLine();
     int bpm = static_cast<int>(std::round(project_.at("bpm").get<double>()));
     ImGui::SetNextItemWidth(125);
@@ -371,7 +373,7 @@ void Editor::arrangement() {
     ImGui::SameLine();
     float beats = static_cast<float>(loopBeats());
     ImGui::SetNextItemWidth(105);
-    if (ImGui::DragFloat("Loop beats", &beats, .1f, 1, 1500, "%.2f")) {
+    if (ImGui::DragFloat(loops(project_) ? "Loop beats###length" : "Song beats###length", &beats, .1f, 1, 1500, "%.2f")) {
         record(); project_.erase("loopBars"); project_["loopBeats"] = std::clamp(beats, 1.0f, 1500.0f);
     }
 
@@ -826,6 +828,8 @@ bool Editor::frame() {
     ImGui::Separator();
     runAction([&] { arrangement(); pianoRoll(); });
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
+    if (!playback_.problem().empty())
+        ImGui::TextWrapped("Playing the last version that works. %s", playback_.problem().c_str());
     ImGui::End();
     runAction([&] { mixer(); });
     runAction([&] { inspector(); });

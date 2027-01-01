@@ -21,6 +21,16 @@ struct RealtimeMusicOptions {
   std::vector<bool> muted{}; ///< Optional initial mute by track index. See setTrackBaseMix.
   /// Reserve a delay for every track and the reverb, so setTrackDelay and setReverb work.
   bool adjustableEffects = false;
+  /// After its length, a one-shot continues with releases and echoes in place of silence.
+  bool ringOut = false;
+  bool allowEmpty = false; ///< Start without notes, which setScore can add later.
+};
+
+/// The parts of RealtimeMusicOptions that belong to a replacement score.
+struct RealtimeScoreSettings {
+  std::vector<MusicTrackAutomation> automation{}; ///< Replaces the curves of every track.
+  std::vector<synth::DelaySettings> delays{}; ///< By track index. Read for added tracks only.
+  std::vector<bool> muted{}; ///< By track index. Read for added tracks only.
 };
 
 struct MusicTrackMix {
@@ -53,6 +63,30 @@ public:
   /// Prepare on the producer thread. Throws for invalid synthesis settings.
   /// False on invalid index, excess sources or full queue. Includes held notes.
   bool setInstrument(std::size_t index, MusicInstrument instrument);
+
+  /** Replace notes, automation, tempo, length and each track's instrument during
+   * playback. Prepare on the producer thread. Playback keeps its beat position, or
+   * wraps when the score becomes shorter. A sounding note continues while its track,
+   * instrument, beat and pitch stay the same, and is released otherwise. New notes
+   * under the playhead start at once.
+   *
+   * Tracks and instruments keep their index. Give at least as many as in the
+   * previous score, and leave the notes of a removed track empty. Extra ones are
+   * added up to the capacities. Existing tracks keep their mix and delay, and
+   * existing instruments keep their patch, so use the setters to change those.
+   * Setters for an added track return false until the renderer has the new score.
+   *
+   * Throws std::invalid_argument for an invalid score, and playback continues
+   * unchanged. A score without notes is valid here. False when the queue shared with setInstrument is full.
+   */
+  bool setScore(MusicSequence sequence, RealtimeScoreSettings settings = {});
+  /// Choose what happens at the end of the score. Looping an ended score restarts it.
+  void setLoop(bool loop) noexcept;
+  /// Rendered position in quarter-note beats, including tempo changes.
+  [[nodiscard]] double beat() const noexcept;
+  /// True when a one-shot has reached its length. Its tail may still sound.
+  [[nodiscard]] bool ended() const noexcept;
+
   /// Rendered 48 kHz frames in this cycle. A one-shot stops at its length.
   [[nodiscard]] std::uint32_t frame() const noexcept;
 

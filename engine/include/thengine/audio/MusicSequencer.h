@@ -168,4 +168,14 @@ struct MusicLoopEffects {
 [[nodiscard]] std::vector<std::int16_t>
 renderMusicLoop(const MusicSequence &sequence, const MusicLoopEffects &effects);
 
+/// Seconds that releases, echoes and reverb continue after the end of a valid score.
+[[nodiscard]] double musicTailSeconds(const MusicSequence &sequence, const MusicLoopEffects &effects = {});
+
+/** Render a score that plays once. Nothing wraps into the beginning, and the
+ * buffer continues past the score's length for musicTailSeconds. Otherwise like
+ * renderMusicLoop, with the five-minute limit including that tail.
+ */
+[[nodiscard]] std::vector<std::int16_t>
+renderMusicOnce(const MusicSequence &sequence, const MusicLoopEffects &effects = {});
+
 } // namespace thengine::audio

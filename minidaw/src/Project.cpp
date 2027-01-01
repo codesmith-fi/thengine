@@ -114,6 +114,8 @@ Json exportSoundtrack(const Json& project) {
     auto result = filterFields(project, {"bpm", "loopBeats", "volume", "reverb", "noiseSeed"});
     result["schemaVersion"] = 1;
     result["loopBeats"] = cycleBeats(project);
+    // Only a song that plays once needs the field, so looping songs keep the original format.
+    if (!loops(project)) result["loop"] = false;
     result["tracks"] = tracksForExport(project);
     result["instruments"] = Json::object();
     for (const auto& entry : project.at("instruments").items()) {

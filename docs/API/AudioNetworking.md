@@ -57,6 +57,7 @@ for bar-based scores.
 | Use | API | Output |
 | --- | --- | --- |
 | Render at load time or export a loop | [`renderMusicLoop`](#offline-rendering) | One cycle of interleaved stereo S16 PCM at 48 kHz |
+| Render a song that plays once | [`renderMusicOnce`](#songs-that-play-once) | The score and its tail as interleaved stereo S16 PCM at 48 kHz |
 | Preview a score in an editor callback | [`RealtimeMusic::render`](#real-time-playback) | Successive stereo float blocks at 48 kHz |
 | Play a score and mix tracks during gameplay | [`AudioManager::playRealtimeMusic`](#real-time-playback) | Sample-clock playback on the audio device with ramped track controls |
 
@@ -322,6 +323,20 @@ Both `AudioManager` playback modes use the dedicated music volume from 0 to
 100. Call `update` for device recovery. The device clock drives playback
 between updates. Call `stopMusic` to release the music.
 
+#### Songs that play once
+
+`renderMusicOnce(sequence, effects)` takes the same score as `renderMusicLoop`.
+Releases, echoes and reverb continue after the score's length in place of
+wrapping into its beginning. `musicTailSeconds` returns the length of that tail,
+which counts toward the five-minute limit. Play the result with `loop` set to
+false in `AudioManager::playMusicBuffer`.
+
+In real time, set `loop` to false and `ringOut` to true in `RealtimeMusicOptions`.
+Without `ringOut` the output is silent after the score's length.
+`setRealtimeMusicLoop` changes the choice during playback, and looping a score
+that has ended starts it again. `realtimeMusicEnded` returns true from the
+score's length onward, while the tail may still sound.
+
 ### Real-time playback
 
 Use [RealtimeMusic.h](../../engine/include/thengine/audio/RealtimeMusic.h)
@@ -398,6 +413,31 @@ one sample. `realtimeMusicStats` reports stolen voices, queue saturation
 and callback deadline overruns. The deadline counter measures music work
 against the device buffer's duration. Hardware underrun telemetry depends
 on the device backend.
+
+#### Live score changes
+
+`player.setScore(sequence, settings)` and `audio.setRealtimeMusicScore` replace
+the notes, automation, tempo, length and each track's instrument during
+playback. The position stays on the same beat at a new tempo, and wraps when the
+score becomes shorter than it. A sounding note continues while its track,
+instrument, beat and pitch stay the same, and its end follows an edited
+duration. Otherwise it is released. A new note under the playhead starts at once
+for the rest of its length. Replaced curves move to their new values over 10 ms.
+
+Tracks and instruments keep their index for the life of the player. Supply at
+least as many as before, and leave the notes of a removed track empty. Extra
+tracks and instruments are added up to `trackCapacity` and `instrumentCapacity`.
+An added track takes its gain and pan from the score, and its delay and mute from
+`RealtimeScoreSettings`. Existing tracks keep their mix and delay, and existing
+instruments keep their patch. Setters for an added track return false until the
+renderer has taken the new score.
+
+Invalid scores throw `std::invalid_argument` and playback continues unchanged.
+False means that the queue is full, so retry the latest score later. Scores and
+instrument changes share one eight-entry queue and apply in order, at most one
+per render block. Preparation and reclamation happen on the producer. A score
+without notes is valid here, and `allowEmpty` also permits it at the start.
+`getRealtimeMusicBeat` reports the position in beats across tempo changes.
 
 #### Live instrument changes
 

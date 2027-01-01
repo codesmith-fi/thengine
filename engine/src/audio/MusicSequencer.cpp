@@ -85,7 +85,8 @@ void validateInstrument(const MusicInstrument &instrument) {
   }
 }
 
-void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, double secondsPerBeat) {
+void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, double secondsPerBeat,
+              bool allowEmpty) {
   const double loopBeats = musicLoopBeats(sequence);
   if (!inRange(sequence.bpm, 20, 300) ||
       !inRange(loopBeats * secondsPerBeat, .05, 300) ||
@@ -118,7 +119,7 @@ void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, do
       voiceWork += (note.duration * secondsPerBeat + release) * static_cast<double>(sourceCount);
     }
   }
-  if (notes == 0 || voiceWork > 128 * loopBeats * secondsPerBeat) {
+  if ((notes == 0 && !allowEmpty) || voiceWork > 128 * loopBeats * secondsPerBeat) {
     throw std::invalid_argument("Music loop is empty or exceeds its synthesis budget");
   }
 }
@@ -177,6 +178,8 @@ float OscillatorVoice::sample(const MusicPartial &partial, std::size_t frame, bo
 
   const double vibratoMultiplier = vibrato ? std::exp2(vibratoCents(frame) * vibratoScale / 1200.0) : 1.0;
   const double tunedStep = step * pitchMultiplier * vibratoMultiplier;
+  // A pitch lane can start during a note, which then continues from its current phase.
+  if (!runningPhase && frame > 0) phase = std::fmod(step * frame, synth::kTwoPi);
   runningPhase = true;
   lastStep = tunedStep;
   raw = pitchedSample(partial.waveform, width, tunedStep, phase);
@@ -318,6 +321,14 @@ void MusicVoice::release() noexcept {
   gateSeconds_ = static_cast<float>(gate / kRate);
 }
 
+void MusicVoice::holdFor(std::size_t frames) noexcept {
+  if (frames == 0) return release();
+  const auto gate = frame_ + frames;
+  length_ = length_ - gate_ + gate;
+  gate_ = gate;
+  gateSeconds_ = static_cast<float>(gate / kRate);
+}
+
 // Called immediately after start() with a new patch. Preserve elapsed gate
 // time and oscillator continuity without replaying the note from its onset.
 void MusicVoice::resume(const MusicVoice &old, std::uint64_t clock) noexcept {
@@ -427,6 +438,27 @@ void ParameterCurves::rewind() noexcept {
     if (curve) curve->next = 0;
 }
 
+void ParameterCurves::seek(std::size_t frame) noexcept {
+  for (auto &curve : curves_)
+    if (curve) curve->seek(frame);
+}
+
+VoiceModulation difference(const VoiceModulation &from, const VoiceModulation &to) noexcept {
+  return {.pitch = from.pitch - to.pitch, .cutoff = from.cutoff - to.cutoff,
+          .resonance = from.resonance - to.resonance, .pulseWidth = from.pulseWidth - to.pulseWidth,
+          .vibrato = from.vibrato - to.vibrato, .sourceB = from.sourceB - to.sourceB};
+}
+
+void addScaled(VoiceModulation &target, const VoiceModulation &change, float weight) noexcept {
+  target.varyingPitch |= change.pitch != 0;
+  target.pitch += change.pitch * weight;
+  target.cutoff += change.cutoff * weight;
+  target.resonance += change.resonance * weight;
+  target.pulseWidth += change.pulseWidth * weight;
+  target.vibrato += change.vibrato * weight;
+  target.sourceB += change.sourceB * weight;
+}
+
 VoiceModulation ParameterCurves::at(std::size_t frame) noexcept {
   VoiceModulation result;
   const auto curve = [this](MusicParameter parameter) -> auto & {
@@ -442,6 +474,12 @@ VoiceModulation ParameterCurves::at(std::size_t frame) noexcept {
   if (auto &lane = curve(MusicParameter::VibratoDepth)) result.vibrato = lane->at(frame);
   if (auto &lane = curve(MusicParameter::OscillatorBLevel)) result.sourceB = lane->at(frame);
   return result;
+}
+
+void MixCurve::seek(std::size_t frame) noexcept {
+  next = static_cast<std::size_t>(std::ranges::partition_point(points, [&](const MusicMixPoint &point) {
+    return frames(point.beat * secondsPerBeat) <= frame;
+  }) - points.begin());
 }
 
 float MixCurve::at(std::size_t frame) noexcept {
@@ -530,6 +568,40 @@ std::uint32_t deriveMusicSeed(std::uint32_t seed, std::uint32_t track, std::uint
   value = (value ^ (value >> 16)) * 0x7feb352du;
   value = (value ^ (value >> 15)) * 0x846ca68bu;
   return value ^ (value >> 16);
+}
+
+double musicTailSeconds(const MusicSequence &sequence, const MusicLoopEffects &effects) {
+  const double secondsPerBeat = 60.0 / sequence.bpm;
+  const double end = musicLoopBeats(sequence);
+  double tail = 0;
+  for (std::size_t i = 0; i < sequence.tracks.size(); ++i) {
+    const auto &track = sequence.tracks[i];
+    const auto &instrument = sequence.instruments.at(track.instrument);
+    const double release =
+        detail::voiceRelease(instrument, detail::filterEnabled(detail::trackFilter(sequence, effects, track.instrument)));
+    double last = -1;
+    for (const auto &note : track.notes)
+      if (note.velocity > 0) last = std::max(last, (note.beat + note.duration - end) * secondsPerBeat + release);
+    if (last == -1) continue;
+    if (i < effects.delays.size() && effects.delays[i].wet > 0) {
+      const auto &echo = effects.delays[i];
+      constexpr double kSilence = 1e-4;
+      const double repeats = echo.feedback > 0 ? std::ceil(std::log(kSilence) / std::log(echo.feedback)) : 0;
+      last += echo.seconds * (1 + repeats);
+    }
+    tail = std::max(tail, last);
+  }
+  // The decay time reaches -60 dB. Continue to about -90 dB.
+  if (effects.reverb.wet > 0) tail += 1.5 * effects.reverb.decaySeconds;
+  return tail;
+}
+
+std::vector<std::int16_t> renderMusicOnce(const MusicSequence &sequence, const MusicLoopEffects &effects) {
+  detail::validate(sequence, effects, 60.0 / sequence.bpm);
+  auto padded = sequence;
+  padded.loopBars = 0;
+  padded.loopBeats = musicLoopBeats(sequence) + musicTailSeconds(sequence, effects) * sequence.bpm / 60.0;
+  return renderMusicLoop(padded, effects);
 }
 
 std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence) {

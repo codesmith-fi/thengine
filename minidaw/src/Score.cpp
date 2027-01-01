@@ -251,6 +251,7 @@ thengine::audio::MusicInstrument decodeInstrument(const Json& patch) {
 Score compileScore(const Json& project, bool audition) {
     if (project.at("formatVersion") != 1) reject("project", "unsupported formatVersion");
     Score result;
+    result.loop = loops(project);
     auto& song = result.sequence;
     song.bpm = number(project.at("bpm"), "bpm", 20, 300);
     song.loopBeats = number(project.at("loopBeats"), "loopBeats", .05, 1500);
@@ -359,6 +360,26 @@ Score compileScore(const Json& project, bool audition) {
     return result;
 }
 
+bool loops(const Json& project) {
+    const auto loop = project.find("loop");
+    if (loop == project.end()) return true;
+    if (!loop->is_boolean()) reject("loop", "expected true or false");
+    return loop->get<bool>();
+}
+
+bool sameArrangement(const Json& a, const Json& b) {
+    const auto same = [](const Json& x, const Json& y, const char* key) {
+        const auto left = x.find(key), right = y.find(key);
+        if (left == x.end() || right == y.end()) return (left == x.end()) == (right == y.end());
+        return *left == *right;
+    };
+    for (const char* key : {"bpm", "loopBeats", "loopBars", "timeSignature", "patterns"})
+        if (!same(a, b, key)) return false;
+    return std::ranges::equal(a.at("tracks"), b.at("tracks"), [&](const Json& x, const Json& y) {
+        return same(x, y, "instrument") && same(x, y, "clips");
+    });
+}
+
 MixerSettings decodeMixer(const Json& project) {
     MixerSettings result;
     const auto& tracks = project.at("tracks");
@@ -397,11 +418,14 @@ void TrackMap::follow(const Json& tracks) {
         const auto added = firstDifference();
         for (auto& index : current_)
             if (index && *index >= added) ++*index;
-        for (std::size_t i = 0; i < current_.size(); ++i) {
-            if (current_[i] || removed_[i] != tracks.at(added)) continue;
-            current_[i] = added;
-            break;
+        std::size_t slot = 0;
+        while (slot < current_.size() && (current_[slot] || removed_[slot] != tracks.at(added))) ++slot;
+        if (slot == 32) slot = static_cast<std::size_t>(std::ranges::find_if(current_, [](const auto& index) { return !index; }) - current_.begin());
+        if (slot == current_.size()) {
+            current_.emplace_back();
+            removed_.emplace_back();
         }
+        current_[slot] = added;
         tracks_.insert(tracks_.begin() + static_cast<std::ptrdiff_t>(added), tracks.at(added));
     }
     tracks_ = tracks;

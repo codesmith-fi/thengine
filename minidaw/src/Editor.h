@@ -85,7 +85,6 @@ private:
     float zoom_ = 60.0f;
     float arrangementScale_ = 24.0f;
     double snap_ = .25;
-    bool loop_ = true;
 
     bool openFilePanel_ = false;
     bool mixerOpen_ = false;

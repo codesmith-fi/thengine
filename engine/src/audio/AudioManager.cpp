@@ -1048,6 +1048,27 @@ bool AudioManager::setRealtimeMusicInstrument(std::size_t index, MusicInstrument
   return live && live->player.setInstrument(index, std::move(instrument));
 }
 
+bool AudioManager::setRealtimeMusicScore(MusicSequence score, RealtimeScoreSettings settings) {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.setScore(std::move(score), std::move(settings));
+}
+
+bool AudioManager::setRealtimeMusicLoop(bool loop) noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  if (live) live->player.setLoop(loop);
+  return live != nullptr;
+}
+
+double AudioManager::getRealtimeMusicBeat() const noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live ? live->player.beat() : 0;
+}
+
+bool AudioManager::realtimeMusicEnded() const noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.ended();
+}
+
 std::uint32_t AudioManager::getRealtimeMusicFrame() const noexcept {
   const auto &live = m_impl->realtimeMusic;
   return live ? live->player.frame() : 0;
