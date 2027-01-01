@@ -309,7 +309,7 @@ void Editor::arrangement() {
     auto& tracks = project_.at("tracks");
     ImGui::TextUnformatted("Arrangement");
     ImGui::SameLine();
-    if (ImGui::Button("+ Track")) runAction([&] { record(); addTrack(project_); selectClip(tracks.size() - 1, 0); });
+    if (ImGui::Button("New Track")) runAction([&] { record(); addTrack(project_); selectClip(tracks.size() - 1, 0); });
     ImGui::SameLine();
     ImGui::BeginDisabled(tracks.empty());
     if (ImGui::Button("Copy Track")) trackClipboard_ = copyTrack(project_, track_);

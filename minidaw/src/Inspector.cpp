@@ -4,6 +4,7 @@
 #include "imgui.h"
 #include "misc/cpp/imgui_stdlib.h"
 
+#include <utility>
 #include <algorithm>
 #include <array>
 
@@ -359,18 +360,15 @@ void Editor::instrumentBar() {
     if (ImGui::Button("Edit instrument")) openInstrument();
     ImGui::SameLine();
     if (ImGui::Button("New Instrument")) {
-        auto& tracks = project_.at("tracks");
-        if (tracks.size() >= 32) throw std::invalid_argument("A project can contain up to 32 tracks.");
         record();
         const auto id = nextId(project_["instruments"], "instrument-");
         project_["instruments"][id] = {{"envelope", defaultEnvelope()},
                                        {"partials", Json::array({Json::array({1, .6})})}};
-        addTrack(project_);
-        tracks.back()["instrument"] = id;
-        tracks.back().erase("name"); // The track is labelled by its instrument.
-        selectClip(tracks.size() - 1, 0);
+        // Open its editor without changing which instrument the selected track plays.
+        const auto selected = std::exchange(activeInstrument_, id);
         openInstrument();
-        status_.clear();
+        activeInstrument_ = selected;
+        status_ = id + " created. Choose it in the instrument list to use it on the selected track.";
     }
 }
 
