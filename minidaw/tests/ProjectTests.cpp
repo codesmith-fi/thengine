@@ -1,0 +1,80 @@
+#include "Project.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+
+#define CHECK(condition) do { if (!(condition)) { std::cerr << "Failed line " << __LINE__ << ": " #condition << '\n'; std::exit(1); } } while (0)
+
+using namespace minidaw;
+using namespace thengine::audio;
+
+int main(int argc, char** argv) {
+    Json project = newProject();
+    CHECK(project.at("tracks").size() == 1);
+    const auto id = project["tracks"][0]["clips"][0]["pattern"].get<std::string>();
+    project["patterns"][id]["notes"].push_back(Json::array({.25, .75, 64, .5}));
+    project["tracks"][0]["clips"].push_back({{"pattern", id}, {"beat", 4}});
+    CHECK(compileScore(project).sequence.tracks.at(0).notes.at(1).beat == 4.25);
+    const auto copy = makeUnique(project, 0, 1);
+    project["patterns"][id]["notes"][0][2] = 60;
+    const auto sequence = compileScore(project).sequence;
+    CHECK(sequence.tracks[0].notes[0].pitch == 60);
+    CHECK(sequence.tracks[0].notes[1].pitch == 64);
+    CHECK(copy != id);
+    const auto patternSnapshot = project.at("patterns").at(id);
+    const auto clip = pastePattern(project, 0, patternSnapshot, 8);
+    const auto pasted = project.at("tracks").at(0).at("clips").at(clip).at("pattern").get<std::string>();
+    CHECK(pasted != id && project.at("patterns").at(pasted) == patternSnapshot);
+    (void)placePattern(project, 0, id, 12);
+    project.at("patterns").at(id).at("notes").at(0).at(2) = 72;
+    CHECK(compileScore(project).sequence.tracks.at(0).notes.at(0).pitch == 72);
+    CHECK(compileScore(project).sequence.tracks.at(0).notes.at(3).pitch == 72);
+    const auto snapshot = copyTrack(project, 0);
+    const auto newTrack = pasteTrack(project, snapshot);
+    const auto& originalClips = project.at("tracks").at(0).at("clips");
+    const auto& clonedTrack = project.at("tracks").at(newTrack);
+    CHECK(project.at("tracks").at(0).at("instrument") != clonedTrack.at("instrument"));
+    CHECK(clonedTrack.at("clips").at(0).at("pattern") != originalClips.at(0).at("pattern"));
+    CHECK(clonedTrack.at("clips").at(0).at("pattern") == clonedTrack.at("clips").at(3).at("pattern"));
+    project.at("tracks").erase(newTrack);
+    const auto game = exportSoundtrack(project);
+    auto imported = importSoundtrack(game);
+    CHECK(exportSoundtrack(imported) == game);
+
+    const auto pattern = imported["tracks"][0]["clips"][0]["pattern"].get<std::string>();
+    imported["patterns"][pattern]["automation"] = Json::array({
+        {{"target", "gain"}, {"points", Json::array({Json::array({0, 0.0, false})})}},
+        {{"target", "pan"}, {"points", Json::array({Json::array({0, .5, true}), Json::array({8, -.5, false})})}}
+    });
+    const auto score = compileScore(imported);
+    CHECK(score.effects.automation[0].gain.size() == 2);
+    CHECK(score.effects.automation[0].pan.at(1).beat == 8);
+    CHECK(score.effects.automation[0].pan.front().linearToNext);
+    const auto silent = renderMusicLoop(score.sequence, score.effects);
+    CHECK(std::ranges::all_of(silent, [](auto sample) { return sample == 0; }));
+    try {
+        (void)exportSoundtrack(imported);
+        CHECK(false);
+    } catch (const std::invalid_argument&) {
+    }
+    if (argc == 3) {
+        const auto dungeon = readDocument(argv[1]);
+        auto editable = importSoundtrack(dungeon);
+        CHECK(exportSoundtrack(editable) == dungeon);
+        const auto id = editable.at("tracks").at(0).at("clips").at(0).at("pattern").get<std::string>();
+        editable.at("patterns").at(id).at("notes").at(0).at(3) = .61;
+        editable.at("tracks").at(0).at("gain") = .2;
+        editable["extensions"] = {{"sourceTrace", "example.trace"}};
+        const auto destination = std::filesystem::path(argv[2]);
+        auto projectPath = destination;
+        projectPath += ".project.json";
+        writeDocument(projectPath, editable);
+        CHECK(readDocument(projectPath) == editable);
+        const auto exported = exportSoundtrack(editable);
+        CHECK(exported.at("tracks").at(0).at("gain") == .2);
+        CHECK(exported.at("tracks").at(0).at("notes").at(0).at(3) == .61);
+        writeDocument(destination, exported);
+    }
+
+}

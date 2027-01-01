@@ -9,10 +9,12 @@
 namespace thengine::audio {
 
 bool MusicLoopStream::play(SDL_AudioDeviceID device,
-                           std::vector<std::int16_t> stereo) noexcept {
+                           std::vector<std::int16_t> stereo, bool loop) noexcept {
   if (device == 0 || stereo.empty() || stereo.size() % 2 != 0) return false;
   unbind();
   m_stereo = std::move(stereo);
+  m_loop = loop;
+  m_frame.store(0, std::memory_order_relaxed);
   m_cursor = 0;
   if (bind(device)) return true;
   stop();
@@ -41,6 +43,7 @@ void MusicLoopStream::unbind() noexcept {
 void MusicLoopStream::stop() noexcept {
   unbind();
   m_stereo = std::vector<std::int16_t>{};
+  m_frame.store(0, std::memory_order_relaxed);
   m_cursor = 0;
 }
 
@@ -59,7 +62,11 @@ void SDLCALL MusicLoopStream::feed(void *userdata, SDL_AudioStream *stream,
                          bytesPerFrame * 2;
   std::array<std::int16_t, 4096> chunk;
   while (remaining > 0) {
-    const std::size_t count = std::min(remaining, chunk.size());
+    auto count = std::min(remaining, chunk.size());
+    if (!self.m_loop) {
+      count = std::min(count, self.m_stereo.size() - self.m_cursor);
+      if (count == 0) return;
+    }
     std::size_t cursor = self.m_cursor;
     std::size_t written = 0;
     while (written < count) {
@@ -67,11 +74,16 @@ void SDLCALL MusicLoopStream::feed(void *userdata, SDL_AudioStream *stream,
       std::copy_n(self.m_stereo.data() + cursor, length, chunk.data() + written);
       written += length;
       cursor += length;
-      if (cursor == self.m_stereo.size()) cursor = 0;
+      if (self.m_loop && cursor == self.m_stereo.size()) cursor = 0;
     }
     if (!SDL_PutAudioStreamData(stream, chunk.data(),
                                 static_cast<int>(count * sizeof(std::int16_t)))) return;
     self.m_cursor = cursor;
+    self.m_frame.store(static_cast<std::uint32_t>(cursor / 2), std::memory_order_relaxed);
+    if (!self.m_loop && cursor == self.m_stereo.size()) {
+      SDL_FlushAudioStream(stream);
+      return;
+    }
     remaining -= count;
   }
 }

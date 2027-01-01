@@ -87,6 +87,7 @@ device; a web build does not automatically make a game's controls touch-friendly
 
 - **`sandbox`** — 2D engine testbed demonstrating sprites, custom shaders, camera controls, and HUD layers, plus a post-processing example (`TAB`): a 3D scene rendered offscreen and drawn through a vignette `FullscreenPass`.
 - **`animbox`** — 3D animation and model examples, switched with `TAB`: a landing gear state machine, inverse kinematics for legs and a tracking arm, skinned fish, a turret with blended layers, and textured glTF characters (`--robot`).
+- **`thengine_minidaw`** — Optional desktop editor for thengine scores, patterns, instruments and mix automation. [MiniDAW guide](minidaw/README.md)
 - **`linkotahti`** — a small arcade and puzzle game: the demo and test project for PAK assets, streamed music, vector graphics and 2D physics. Also runs in the browser, see [Web build](#web-build-linkotähti-and-öttiäiset) ([README](linkotahti/README.md)).
 - **`ottiaiset`** — a sandbox of critters in water and on land that evolve by natural selection, with touch navigation and a WebGPU browser build ([README](ottiaiset/README.md)).
 - **`vectorbox`** — interactive vector-graphics & physics playground featuring multiple switchable modes (`F1` Aquarium with warp grid & physics shapes, `F2` DreamBlast, `F3` SpaceRogue).
@@ -157,6 +158,7 @@ cmake --build build -j
 | Option | Default | Description |
 | --- | --- | --- |
 | `BUILD_ENGINE` | `ON` | Build the `thengine` static library |
+| `BUILD_MINIDAW` | `OFF` | Build the MiniDAW editor and the optional Dear ImGui backend |
 | `BUILD_SANDBOX` | `ON` | Build the `sandbox` executable |
 | `BUILD_VECTORBOX` | `ON` | Build the `vectorbox` executable |
 | `BUILD_ANIMBOX` | `ON` in this repository, `OFF` in a game | Build the AnimBox animation examples |

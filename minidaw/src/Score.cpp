@@ -1,0 +1,295 @@
+#include "Project.h"
+
+#include <algorithm>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <vector>
+
+namespace minidaw {
+namespace {
+
+using namespace thengine::audio;
+
+[[noreturn]] void reject(const std::string& path, const char* reason) {
+    throw std::invalid_argument(path + ": " + reason);
+}
+
+double number(const Json& value, const std::string& path, double low, double high) {
+    if (!value.is_number()) reject(path, "expected a number");
+    const double result = value.get<double>();
+    if (!(result >= low && result <= high)) reject(path, "number out of range");
+    return result;
+}
+
+int integer(const Json& value, const std::string& path, int low, int high) {
+    if (!value.is_number_integer()) reject(path, "expected an integer");
+    return static_cast<int>(number(value, path, low, high));
+}
+
+void validateList(const Json& value, const std::string& path, std::size_t max) {
+    if (!value.is_array() || value.empty() || value.size() > max) reject(path, "invalid list size");
+}
+
+float setting(const Json& object, const std::string& path, const char* key,
+              double low, double high, float defaultValue = 0.0f) {
+    const auto value = object.find(key);
+    if (value == object.end()) return defaultValue;
+    return static_cast<float>(number(*value, path + "." + key, low, high));
+}
+
+synth::Adsr envelope(const Json& json, const std::string& path) {
+    return {.attack = setting(json, path, "attack", .001, 10),
+            .decay = setting(json, path, "decay", 0, 10),
+            .sustain = setting(json, path, "sustain", 0, 1),
+            .release = setting(json, path, "release", .001, 10),
+            .delay = setting(json, path, "delay", 0, 10)};
+}
+
+MusicWaveform waveform(const Json& value, const std::string& path) {
+    if (value == "sine") return MusicWaveform::Sine;
+    if (value == "triangle") return MusicWaveform::Triangle;
+    if (value == "saw") return MusicWaveform::Saw;
+    if (value == "pulse") return MusicWaveform::Pulse;
+    if (value == "noise") return MusicWaveform::Noise;
+    reject(path, "expected sine, triangle, saw, pulse or noise");
+}
+
+MusicPartial waveformSource(const Json& json, const std::string& path) {
+    return {.ratio = setting(json, path, "ratio", .1, 16, 1),
+            .gain = setting(json, path, "gain", 0, 1),
+            .waveform = waveform(json.at("waveform"), path + ".waveform"),
+            .pulseWidth = setting(json, path, "pulseWidth", .01, .99, .5f)};
+}
+
+MusicOscillator oscillator(const Json& json, const std::string& path) {
+    MusicOscillator result{
+        .partial = waveformSource(json, path),
+        .detuneCents = setting(json, path, "detuneCents", -100, 100)};
+    if (const auto vibrato = json.find("vibrato"); vibrato != json.end()) {
+        const auto vibratoPath = path + ".vibrato";
+        result.vibrato = MusicVibrato{
+            .waveform = waveform(vibrato->value("waveform", Json("sine")), vibratoPath + ".waveform"),
+            .rateHz = setting(*vibrato, vibratoPath, "rateHz", .01, 30),
+            .depthCents = setting(*vibrato, vibratoPath, "depthCents", 0, 200),
+            .pulseWidth = setting(*vibrato, vibratoPath, "pulseWidth", .01, .99, .5f)};
+    }
+    return result;
+}
+
+MusicOscillators oscillators(const Json& json, const std::string& path) {
+    MusicOscillators result{.a = oscillator(json.at("a"), path + ".a")};
+    if (const auto b = json.find("b"); b != json.end()) {
+        result.b = oscillator(*b, path + ".b");
+        result.bEnabled = true;
+    }
+    if (const auto env = json.find("bEnvelope"); env != json.end()) {
+        result.bEnvelope = envelope(*env, path + ".bEnvelope");
+    }
+    result.bVelocityAmount = setting(json, path, "bVelocityAmount", 0, 1);
+    return result;
+}
+
+synth::VoiceFilterSettings voiceFilter(const Json& json, const std::string& path) {
+    const auto cutoff = [&](const char* key) {
+        const float hz = setting(json, path, key, 0, 20000);
+        if (hz > 0.0f && hz < 20.0f) reject(path + "." + key, "expected zero or at least 20 Hz");
+        return hz;
+    };
+    const synth::VoiceFilterSettings filter{cutoff("highPassHz"), cutoff("lowPassHz"),
+                                           cutoff("lowPassPeakHz"), cutoff("highPassPeakHz")};
+    if (filter.lowPassPeakHz && !filter.lowPassHz) reject(path + ".lowPassPeakHz", "requires lowPassHz");
+    if (filter.highPassPeakHz && !filter.highPassHz) reject(path + ".highPassPeakHz", "requires highPassHz");
+    return filter;
+}
+
+MusicInstrument parseInstrument(const Json& json, const std::string& path) {
+    MusicInstrument result;
+    result.envelope = envelope(json.at("envelope"), path + ".envelope");
+    const auto partials = json.find("partials");
+    const auto pair = json.find("oscillators");
+    if ((partials == json.end()) == (pair == json.end())) reject(path, "expected either partials or oscillators");
+    if (pair != json.end()) {
+        result.oscillators = oscillators(*pair, path + ".oscillators");
+    } else {
+        const auto partialsPath = path + ".partials";
+        validateList(*partials, partialsPath, 8);
+        result.partials.clear();
+        for (const auto& partial : *partials) {
+            const auto entry = partialsPath + "[" + std::to_string(result.partials.size()) + "]";
+            if (partial.is_object()) {
+                result.partials.push_back(waveformSource(partial, entry));
+            } else {
+                if (!partial.is_array() || partial.size() != 2) {
+                    reject(entry, "expected [ratio, gain] or a waveform object");
+                }
+                result.partials.push_back({static_cast<float>(number(partial[0], entry + "[0]", .1, 16)),
+                                           static_cast<float>(number(partial[1], entry + "[1]", 0, 1))});
+            }
+        }
+    }
+    if (const auto filter = json.find("filter"); filter != json.end()) {
+        result.filter = voiceFilter(*filter, path + ".filter");
+    }
+    if (const auto env = json.find("filterEnvelope"); env != json.end()) {
+        result.filterEnvelope = envelope(*env, path + ".filterEnvelope");
+    }
+    if (const auto pitch = json.find("pitchSequencer"); pitch != json.end()) {
+        try {
+            result.pitchSequencer = parseMusicPitchSequencer(pitch->dump());
+        } catch (const std::invalid_argument& error) {
+            reject(path + ".pitchSequencer", error.what());
+        }
+    }
+    if (const auto glide = json.find("portamento"); glide != json.end()) {
+        result.portamento = {.enabled = glide->value("enabled", false),
+                             .seconds = setting(*glide, path + ".portamento", "seconds", .001, 2, .08f)};
+    }
+    return result;
+}
+
+synth::ReverbSettings reverb(const Json& json) {
+    const std::string path = ".reverb";
+    return {.size = setting(json, path, "size", .5, 2, 1),
+            .decaySeconds = setting(json, path, "decaySeconds", .2, 8, 2),
+            .dampingHz = setting(json, path, "dampingHz", 20, 20000, 4200),
+            .wet = setting(json, path, "wet", 0, 1)};
+}
+
+using Lane = std::map<double, MusicMixPoint>;
+
+void compileLane(Lane& points, const Json& lane, double start, double length,
+                 float base, float minValue) {
+    double previous = -1;
+    const auto& keys = lane.at("points");
+    if (keys.empty()) return;
+    if (keys.size() > 4096) reject("automation", "too many points");
+    for (const auto& key : keys) {
+        const double offset = number(key.at(0), "automation beat", 0, length);
+        if (offset >= length || offset <= previous)
+            reject("automation", "points must be ordered within the pattern");
+        previous = offset;
+        const float value = static_cast<float>(number(key.at(1), "automation value", minValue, 1));
+        points[start + offset] = {start + offset, value, key.at(2).get<bool>()};
+    }
+    points.at(start + previous).linearToNext = false;
+    points[start + length] = {start + length, base, false};
+}
+
+void copyLane(const Lane& source, std::vector<MusicMixPoint>& target) {
+    for (const auto& [beat, point] : source) target.push_back(point);
+}
+
+} // namespace
+
+thengine::audio::MusicInstrument decodeInstrument(const Json& patch) {
+    return parseInstrument(patch, "instrument");
+}
+
+Score compileScore(const Json& project, bool audition) {
+    if (project.at("formatVersion") != 1) reject("project", "unsupported formatVersion");
+    Score result;
+    auto& song = result.sequence;
+    song.bpm = number(project.at("bpm"), "bpm", 20, 300);
+    song.loopBeats = number(project.at("loopBeats"), "loopBeats", .05, 1500);
+    if (const auto meter = project.find("timeSignature"); meter != project.end()) {
+        song.timeSignature = {integer(meter->at("numerator"), "numerator", 1, 32),
+                              integer(meter->at("denominator"), "denominator", 2, 16)};
+    }
+    if (const auto bars = project.find("loopBars"); bars != project.end())
+        song.loopBars = static_cast<unsigned>(integer(*bars, "loopBars", 0, 1000));
+    const double cycle = musicLoopBeats(song);
+    if (!(cycle * 60 / song.bpm >= .05 && cycle * 60 / song.bpm <= 300))
+        reject("loop", "duration must be from 0.05 seconds to 5 minutes");
+    (void)integer(project.at("volume"), "volume", 0, 100);
+    if (const auto room = project.find("reverb"); room != project.end()) result.effects.reverb = reverb(*room);
+    if (const auto seed = project.find("noiseSeed"); seed != project.end()) {
+        if (!seed->is_number_integer()) reject("noiseSeed", "expected an unsigned 32-bit integer");
+        result.effects.noiseSeed = static_cast<std::uint32_t>(
+            number(*seed, "noiseSeed", 0, std::numeric_limits<std::uint32_t>::max()));
+    }
+
+    const auto& patches = project.at("instruments");
+    if (!patches.is_object() || patches.empty() || patches.size() > 32)
+        reject("instruments", "expected 1 to 32 named patches");
+    std::vector<std::string> instrumentIds;
+    for (const auto& item : patches.items()) {
+        instrumentIds.push_back(item.key());
+        song.instruments.push_back(parseInstrument(item.value(), item.key()));
+    }
+
+    const auto& patterns = project.at("patterns");
+    if (!patterns.is_object()) reject("patterns", "expected named patterns");
+    const auto& tracks = project.at("tracks");
+    if (!tracks.is_array() || tracks.size() > 32) reject("tracks", "expected up to 32 tracks");
+    const bool solo = audition && std::ranges::any_of(tracks, [](const Json& t) { return t.value("solo", false); });
+    std::size_t noteCount = 0;
+    for (const auto& track : tracks) {
+        const auto id = std::ranges::find(instrumentIds, track.at("instrument").get<std::string>());
+        if (id == instrumentIds.end()) reject("track", "unknown instrument");
+        MusicTrack typed;
+        typed.instrument = static_cast<std::size_t>(id - instrumentIds.begin());
+        typed.gain = static_cast<float>(number(track.at("gain"), "track gain", 0, 1));
+        typed.pan = static_cast<float>(number(track.at("pan"), "track pan", -1, 1));
+        const auto& clips = track.at("clips");
+        if (!clips.is_array() || clips.size() > 4096) reject("clips", "expected up to 4096 clips per track");
+        std::vector<std::pair<double, const Json*>> ordered;
+        for (const auto& clip : clips) {
+            const auto start = number(clip.at("beat"), "clip beat", 0, cycle);
+            const auto& pattern = patterns.at(clip.at("pattern").get<std::string>());
+            const auto length = number(pattern.at("length"), "pattern length", .001, cycle);
+            if (start >= cycle || length > cycle - start + 1e-8)
+                reject("clip", "pattern must fit inside the loop");
+            const auto& notes = pattern.at("notes");
+            if (!notes.is_array() || notes.size() > 4096 - noteCount)
+                reject("notes", "expected up to 4096 notes in the arrangement");
+            noteCount += notes.size();
+            for (const auto& note : notes) {
+                if (!note.is_array() || note.size() != 4) reject("note", "expected [beat, duration, pitch, velocity]");
+                const auto onset = number(note[0], "note beat", 0, length);
+                if (onset >= length) reject("note", "onset must precede the pattern end");
+                typed.notes.push_back({start + onset, number(note[1], "note duration", song.bpm / (60 * 48000), cycle),
+                    integer(note[2], "note pitch", 0, 127),
+                    static_cast<float>(number(note[3], "note velocity", 0, 1))});
+            }
+            ordered.emplace_back(start, &pattern);
+        }
+        const bool muted = audition && (track.value("mute", false) || (solo && !track.value("solo", false)));
+        if (muted) typed.gain = 0;
+        auto& automation = result.effects.automation.emplace_back();
+        std::ranges::sort(ordered, {}, &std::pair<double, const Json*>::first);
+        Lane gain;
+        Lane pan;
+        double gainEnd = -1;
+        double panEnd = -1;
+        for (const auto& [start, pattern] : ordered) {
+            if (!pattern->contains("automation")) continue;
+            const auto length = pattern->at("length").get<double>();
+            for (const auto& lane : pattern->at("automation")) {
+                if (lane.at("points").empty()) continue;
+                const auto target = lane.at("target").get<std::string>();
+                if (target == "gain") {
+                    if (start < gainEnd) reject("automation", "overlapping gain lanes");
+                    gainEnd = start + length;
+                    if (!muted) compileLane(gain, lane, start, length, typed.gain, 0);
+                } else if (target == "pan") {
+                    if (start < panEnd) reject("automation", "overlapping pan lanes");
+                    panEnd = start + length;
+                    if (!muted) compileLane(pan, lane, start, length, typed.pan, -1);
+                }
+            }
+        }
+        copyLane(gain, automation.gain);
+        copyLane(pan, automation.pan);
+        auto& delay = result.effects.delays.emplace_back();
+        if (const auto echo = track.find("delay"); echo != track.end()) {
+            delay = {.seconds = setting(*echo, "delay", "seconds", .005, 2, .35f),
+                     .feedback = setting(*echo, "delay", "feedback", 0, .8, .25f),
+                     .wet = setting(*echo, "delay", "wet", 0, 1)};
+        }
+        song.tracks.push_back(std::move(typed));
+    }
+    return result;
+}
+
+} // namespace minidaw

@@ -226,6 +226,10 @@ public:
    * Returns false for empty or misaligned data or without a playback device.
    */
   bool playMusicLoop(std::vector<int16_t> stereo) noexcept;
+  /// Play stereo S16 PCM at 48 kHz, optionally stopping at the end of one cycle.
+  bool playMusicBuffer(std::vector<int16_t> stereo, bool loop) noexcept;
+  /// Source frames queued to the device in the current cycle. May lead audible playback.
+  [[nodiscard]] std::uint32_t getMusicBufferFrame() const noexcept;
   /** Prepare and start a live score on the sound device's callback clock.
    * Call from the main thread. Invalid scores throw before changing playback.
    * Returns false if the audio device or its postmix callback is unavailable.

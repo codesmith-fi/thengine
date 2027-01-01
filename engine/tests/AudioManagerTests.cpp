@@ -1,8 +1,10 @@
 // Loop bus and per-play playback checks on SDL's dummy audio driver.
 #include "thengine/audio/AudioManager.h"
 
+#include <chrono>
 #include <cstdint>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 using thengine::audio::AudioManager;
@@ -101,10 +103,22 @@ int main() {
   audio.shutdown();
   CHECK(!audio.queueLoopSegment(0, segment.data(), segment.size()));
 
+  CHECK(audio.getMusicBufferFrame() == 0);
+
   // Volumes survive a restart of the device.
   CHECK(audio.initialize());
   CHECK(audio.getAmbientVolume() == 40);
   CHECK(audio.queueLoopSegment(3, segment.data(), segment.size()));
+
+  constexpr std::uint32_t frames = 601;
+  CHECK(audio.playMusicBuffer(std::vector<int16_t>(frames * 2, 1000), false));
+  for (int attempt = 0; attempt < 100 && audio.getMusicBufferFrame() < frames; ++attempt)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  CHECK(audio.getMusicBufferFrame() == frames);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  CHECK(audio.getMusicBufferFrame() == frames);
+  audio.stopMusic();
+  CHECK(audio.getMusicBufferFrame() == 0);
 
   if (g_failures != 0) {
     std::cerr << g_failures << " check(s) failed\n";

@@ -998,14 +998,22 @@ void AudioManager::stopAllLoops() noexcept {
 }
 
 bool AudioManager::playMusicLoop(std::vector<int16_t> stereo) noexcept {
+  return playMusicBuffer(std::move(stereo), true);
+}
+
+bool AudioManager::playMusicBuffer(std::vector<int16_t> stereo, bool loop) noexcept {
   if (!m_impl->initialized || stereo.empty() || stereo.size() % 2 != 0) return false;
   m_impl->suspendRealtimeMusic();
-  if (!m_impl->music.play(m_impl->deviceId, std::move(stereo))) {
+  if (!m_impl->music.play(m_impl->deviceId, std::move(stereo), loop)) {
     m_impl->realtimeInCallback.store(m_impl->realtimeMusic.get());
     return false;
   }
   m_impl->realtimeMusic.reset();
   return true;
+}
+
+std::uint32_t AudioManager::getMusicBufferFrame() const noexcept {
+  return m_impl->music.frame();
 }
 
 bool AudioManager::playRealtimeMusic(MusicSequence score, RealtimeMusicOptions options) {

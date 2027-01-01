@@ -242,6 +242,11 @@ always use quarter-note beats.
 overlapping notes at sample positions and wraps note releases and effect tails
 at the loop boundary. Set `MusicLoopEffects` to override filters by instrument
 index, add track delays, set a master reverb or choose the offline noise seed.
+Optional `MusicLoopEffects::automation` entries are indexed by track. Each gain
+or pan curve has ordered quarter-note points and can hold or interpolate linearly
+to the next point. The track's base setting applies before the first point and
+the last point holds to the end of the cycle. Automation is applied to the dry
+track before delay and master reverb.
 
 ```cpp
 #include "thengine/audio/AudioManager.h"
@@ -262,6 +267,10 @@ device. Score validation throws `std::invalid_argument` for invalid input or
 scores that exceed the rendering budget. Tempo ranges from 20 to 300 BPM, loop
 length from 0.05 seconds to five minutes, and note count up to 4096. Up to 32
 instruments and 32 tracks are available for offline rendering.
+
+Use `AudioManager::playMusicBuffer` with looping disabled to play a rendered
+buffer once. `getMusicBufferFrame` provides the frame queued to the device
+for buffered playback and may lead audible output.
 
 Both `AudioManager` playback modes use the dedicated music volume from 0 to
 100. Call `update` for device recovery. The device clock drives playback

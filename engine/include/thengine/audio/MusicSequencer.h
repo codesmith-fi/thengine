@@ -104,6 +104,20 @@ struct MusicSequence {
 [[nodiscard]] std::vector<std::int16_t>
 renderMusicLoop(const MusicSequence &sequence);
 
+struct MusicMixPoint {
+  double beat = 0.0; ///< Quarter-note position in the rendered cycle.
+  float value = 0.0f;
+  bool linearToNext = false;
+};
+
+/** Absolute automation for one track. Points are ordered by beat.
+ * The track setting applies before the first point. The last point holds.
+ */
+struct MusicTrackAutomation {
+  std::vector<MusicMixPoint> gain;
+  std::vector<MusicMixPoint> pan;
+};
+
 /**
  * Optional settings indexed by instrument and track. Listed filters override
  * the instrument's filter settings. Unlisted delays bypass the effect.
@@ -114,6 +128,7 @@ struct MusicLoopEffects {
   std::vector<synth::DelaySettings> delays;
   synth::ReverbSettings reverb;
   std::optional<std::uint32_t> noiseSeed{}; ///< Unset preserves the original offline noise streams.
+  std::vector<MusicTrackAutomation> automation{}; ///< Applied before track delay and master reverb.
 };
 
 [[nodiscard]] std::vector<std::int16_t>

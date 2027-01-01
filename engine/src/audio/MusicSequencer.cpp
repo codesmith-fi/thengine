@@ -313,6 +313,50 @@ float MusicVoice::next() noexcept {
   return osc ? wave * velocity_ : wave * velocity_ * envelope;
 }
 
+// Automation applies to the mixed dry track, including any wrapped releases.
+void applyTrackAutomation(std::span<synth::StereoFrame> dry, const MusicTrack &track,
+                          const MusicTrackAutomation &automation, double secondsPerBeat,
+                          double loopBeats) {
+  const auto validatePoints = [loopBeats](const auto &points, float minimum) {
+    double previous = -1;
+    for (const auto &point : points) {
+      if (!inRange(point.beat, 0, loopBeats) || point.beat <= previous ||
+          !inRange(point.value, minimum, 1)) {
+        throw std::invalid_argument("Invalid music automation point");
+      }
+      previous = point.beat;
+    }
+  };
+  validatePoints(automation.gain, 0);
+  validatePoints(automation.pan, -1);
+
+  struct Curve {
+    const std::vector<MusicMixPoint> &points;
+    float fallback;
+    double secondsPerBeat;
+    std::size_t next = 0;
+
+    float at(std::size_t frame) {
+      while (next < points.size() && frames(points[next].beat * secondsPerBeat) <= frame) ++next;
+      if (next == 0) return fallback;
+      const auto &last = points[next - 1];
+      if (!last.linearToNext || next == points.size()) return last.value;
+      const auto start = frames(last.beat * secondsPerBeat);
+      const auto end = frames(points[next].beat * secondsPerBeat);
+      return std::lerp(last.value, points[next].value, static_cast<float>(frame - start) / (end - start));
+    }
+  };
+
+  Curve gain{automation.gain, track.gain, secondsPerBeat};
+  Curve pan{automation.pan, track.pan, secondsPerBeat};
+  for (std::size_t frame = 0; frame < dry.size(); ++frame) {
+    const float mono = dry[frame].left * gain.at(frame);
+    float left, right;
+    synth::constantPowerGains(pan.at(frame), left, right);
+    dry[frame] = {mono * left, mono * right};
+  }
+}
+
 void mixNote(std::vector<synth::StereoFrame> &mix, const MusicNote &note,
              const MusicInstrument &instrument, double secondsPerBeat,
              float left, float right, const synth::VoiceFilterSettings &settings, float startCents,
@@ -366,7 +410,8 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
   const double secondsPerBeat = 60.0 / sequence.bpm;
   detail::validate(sequence, effects, secondsPerBeat);
   if (effects.filters.size() > sequence.instruments.size() ||
-      effects.delays.size() > sequence.tracks.size()) {
+      effects.delays.size() > sequence.tracks.size() ||
+      effects.automation.size() > sequence.tracks.size()) {
     throw std::invalid_argument("Music effects refer to missing instruments or tracks");
   }
   for (const auto &filter : effects.filters) (void)synth::VoiceFilter(filter);
@@ -381,8 +426,10 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
       const auto &instrument = sequence.instruments[track.instrument];
       const auto &filter = detail::trackFilter(sequence, effects, track.instrument);
       const bool delayed = i < effects.delays.size() && effects.delays[i].wet != 0.0f;
-      if (delayed) scratch.assign(mix.size(), {});
-      auto &target = delayed ? scratch : mix;
+      const bool automated = i < effects.automation.size() &&
+          (!effects.automation[i].gain.empty() || !effects.automation[i].pan.empty());
+      if (delayed || automated) scratch.assign(mix.size(), {});
+      auto &target = delayed || automated ? scratch : mix;
       float left, right;
       synth::constantPowerGains(track.pan, left, right);
       const auto offsets = instrument.portamento.enabled
@@ -393,11 +440,16 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
             ? deriveMusicSeed(*effects.noiseSeed, static_cast<std::uint32_t>(i),
                               static_cast<std::uint32_t>(n)) : 0u;
         detail::mixNote(target, track.notes[n], instrument, secondsPerBeat,
-                        left * track.gain, right * track.gain, filter,
+                        automated ? 1.0f : left * track.gain,
+                        automated ? 0.0f : right * track.gain, filter,
                         offsets.empty() ? 0.0f : offsets[n], pitchStepper, noiseSeed);
       }
-      if (!delayed) continue;
-      synth::applyLoopDelay(scratch, effects.delays[i]);
+      if (automated) {
+        detail::applyTrackAutomation(scratch, track, effects.automation[i], secondsPerBeat,
+                                     musicLoopBeats(sequence));
+      }
+      if (delayed) synth::applyLoopDelay(scratch, effects.delays[i]);
+      if (!delayed && !automated) continue;
       for (std::size_t frame = 0; frame < mix.size(); ++frame) {
         mix[frame].left += scratch[frame].left;
         mix[frame].right += scratch[frame].right;

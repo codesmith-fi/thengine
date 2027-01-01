@@ -145,6 +145,9 @@ Start here if you are integrating the engine or working as a coding agent. All p
 - [`ui/UIWidget.h`](../../engine/include/thengine/ui/UIWidget.h) — deprecated; retained for compatibility
 - [`ui/UIWindow.h`](../../engine/include/thengine/ui/UIWindow.h)
 
+[Optional ImGui desktop window](../../engine/include/thengine/ui/ImGuiWindow.h)
+is available from `thengine::imgui` when MiniDAW is enabled. See the [editor build guide](../../minidaw/README.md).
+
 ### Audio
 [Usage guide](AudioNetworking.md)
 

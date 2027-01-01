@@ -1,0 +1,214 @@
+#include "Project.h"
+
+#include <algorithm>
+#include <fstream>
+#include <stdexcept>
+#include <vector>
+
+namespace minidaw {
+namespace {
+
+Json defaultPatch() {
+    return {{"envelope", {{"attack", .015}, {"decay", .2}, {"sustain", .65}, {"release", .18}}},
+            {"partials", Json::array({Json::array({1, .6})})}};
+}
+
+double cycleBeats(const Json& project) {
+    const auto meter = project.value("timeSignature", Json::object());
+    const auto bars = project.value("loopBars", 0u);
+    return bars ? bars * thengine::audio::musicBeatsPerBar(
+        {meter.value("numerator", 4), meter.value("denominator", 4)}) : project.at("loopBeats").get<double>();
+}
+
+Json tracksForExport(const Json& project) {
+    Json result = Json::array();
+    const auto& tracks = project.at("tracks");
+    const auto& patterns = project.at("patterns");
+    const bool solo = std::ranges::any_of(tracks, [](const Json& t) { return t.value("solo", false); });
+    for (const auto& track : tracks) {
+        if (track.contains("delay") && track.at("delay").value("wet", 0.0) != 0.0)
+            throw std::invalid_argument("Emberborn export cannot include track delay.");
+        Json notes = Json::array();
+        for (const auto& clip : track.at("clips")) {
+            const auto& pattern = patterns.at(clip.at("pattern").get<std::string>());
+            const auto automation = pattern.find("automation");
+            if (automation != pattern.end() && std::ranges::any_of(*automation, [](const Json& lane) {
+                return !lane.at("points").empty();
+            })) throw std::invalid_argument("Emberborn export cannot include pattern automation.");
+            for (auto note : pattern.at("notes")) {
+                note.at(0) = note.at(0).get<double>() + clip.at("beat").get<double>();
+                notes.push_back(std::move(note));
+            }
+        }
+        if (!notes.empty()) {
+            const auto gain = track.value("mute", false) || (solo && !track.value("solo", false))
+                ? Json(0.0) : track.at("gain");
+            result.push_back({{"instrument", track.at("instrument")}, {"gain", gain},
+                              {"pan", track.at("pan")}, {"notes", std::move(notes)}});
+        }
+    }
+    if (result.empty()) throw std::invalid_argument("Add notes before exporting an Emberborn soundtrack.");
+    return result;
+}
+
+Json filterFields(const Json& object, std::initializer_list<const char*> supported) {
+    Json result = Json::object();
+    for (const auto* key : supported)
+        if (object.contains(key)) result[key] = object.at(key);
+    return result;
+}
+
+} // namespace
+
+std::string nextId(const Json& objects, const std::string& prefix) {
+    for (unsigned n = 1; ; ++n) {
+        auto id = prefix + std::to_string(n);
+        if (!objects.contains(id)) return id;
+    }
+}
+
+std::string addPattern(Json& project, double length) {
+    auto& patterns = project.at("patterns");
+    const auto id = nextId(patterns, "pattern-");
+    patterns[id] = {{"length", length}, {"notes", Json::array()}, {"automation", Json::array()}};
+    return id;
+}
+
+void addTrack(Json& project) {
+    auto& tracks = project.at("tracks");
+    if (tracks.size() >= 32) throw std::invalid_argument("A project can contain up to 32 tracks.");
+    const auto id = addPattern(project, std::min(4.0, cycleBeats(project)));
+    const auto& instruments = project.at("instruments");
+    if (instruments.empty()) throw std::invalid_argument("Create an instrument before adding a track.");
+    tracks.push_back({{"name", "Track " + std::to_string(tracks.size() + 1)},
+                      {"instrument", instruments.begin().key()}, {"gain", .6}, {"pan", 0.0},
+                      {"clips", Json::array({{{"pattern", id}, {"beat", 0.0}}})}});
+}
+
+Json newProject() {
+    Json result = {{"formatVersion", 1}, {"bpm", 120}, {"loopBeats", 16}, {"volume", 65},
+                   {"timeSignature", {{"numerator", 4}, {"denominator", 4}}},
+                   {"instruments", {{"sine", defaultPatch()}}}, {"patterns", Json::object()},
+                   {"tracks", Json::array()}};
+    addTrack(result);
+    return result;
+}
+
+Json importSoundtrack(Json source) {
+    if (source.at("schemaVersion") != 1) throw std::invalid_argument("Unsupported soundtrack version.");
+    source.erase("schemaVersion");
+    source["formatVersion"] = 1;
+    source["patterns"] = Json::object();
+    const double length = source.at("loopBeats").get<double>();
+    for (auto& track : source.at("tracks")) {
+        const auto id = addPattern(source, length);
+        source.at("patterns").at(id).at("notes") = std::move(track.at("notes"));
+        track.erase("notes");
+        track["clips"] = Json::array({{{"pattern", id}, {"beat", 0.0}}});
+    }
+    (void)compileScore(source);
+    return source;
+}
+
+Json exportSoundtrack(const Json& project) {
+    auto result = filterFields(project, {"bpm", "loopBeats", "volume", "reverb", "noiseSeed"});
+    result["schemaVersion"] = 1;
+    result["loopBeats"] = cycleBeats(project);
+    result["tracks"] = tracksForExport(project);
+    result["instruments"] = Json::object();
+    for (const auto& entry : project.at("instruments").items()) {
+        const auto& patch = entry.value();
+        if (patch.contains("portamento") && patch.at("portamento").value("enabled", false))
+            throw std::invalid_argument("Emberborn export cannot include portamento.");
+        auto exported = filterFields(patch, {"envelope", "oscillators", "partials", "filter",
+                                             "filterEnvelope", "pitchSequencer"});
+        if (exported.contains("oscillators")) exported.erase("partials");
+        result["instruments"][entry.key()] = std::move(exported);
+    }
+    return result;
+}
+
+Json copyTrack(const Json& project, std::size_t track) {
+    const auto& source = project.at("tracks").at(track);
+    Json patterns = Json::object();
+    for (const auto& clip : source.at("clips")) {
+        const auto id = clip.at("pattern").get<std::string>();
+        patterns[id] = project.at("patterns").at(id);
+    }
+    return {{"track", source}, {"patterns", std::move(patterns)},
+            {"instrument", project.at("instruments").at(source.at("instrument").get<std::string>())}};
+}
+
+std::size_t pasteTrack(Json& project, const Json& clipboard) {
+    auto& tracks = project.at("tracks");
+    auto& patterns = project.at("patterns");
+    auto& instruments = project.at("instruments");
+    if (tracks.size() >= 32 || instruments.size() >= 32)
+        throw std::invalid_argument("There is no room for an independent track copy.");
+    auto track = clipboard.at("track");
+    const auto patchId = nextId(instruments, "instrument-");
+    instruments[patchId] = clipboard.at("instrument");
+    track["instrument"] = patchId;
+    track["name"] = track.value("name", std::string("Track")) + " Copy";
+    Json ids = Json::object();
+    for (const auto& item : clipboard.at("patterns").items()) {
+        const auto id = nextId(patterns, "pattern-");
+        patterns[id] = item.value();
+        ids[item.key()] = id;
+    }
+    for (auto& clip : track.at("clips")) clip["pattern"] = ids.at(clip.at("pattern").get<std::string>());
+    tracks.push_back(std::move(track));
+    return tracks.size() - 1;
+}
+
+std::size_t placePattern(Json& project, std::size_t track, const std::string& id, double beat) {
+    const auto& pattern = project.at("patterns").at(id);
+    if (!(beat >= 0 && beat + pattern.at("length").get<double>() <= cycleBeats(project) + 1e-8))
+        throw std::invalid_argument("The pattern does not fit inside the loop at this beat.");
+    auto& clips = project.at("tracks").at(track).at("clips");
+    clips.push_back({{"pattern", id}, {"beat", beat}});
+    return clips.size() - 1;
+}
+
+std::size_t pastePattern(Json& project, std::size_t track, const Json& pattern, double beat) {
+    auto& patterns = project.at("patterns");
+    const auto id = nextId(patterns, "pattern-");
+    patterns[id] = pattern;
+    try {
+        return placePattern(project, track, id, beat);
+    } catch (...) {
+        patterns.erase(id);
+        throw;
+    }
+}
+
+std::string makeUnique(Json& project, std::size_t track, std::size_t clip) {
+    auto& patterns = project.at("patterns");
+    auto& instance = project.at("tracks").at(track).at("clips").at(clip);
+    auto copy = patterns.at(instance.at("pattern").get<std::string>());
+    const auto id = nextId(patterns, "pattern-");
+    patterns[id] = std::move(copy);
+    instance["pattern"] = id;
+    return id;
+}
+
+Json readDocument(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    if (!input) throw std::runtime_error("Cannot open " + path.string());
+    return Json::parse(input);
+}
+
+void writeDocument(const std::filesystem::path& path, const Json& document) {
+    auto temporary = path;
+    temporary += ".tmp";
+    {
+        std::ofstream out(temporary, std::ios::trunc);
+        if (!out) throw std::runtime_error("Cannot write " + temporary.string());
+        out << document.dump(2) << '\n';
+        out.close();
+        if (!out) throw std::runtime_error("Could not finish writing " + temporary.string());
+    }
+    std::filesystem::rename(temporary, path);
+}
+
+} // namespace minidaw

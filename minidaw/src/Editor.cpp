@@ -1,0 +1,683 @@
+#include "Editor.h"
+
+#include "imgui.h"
+#include "misc/cpp/imgui_stdlib.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string_view>
+
+namespace minidaw {
+namespace {
+
+constexpr ImU32 kGrid = IM_COL32(62, 76, 96, 140);
+constexpr ImU32 kHead = IM_COL32(242, 207, 123, 255);
+constexpr ImU32 kNote = IM_COL32(164, 140, 239, 255);
+constexpr ImU32 kCurve = IM_COL32(101, 202, 180, 255);
+constexpr std::array kTrackColors{IM_COL32(59, 113, 152, 255), IM_COL32(61, 123, 107, 255),
+    IM_COL32(115, 93, 158, 255), IM_COL32(150, 106, 66, 255)};
+
+double quantize(double beat, double step) { return std::floor(beat / step + 1e-6) * step; }
+const char* noteName(int pitch) {
+    constexpr std::array names{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return names[pitch % 12];
+}
+
+void grid(ImDrawList* draw, ImVec2 origin, float height, float scale, double length,
+          double interval, double bar, bool labels = false) {
+    for (double beat = 0; beat <= length; beat += interval) {
+        const float x = origin.x + static_cast<float>(beat) * scale;
+        if (x < draw->GetClipRectMin().x || x > draw->GetClipRectMax().x) continue;
+        const double barIndex = beat / bar;
+        const bool strong = std::abs(barIndex - std::round(barIndex)) < 1e-6;
+        draw->AddLine({x, origin.y}, {x, origin.y + height}, kGrid, strong ? 1.5f : .65f);
+        if (labels && strong)
+            draw->AddText({x + 5, origin.y + 4}, IM_COL32(147, 161, 181, 255),
+                          std::to_string(static_cast<int>(std::round(barIndex)) + 1).c_str());
+    }
+}
+
+double barBeats(const Json& project) {
+    const auto meter = project.value("timeSignature", Json::object());
+    return thengine::audio::musicBeatsPerBar({meter.value("numerator", 4), meter.value("denominator", 4)});
+}
+
+} // namespace
+
+Editor::Editor() : project_(newProject()), saved_(project_.dump()) { selectClip(0, 0); }
+void Editor::initializeAudio() {
+    if (!playback_.initialize()) status_ = "Audio device unavailable. Editing and rendering are available.";
+}
+
+void Editor::open(const std::filesystem::path& path) {
+    auto document = readDocument(path);
+    const bool soundtrack = document.contains("schemaVersion");
+    if (soundtrack) document = importSoundtrack(std::move(document));
+    else (void)compileScore(document);
+    playback_.stop();
+    project_ = std::move(document);
+    saved_ = project_.dump();
+    undo_.clear();
+    redo_.clear();
+    auto destination = path;
+    if (soundtrack) destination.replace_extension(".minidaw.json");
+    path_ = destination.string();
+    selectClip(0, 0);
+    if (!activePattern_.empty()) selectPattern(activePattern_);
+    status_ = soundtrack ? "Emberborn soundtrack imported." : "Project opened.";
+}
+
+void Editor::record() {
+    const auto item = ImGui::IsItemActive() ? ImGui::GetItemID() : 0u;
+    const auto frame = ImGui::GetFrameCount();
+    const bool continuingDrag = item != 0 && item == lastEditItem_ && frame <= lastEditFrame_ + 1 &&
+                                ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+    lastEditItem_ = item;
+    lastEditFrame_ = frame;
+    if (continuingDrag) return;
+    if (undo_.size() == 64) undo_.erase(undo_.begin());
+    undo_.push_back(project_);
+    redo_.clear();
+}
+
+void Editor::undo() {
+    if (undo_.empty()) return;
+    redo_.push_back(std::move(project_));
+    project_ = std::move(undo_.back());
+    undo_.pop_back();
+    selectClip(track_, clip_);
+}
+
+void Editor::redo() {
+    if (redo_.empty()) return;
+    undo_.push_back(std::move(project_));
+    project_ = std::move(redo_.back());
+    redo_.pop_back();
+    selectClip(track_, clip_);
+}
+
+void Editor::runAction(const std::function<void()>& action) {
+    try { action(); }
+    catch (const std::exception& e) { status_ = e.what(); }
+}
+
+double Editor::loopBeats() const {
+    const auto bars = project_.value("loopBars", 0u);
+    return bars ? bars * barBeats(project_) : project_.at("loopBeats").get<double>();
+}
+
+void Editor::selectPattern(const std::string& id) {
+    activePattern_ = id;
+    note_ = -1;
+    drag_.reset();
+    const auto& notes = project_.at("patterns").at(id).at("notes");
+    if (!notes.empty()) {
+        const auto first = std::ranges::min_element(notes, {}, [](const Json& n) { return n.at(0).get<double>(); });
+        bottomPitch_ = std::clamp(first->at(2).get<int>() - 6, 0, 104);
+    }
+}
+
+void Editor::selectClip(std::size_t track, int clip) {
+    if (project_.at("tracks").empty()) {
+        track_ = 0;
+        clip_ = -1;
+        activePattern_.clear();
+        activeInstrument_ = project_.at("instruments").begin().key();
+        return;
+    }
+    track_ = std::min(track, project_.at("tracks").size() - 1);
+    const auto& item = project_.at("tracks").at(track_);
+    activeInstrument_ = item.at("instrument").get<std::string>();
+    const auto& clips = item.at("clips");
+    clip_ = clips.empty() ? -1 : std::clamp(clip, 0, static_cast<int>(clips.size()) - 1);
+    activePattern_.clear();
+    if (clip_ >= 0) selectPattern(clips.at(clip_).at("pattern").get<std::string>());
+}
+
+void Editor::audition(int pitch) {
+    if (pitch < 0 || pitch > 127) return;
+    runAction([&] { playback_.audition(decodeInstrument(project_.at("instruments").at(activeInstrument_)), pitch); });
+}
+
+void Editor::keys() {
+    const auto& io = ImGui::GetIO();
+    if (io.WantTextInput) return;
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) io.KeyShift ? redo() : undo();
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) redo();
+    if (io.KeyCtrl || io.KeyAlt || !keyboardPreview_) return;
+    constexpr std::array lower{ImGuiKey_A, ImGuiKey_Z, ImGuiKey_S, ImGuiKey_X, ImGuiKey_D, ImGuiKey_F,
+        ImGuiKey_V, ImGuiKey_G, ImGuiKey_B, ImGuiKey_H, ImGuiKey_N, ImGuiKey_J, ImGuiKey_K,
+        ImGuiKey_Comma, ImGuiKey_L, ImGuiKey_Period, ImGuiKey_Semicolon};
+    constexpr std::array upper{ImGuiKey_Q, ImGuiKey_2, ImGuiKey_W, ImGuiKey_3, ImGuiKey_E, ImGuiKey_R,
+        ImGuiKey_5, ImGuiKey_T, ImGuiKey_6, ImGuiKey_Y, ImGuiKey_7, ImGuiKey_U, ImGuiKey_I,
+        ImGuiKey_9, ImGuiKey_O, ImGuiKey_0, ImGuiKey_P};
+    for (int i = 0; i < static_cast<int>(lower.size()); ++i) {
+        if (ImGui::IsKeyPressed(lower[i], false)) audition(48 + i);
+        if (ImGui::IsKeyPressed(upper[i], false)) audition(60 + i);
+    }
+}
+
+void Editor::toolbar() {
+    if (ImGui::Button("File")) openFilePanel_ = !openFilePanel_;
+    ImGui::SameLine();
+    if (ImGui::Button("Undo")) undo();
+    ImGui::SameLine();
+    if (ImGui::Button("Redo")) redo();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(playback_.rendering() || playback_.playing());
+    if (ImGui::Button("Play")) runAction([&] {
+        auto score = compileScore(project_, true);
+        playback_.setVolume(project_.at("volume").get<int>());
+        playback_.play(std::move(score), loop_);
+        status_ = "Rendering preview…";
+    });
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Stop")) {
+        playback_.stop();
+        status_.clear();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Loop", &loop_);
+    ImGui::SameLine();
+    int bpm = static_cast<int>(std::round(project_.at("bpm").get<double>()));
+    ImGui::SetNextItemWidth(125);
+    if (ImGui::DragInt("BPM", &bpm, .25f, 20, 300)) { record(); project_["bpm"] = std::clamp(bpm, 20, 300); }
+    ImGui::SameLine();
+    auto meter = project_.value("timeSignature", Json::object());
+    int numerator = meter.value("numerator", 4);
+    ImGui::SetNextItemWidth(60);
+    if (ImGui::DragInt("##numerator", &numerator, .15f, 1, 32)) {
+        record(); project_["timeSignature"] = {{"numerator", std::clamp(numerator, 1, 32)}, {"denominator", meter.value("denominator", 4)}};
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(70);
+    if (ImGui::BeginCombo("Meter", std::to_string(meter.value("denominator", 4)).c_str())) {
+        for (const int denominator : {2, 4, 8, 16}) {
+            if (ImGui::Selectable(std::to_string(denominator).c_str())) {
+                record(); project_["timeSignature"] = {{"numerator", numerator}, {"denominator", denominator}};
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    int volume = project_.at("volume").get<int>();
+    ImGui::SetNextItemWidth(130);
+    if (ImGui::SliderInt("Master", &volume, 0, 100)) {
+        record(); project_["volume"] = volume; playback_.setVolume(volume);
+    }
+    ImGui::SameLine();
+    if (project_.dump() != saved_) ImGui::TextColored({1, .77f, .43f, 1}, "Unsaved");
+
+    if (openFilePanel_) {
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##project-path", "Project or soundtrack path", &path_);
+        const auto perform = [&] {
+            if (fileAction_ == 1) {
+                playback_.stop(); project_ = newProject(); saved_ = project_.dump();
+                undo_.clear(); redo_.clear(); path_.clear(); selectClip(0, 0);
+            } else if (fileAction_ == 2) open(path_);
+        };
+        const auto request = [&](int action) {
+            fileAction_ = action;
+            if (project_.dump() != saved_) fileConfirmation_ = true;
+            else runAction(perform);
+        };
+        if (ImGui::Button("New")) request(1);
+        ImGui::SameLine();
+        if (ImGui::Button("Open")) request(2);
+        ImGui::SameLine();
+        if (ImGui::Button("Save Project")) runAction([&] {
+            if (path_.empty()) throw std::invalid_argument("Enter a project path.");
+            (void)compileScore(project_);
+            writeDocument(path_, project_);
+            saved_ = project_.dump();
+            status_ = "Project saved.";
+        });
+        ImGui::SameLine();
+        if (ImGui::Button("Export Emberborn JSON")) runAction([&] {
+            if (path_.empty()) throw std::invalid_argument("Enter a destination path.");
+            const auto destination = std::filesystem::path(path_).replace_extension(".soundtrack.json");
+            (void)compileScore(project_);
+            writeDocument(destination, exportSoundtrack(project_));
+            status_ = "Exported " + destination.string();
+        });
+        if (fileConfirmation_) { ImGui::OpenPopup("Discard changes?"); fileConfirmation_ = false; }
+        if (ImGui::BeginPopupModal("Discard changes?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Save the current project to keep your edits.");
+            if (ImGui::Button("Discard")) { ImGui::CloseCurrentPopup(); runAction(perform); }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
+}
+
+void Editor::arrangement() {
+    auto& tracks = project_.at("tracks");
+    ImGui::TextUnformatted("Arrangement");
+    ImGui::SameLine();
+    if (ImGui::Button("+ Track")) runAction([&] { record(); addTrack(project_); selectClip(tracks.size() - 1, 0); });
+    ImGui::SameLine();
+    ImGui::BeginDisabled(tracks.empty());
+    if (ImGui::Button("Copy Track")) trackClipboard_ = copyTrack(project_, track_);
+    ImGui::SameLine();
+    if (ImGui::Button("Cut Track")) {
+        trackClipboard_ = copyTrack(project_, track_);
+        record(); tracks.erase(tracks.begin() + static_cast<std::ptrdiff_t>(track_)); selectClip(track_, 0);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!trackClipboard_.has_value());
+    if (ImGui::Button("Paste Track")) runAction([&] {
+        record(); selectClip(pasteTrack(project_, *trackClipboard_), 0);
+    });
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(tracks.empty());
+    if (ImGui::Button("+ Pattern")) runAction([&] {
+        const double length = std::min(barBeats(project_), loopBeats());
+        record();
+        const auto id = addPattern(project_, length);
+        auto& clips = tracks.at(track_).at("clips");
+        clips.push_back({{"pattern", id}, {"beat", 0.0}});
+        selectClip(track_, static_cast<int>(clips.size()) - 1);
+    });
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(clip_ < 0);
+    if (ImGui::Button("Copy Pattern")) patternClipboard_ = project_.at("patterns").at(activePattern_);
+    ImGui::SameLine();
+    if (ImGui::Button("Make Unique")) { record(); selectPattern(makeUnique(project_, track_, clip_)); }
+    ImGui::SameLine();
+    if (ImGui::Button("Cut Clip")) {
+        patternClipboard_ = project_.at("patterns").at(activePattern_);
+        record();
+        auto& clips = tracks.at(track_).at("clips");
+        clips.erase(clips.begin() + clip_);
+        selectClip(track_, clip_ - 1);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(100);
+    ImGui::SliderFloat("Zoom##arr", &arrangementScale_, 7, 85, "%.0f");
+    ImGui::SameLine();
+    float beats = static_cast<float>(loopBeats());
+    ImGui::SetNextItemWidth(105);
+    if (ImGui::DragFloat("Loop beats", &beats, .1f, 1, 1500, "%.2f")) {
+        record(); project_.erase("loopBars"); project_["loopBeats"] = std::clamp(beats, 1.0f, 1500.0f);
+    }
+
+    if (ImGui::BeginChild("Arrangement scroll", {0, 193}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+        constexpr float label = 104;
+        constexpr float row = 33;
+        constexpr float ruler = 23;
+        const auto origin = ImGui::GetCursorScreenPos();
+        const ImVec2 start{origin.x + label, origin.y};
+        const auto extent = static_cast<float>(loopBeats()) * arrangementScale_;
+        const auto height = ruler + row * static_cast<float>(tracks.size());
+        auto* draw = ImGui::GetWindowDrawList();
+        ImGui::InvisibleButton("arrangement-grid", {label + extent, height},
+                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+        grid(draw, start, height, arrangementScale_, loopBeats(), 1, barBeats(project_), true);
+        const auto mouse = ImGui::GetMousePos();
+        const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        const bool dbl = click && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+        const bool destination = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+        const auto& patterns = project_.at("patterns");
+        bool hit = false;
+        for (std::size_t t = 0; t < tracks.size(); ++t) {
+            const auto& track = tracks[t];
+            const float y = start.y + ruler + t * row;
+            draw->AddRectFilled({origin.x, y + 1}, {start.x - 4, y + row - 2},
+                                t == track_ ? IM_COL32(49, 65, 87, 255) : IM_COL32(34, 45, 61, 255), 3);
+            const auto labelText = track.value("name", track.at("instrument").get<std::string>());
+            draw->AddText({origin.x + 7, y + 7}, IM_COL32_WHITE, labelText.c_str());
+            const auto& clips = track.at("clips");
+            for (int c = static_cast<int>(clips.size()) - 1; c >= 0; --c) {
+                const auto& clip = clips.at(c);
+                const auto id = clip.at("pattern").get<std::string>();
+                const float x = start.x + clip.at("beat").get<float>() * arrangementScale_;
+                const auto& pattern = patterns.at(id);
+                const float right = x + pattern.at("length").get<float>() * arrangementScale_ - 2;
+                const auto color = kTrackColors[t % kTrackColors.size()];
+                draw->AddRectFilled({x, y + 2}, {right, y + row - 2}, color, 3);
+                draw->PushClipRect({x, y + 2}, {right, y + row - 2}, true);
+                draw->AddText({x + 5, y + 3}, IM_COL32_WHITE, id.c_str());
+                for (const auto& note : pattern.at("notes")) {
+                    const float nx = x + note.at(0).get<float>() * arrangementScale_;
+                    const float ny = y + 19 + (12 - note.at(2).get<int>() % 12) * .75f;
+                    draw->AddLine({nx, ny}, {std::min(right, nx + std::max(2.0f, note.at(1).get<float>() * arrangementScale_)), ny},
+                                  IM_COL32(213, 230, 238, 175), 1.4f);
+                }
+                draw->PopClipRect();
+                if (track_ == t && clip_ == c) draw->AddRect({x, y + 2}, {right, y + row - 2}, kHead, 3);
+                if (click && !hit && mouse.x >= x && mouse.x < right && mouse.y >= y && mouse.y < y + row) {
+                    selectClip(t, c);
+                    hit = true;
+                }
+            }
+            if (destination && mouse.y >= y && mouse.y < y + row) {
+                selectClip(t, 0);
+                placementBeat_ = static_cast<float>(std::max(0.0, quantize((mouse.x - start.x) / arrangementScale_, snap_)));
+            }
+            if (click && mouse.y >= y && mouse.y < y + row && !hit) {
+                if (mouse.x < start.x) selectClip(t, 0);
+                else if (dbl) {
+                    const auto beat = quantize((mouse.x - start.x) / arrangementScale_, barBeats(project_));
+                    const auto length = std::min(barBeats(project_), loopBeats() - beat);
+                    if (length > 0) {
+                        record();
+                        const auto id = addPattern(project_, length);
+                        auto& destination = tracks.at(t).at("clips");
+                        destination.push_back({{"pattern", id}, {"beat", beat}});
+                        selectClip(t, static_cast<int>(destination.size()) - 1);
+                    }
+                }
+            }
+        }
+        if (playback_.playing()) {
+            const auto x = start.x + static_cast<float>(playback_.beat()) * arrangementScale_;
+            draw->AddLine({x, start.y}, {x, start.y + height}, kHead, 2);
+        }
+    }
+    ImGui::EndChild();
+    ImGui::BeginDisabled(tracks.empty());
+    ImGui::SetNextItemWidth(90);
+    ImGui::DragFloat("Place at", &placementBeat_, .05f, 0, static_cast<float>(loopBeats()), "%.2f",
+                     ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!patternClipboard_.has_value());
+    if (ImGui::Button("Paste Pattern")) runAction([&] {
+        record();
+        selectClip(track_, static_cast<int>(pastePattern(project_, track_, *patternClipboard_, placementBeat_)));
+    });
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(150);
+    if (ImGui::BeginCombo("##place-pattern", placeSource_.empty() ? "Link a pattern" : placeSource_.c_str())) {
+        for (const auto& entry : project_.at("patterns").items())
+            if (ImGui::Selectable(entry.key().c_str(), entry.key() == placeSource_)) placeSource_ = entry.key();
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!project_.at("patterns").contains(placeSource_));
+    if (ImGui::Button("Place Link")) runAction([&] {
+        record(); selectClip(track_, static_cast<int>(placePattern(project_, track_, placeSource_, placementBeat_)));
+    });
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    if (clip_ >= 0) {
+        auto& clips = tracks.at(track_).at("clips");
+        auto& clip = clips.at(clip_);
+        float start = clip.at("beat").get<float>();
+        ImGui::SetNextItemWidth(95);
+        if (ImGui::DragFloat("Start", &start, .05f, 0, static_cast<float>(loopBeats()), "%.2f")) {
+            record(); clip["beat"] = start;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Repeat Clip")) runAction([&] {
+            const auto next = clip.at("beat").get<double>() +
+                project_.at("patterns").at(activePattern_).at("length").get<double>();
+            record(); selectClip(track_, static_cast<int>(placePattern(project_, track_, activePattern_, next)));
+        });
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(145);
+        if (ImGui::BeginCombo("Pattern", activePattern_.c_str())) {
+            for (const auto& entry : project_.at("patterns").items()) {
+                if (ImGui::Selectable(entry.key().c_str(), entry.key() == activePattern_)) {
+                    record(); clip["pattern"] = entry.key(); selectPattern(entry.key());
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+}
+
+void Editor::pianoRoll() {
+    if (activePattern_.empty()) {
+        ImGui::TextDisabled("Select a clip to edit its pattern.");
+        return;
+    }
+    auto& pattern = project_.at("patterns").at(activePattern_);
+    auto& notes = pattern.at("notes");
+    ImGui::Text("Pattern Editor  /  %s", activePattern_.c_str());
+    ImGui::SameLine();
+    float length = pattern.at("length").get<float>();
+    ImGui::SetNextItemWidth(86);
+    if (ImGui::DragFloat("Beats", &length, .125f, .25f, static_cast<float>(loopBeats()), "%.2f")) {
+        record(); pattern["length"] = std::clamp<double>(length, .25, loopBeats());
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(86);
+    ImGui::SliderFloat("Zoom##notes", &zoom_, 18, 180, "%.0f");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(98);
+    ImGui::DragInt("Lowest MIDI", &bottomPitch_, .5f, 0, 104);
+    bottomPitch_ = std::clamp(bottomPitch_, 0, 104);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(68);
+    float snap = static_cast<float>(snap_);
+    if (ImGui::DragFloat("Snap", &snap, .01f, .0625f, 2.0f, "%.3f")) snap_ = std::clamp(snap, .0625f, 2.0f);
+    if (note_ >= 0 && static_cast<std::size_t>(note_) < notes.size()) {
+        auto& current = notes.at(note_);
+        ImGui::SetNextItemWidth(135);
+        float velocity = current.at(3).get<float>();
+        if (ImGui::SliderFloat("Velocity", &velocity, 0, 1, "%.2f")) { record(); current.at(3) = velocity; }
+        ImGui::SameLine();
+        if (ImGui::Button("Delete Note")) { record(); notes.erase(notes.begin() + note_); note_ = -1; }
+    }
+
+    if (ImGui::BeginChild("Roll scroll", {0, 300}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+        constexpr float keyWidth = 48;
+        constexpr float row = 12;
+        constexpr int count = 24;
+        const auto cursor = ImGui::GetCursorScreenPos();
+        const ImVec2 origin{cursor.x + keyWidth, cursor.y};
+        const auto width = static_cast<float>(length) * zoom_;
+        auto* draw = ImGui::GetWindowDrawList();
+        const auto mouse = ImGui::GetMousePos();
+        ImGui::InvisibleButton("Piano roll", {keyWidth + width, row * count},
+                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+        const bool hover = ImGui::IsItemHovered();
+        for (int r = 0; r < count; ++r) {
+            const int pitch = bottomPitch_ + count - 1 - r;
+            const float y = cursor.y + r * row;
+            const bool black = std::string_view(noteName(pitch)).size() == 2;
+            draw->AddRectFilled({cursor.x, y}, {origin.x - 3, y + row - 1},
+                                black ? IM_COL32(69, 78, 94, 255) : IM_COL32(199, 205, 217, 255), 2);
+            draw->AddRectFilled({origin.x, y}, {origin.x + width, y + row - 1},
+                                black ? IM_COL32(24, 31, 44, 255) : IM_COL32(32, 41, 56, 255));
+            if (pitch % 12 == 0) draw->AddText({cursor.x + 5, y - 1}, IM_COL32(30, 43, 61, 255),
+                                                ("C" + std::to_string(pitch / 12 - 1)).c_str());
+        }
+        grid(draw, origin, row * count, zoom_, length, snap_, barBeats(project_));
+        int hit = -1;
+        double pointerBeat = (mouse.x - origin.x) / zoom_;
+        int pointerPitch = std::clamp(bottomPitch_ + count - 1 - static_cast<int>((mouse.y - origin.y) / row), 0, 127);
+        for (std::size_t n = 0; n < notes.size(); ++n) {
+            const auto& note = notes[n];
+            const auto pitch = note.at(2).get<int>();
+            const auto beat = note.at(0).get<double>();
+            const auto duration = note.at(1).get<double>();
+            float x = origin.x + static_cast<float>(beat) * zoom_;
+            float y = origin.y + (bottomPitch_ + count - 1 - pitch) * row;
+            float w = std::max(3.0f, static_cast<float>(duration) * zoom_);
+            if (hover && mouse.x >= x && mouse.x < x + w && mouse.y >= y && mouse.y < y + row) hit = static_cast<int>(n);
+            if (drag_ && drag_->note == n && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                if (drag_->resize) w = std::max(3.0f, w + mouse.x - drag_->x);
+                else { x += mouse.x - drag_->x; y += mouse.y - drag_->y; }
+            }
+            if (pitch >= bottomPitch_ && pitch < bottomPitch_ + count) {
+                draw->AddRectFilled({x + 1, y + 1}, {std::min(origin.x + width, x + w), y + row - 1}, kNote, 2);
+                if (static_cast<int>(n) == note_)
+                    draw->AddRect({x + 1, y + 1}, {std::min(origin.x + width, x + w), y + row - 1}, kHead, 2);
+            }
+        }
+        if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (hit >= 0) {
+                note_ = hit;
+                const auto& picked = notes.at(hit);
+                const auto onset = picked.at(0).get<double>();
+                const auto duration = picked.at(1).get<double>();
+                drag_ = Drag{static_cast<std::size_t>(hit), onset, picked.at(2).get<int>(), mouse.x, mouse.y,
+                             (onset + duration - pointerBeat) * zoom_ < 7};
+            } else if (pointerBeat >= 0 && pointerBeat < length) {
+                const auto beat = quantize(pointerBeat, snap_);
+                record();
+                notes.push_back(Json::array({beat, std::min(snap_, length - beat), pointerPitch, .75}));
+                note_ = static_cast<int>(notes.size()) - 1;
+                audition(pointerPitch);
+            } else if (pointerBeat < 0) audition(pointerPitch);
+        }
+        if (hover && hit >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            record(); notes.erase(notes.begin() + hit); note_ = -1; drag_.reset();
+        }
+        if (drag_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            const float dx = mouse.x - drag_->x;
+            const float dy = mouse.y - drag_->y;
+            if (std::abs(dx) > 3 || (!drag_->resize && std::abs(dy) > 3)) {
+                auto& modified = notes.at(drag_->note);
+                record();
+                if (drag_->resize) {
+                    const auto end = modified.at(1).get<double>() + dx / zoom_;
+                    modified.at(1) = std::clamp(std::round(end / snap_) * snap_, snap_, std::max<double>(snap_, loopBeats()));
+                } else {
+                    const double beat = std::round((drag_->beat + dx / zoom_) / snap_) * snap_;
+                    modified.at(0) = std::clamp(beat, 0.0, std::max<double>(0, length - snap_));
+                    modified.at(2) = std::clamp(drag_->pitch - static_cast<int>(std::round(dy / row)), 0, 127);
+                }
+            }
+            drag_.reset();
+        }
+        if (playback_.playing() && clip_ >= 0) {
+            const auto start = project_.at("tracks").at(track_).at("clips").at(clip_).at("beat").get<double>();
+            const auto playBeat = playback_.beat() - start;
+            if (playBeat >= 0 && playBeat < length) {
+                const float x = origin.x + static_cast<float>(playBeat) * zoom_;
+                draw->AddLine({x, origin.y}, {x, origin.y + row * count}, kHead, 2);
+            }
+        }
+    }
+    ImGui::EndChild();
+    automation(pattern);
+}
+
+void Editor::automation(Json& pattern) {
+    const bool addGain = ImGui::Button("+ Gain Lane");
+    ImGui::SameLine();
+    const bool addPan = ImGui::Button("+ Pan Lane");
+    if (addGain || addPan) {
+        const auto target = addGain ? "gain" : "pan";
+        const auto lanes = pattern.value("automation", Json::array());
+        if (!std::ranges::any_of(lanes, [&](const Json& lane) { return lane.at("target") == target; })) {
+            record();
+            if (!pattern.contains("automation")) pattern["automation"] = Json::array();
+            pattern["automation"].push_back({{"target", target}, {"points", Json::array()}});
+        }
+    }
+    if (!pattern.contains("automation")) return;
+    auto& lanes = pattern.at("automation");
+    int remove = -1;
+    for (int i = 0; i < static_cast<int>(lanes.size()); ++i) {
+        ImGui::PushID(i);
+        auto& lane = lanes.at(i);
+        const auto target = lane.at("target").get<std::string>();
+        if (target != "gain" && target != "pan") { ImGui::PopID(); continue; }
+        ImGui::TextUnformatted(target == "gain" ? "Gain" : "Pan");
+        ImGui::SameLine();
+        bool linear = lane.value("linear", true);
+        if (ImGui::Checkbox("Linear", &linear)) {
+            record(); lane["linear"] = linear;
+            for (auto& point : lane.at("points")) point.at(2) = linear;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove Lane")) remove = i;
+        if (ImGui::BeginChild("Lane scroll", {0, 80}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+            auto& points = lane.at("points");
+            const auto length = pattern.at("length").get<double>();
+            const float height = 60;
+            const auto origin = ImGui::GetCursorScreenPos();
+            auto* draw = ImGui::GetWindowDrawList();
+            ImGui::InvisibleButton("curve", {std::max(1.0f, static_cast<float>(length) * zoom_), height},
+                                   ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+            grid(draw, origin, height, zoom_, length, snap_, barBeats(project_));
+            const float min = target == "pan" ? -1.0f : 0.0f;
+            ImVec2 previous{};
+            bool havePrevious = false;
+            bool interpolate = false;
+            for (const auto& point : points) {
+                const ImVec2 current{origin.x + point.at(0).get<float>() * zoom_,
+                                     origin.y + height * (1 - point.at(1).get<float>()) / (1 - min)};
+                if (havePrevious) {
+                    if (interpolate) draw->AddLine(previous, current, kCurve, 2);
+                    else {
+                        draw->AddLine(previous, {current.x, previous.y}, kCurve, 2);
+                        draw->AddLine({current.x, previous.y}, current, kCurve, 2);
+                    }
+                }
+                draw->AddCircleFilled(current, 4, kCurve);
+                previous = current;
+                havePrevious = true;
+                interpolate = point.at(2).get<bool>();
+            }
+            const auto mouse = ImGui::GetMousePos();
+            if (ImGui::IsItemHovered() && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                                          ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+                const auto beat = quantize((mouse.x - origin.x) / zoom_, snap_);
+                const auto nearby = std::ranges::min_element(points, {}, [&](const Json& point) {
+                    return std::abs(point.at(0).get<double>() - beat);
+                });
+                const bool close = nearby != points.end() && std::abs(nearby->at(0).get<double>() - beat) < snap_ * .5;
+                const float value = std::lerp(1.0f, min, std::clamp((mouse.y - origin.y) / height, 0.0f, 1.0f));
+                if (close) {
+                    record();
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) points.erase(nearby);
+                    else *nearby = Json::array({beat, value, linear});
+                } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && beat >= 0 && beat < length) {
+                    record();
+                    points.push_back(Json::array({beat, value, linear}));
+                    std::ranges::sort(points.get_ref<Json::array_t&>(), {}, [](const Json& point) { return point.at(0).get<double>(); });
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopID();
+    }
+    if (remove >= 0) { record(); lanes.erase(lanes.begin() + remove); }
+}
+
+bool Editor::frame() {
+    playback_.update();
+    if (auto warning = playback_.takeError(); !warning.empty()) status_ = warning;
+    if (playback_.playing() && status_ == "Rendering preview…") status_.clear();
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {16, 12});
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, {0.071f, 0.086f, 0.12f, 1});
+    ImGui::Begin("MiniDAW", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    keys();
+    runAction([&] { toolbar(); });
+    ImGui::Separator();
+    if (ImGui::BeginTable("Editor columns", 2, ImGuiTableFlags_Resizable)) {
+        ImGui::TableSetupColumn("Score", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Instrument", ImGuiTableColumnFlags_WidthFixed, 320.0f);
+        ImGui::TableNextColumn();
+        runAction([&] { arrangement(); pianoRoll(); });
+        ImGui::TableNextColumn();
+        runAction([&] { inspector(); });
+        ImGui::EndTable();
+    }
+    runAction([&] { mixer(); });
+    if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    return true;
+}
+
+} // namespace minidaw
