@@ -10,6 +10,8 @@ void amplitude(Json& env, const Changed& changed);
 void filterGraph(const Json& filter);
 void waveCards(Json& source, const Changed& changed);
 
+/// Current font size relative to the base size. The controls below grow with it.
+float uiScale();
 /// Packed ImGui color that identifies a track in the arrangement and the mixer.
 unsigned trackColor(std::size_t track);
 /// Channel fader in [0, 1]. Clicking the slot moves the cap there. True when the value changed.

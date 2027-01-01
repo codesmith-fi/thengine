@@ -61,7 +61,8 @@ Closing the window with unsaved changes asks for confirmation first.
   from the next key press. **Velocity** controls
   preview strength. **Load as new** assigns a preset to the selected track.
 - **Mixer** in the toolbar opens and closes the mixer window, which moves, resizes
-  and leaves the main window like an instrument editor. It has a vertical volume fader for the master and each track. Drag the
+  and leaves the main window like an instrument editor. A larger window
+  enlarges the controls and text, and extra height lengthens the faders. It has a vertical volume fader for the master and each track. Drag the
   cap or click the slot, or type a value in the box below by double-clicking it.
   Each track also has a pan knob, **M** (mute) and **S** (solo). Drag the knob
   vertically, with Shift for fine adjustment, and double-click it to center.

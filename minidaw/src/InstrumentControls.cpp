@@ -177,6 +177,8 @@ void filterGraph(const Json& filter) {
     d->AddText({p.x + width - 53, p.y + 63}, mint, "20 kHz");
 }
 
+float uiScale() { return ImGui::GetFontSize() / 13.0f; } // 13 is the size of ImGui's default font.
+
 unsigned trackColor(std::size_t track) {
     constexpr std::array colors{IM_COL32(59, 113, 152, 255), IM_COL32(61, 123, 107, 255),
                                 IM_COL32(115, 93, 158, 255), IM_COL32(150, 106, 66, 255)};
@@ -184,7 +186,8 @@ unsigned trackColor(std::size_t track) {
 }
 
 bool fader(const char* id, float& value, float width, float height) {
-    constexpr float capHeight = 22;
+    const float s = uiScale();
+    const float capHeight = 22 * s;
     const auto p = ImGui::GetCursorScreenPos();
     const float top = p.y + capHeight / 2, travel = height - capHeight;
     const float x = p.x + width / 2;
@@ -207,22 +210,23 @@ bool fader(const char* id, float& value, float width, float height) {
     const float y = top + travel * (1 - value);
     auto* d = ImGui::GetWindowDrawList();
     for (int i = 0; i <= 10; ++i) {
-        const float tick = top + travel * i / 10, length = i % 5 ? 4.f : 8.f;
+        const float tick = top + travel * i / 10, length = (i % 5 ? 4.f : 8.f) * s;
         for (const float side : {-1.f, 1.f})
-            d->AddLine({x + side * 9, tick}, {x + side * (9 + length), tick}, IM_COL32(67, 84, 105, 255));
+            d->AddLine({x + side * 9 * s, tick}, {x + side * (9 * s + length), tick}, IM_COL32(67, 84, 105, 255), s);
     }
-    d->AddRectFilled({x - 3, top}, {x + 3, top + travel}, panel, 3);
-    d->AddRectFilled({x - 1.5f, y}, {x + 1.5f, top + travel}, mint, 1.5f);
-    const ImVec2 low{x - 13, y - capHeight / 2}, high{x + 13, y + capHeight / 2};
-    d->AddRectFilled({low.x + 1, low.y + 2}, {high.x + 1, high.y + 2}, IM_COL32(0, 0, 0, 110), 4);
-    d->AddRectFilled(low, high, lit ? IM_COL32(222, 231, 242, 255) : IM_COL32(184, 197, 214, 255), 4);
-    d->AddRectFilled({low.x, y}, high, IM_COL32(0, 0, 0, 38), 4, ImDrawFlags_RoundCornersBottom);
-    d->AddLine({low.x + 3, y}, {high.x - 3, y}, IM_COL32(24, 34, 47, 255), 2);
+    d->AddRectFilled({x - 3 * s, top}, {x + 3 * s, top + travel}, panel, 3 * s);
+    d->AddRectFilled({x - 1.5f * s, y}, {x + 1.5f * s, top + travel}, mint, 1.5f * s);
+    const ImVec2 low{x - 13 * s, y - capHeight / 2}, high{x + 13 * s, y + capHeight / 2};
+    d->AddRectFilled({low.x + 1, low.y + 2}, {high.x + 1, high.y + 2}, IM_COL32(0, 0, 0, 110), 4 * s);
+    d->AddRectFilled(low, high, lit ? IM_COL32(222, 231, 242, 255) : IM_COL32(184, 197, 214, 255), 4 * s);
+    d->AddRectFilled({low.x, y}, high, IM_COL32(0, 0, 0, 38), 4 * s, ImDrawFlags_RoundCornersBottom);
+    d->AddLine({low.x + 3 * s, y}, {high.x - 3 * s, y}, IM_COL32(24, 34, 47, 255), 2 * s);
     return edited;
 }
 
 bool panKnob(float& pan) {
-    constexpr float size = 36;
+    const float s = uiScale();
+    const float size = 36 * s;
     const auto p = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("pan", {size, size});
     const bool active = ImGui::IsItemActive(), hovered = ImGui::IsItemHovered();
@@ -241,27 +245,28 @@ bool panKnob(float& pan) {
     const ImVec2 center{p.x + size / 2, p.y + size / 2};
     constexpr float middle = 4.712389f;
     const float angle = middle + 2.36f * pan;
-    d->AddCircleFilled(center, 12, active || hovered ? IM_COL32(66, 86, 108, 255) : IM_COL32(49, 65, 83, 255));
-    d->PathArcTo(center, 16, middle - 2.36f, middle + 2.36f);
-    d->PathStroke(IM_COL32(67, 84, 105, 255), 0, 3);
+    d->AddCircleFilled(center, 12 * s, active || hovered ? IM_COL32(66, 86, 108, 255) : IM_COL32(49, 65, 83, 255));
+    d->PathArcTo(center, 16 * s, middle - 2.36f, middle + 2.36f);
+    d->PathStroke(IM_COL32(67, 84, 105, 255), 0, 3 * s);
     if (pan != 0) {
-        d->PathArcTo(center, 16, std::min(middle, angle), std::max(middle, angle));
-        d->PathStroke(mint, 0, 3);
+        d->PathArcTo(center, 16 * s, std::min(middle, angle), std::max(middle, angle));
+        d->PathStroke(mint, 0, 3 * s);
     }
-    d->AddLine(center, {center.x + 11 * std::cos(angle), center.y + 11 * std::sin(angle)}, mint, 2);
+    d->AddLine(center, {center.x + 11 * s * std::cos(angle), center.y + 11 * s * std::sin(angle)}, mint, 2 * s);
     return pan != before;
 }
 
 bool lamp(const char* label, bool on, unsigned color, const char* tooltip) {
-    constexpr float width = 28, height = 20;
+    const float s = uiScale();
+    const float width = 28 * s, height = 20 * s;
     const auto p = ImGui::GetCursorScreenPos();
     const bool clicked = ImGui::InvisibleButton(label, {width, height});
     const bool hovered = ImGui::IsItemHovered();
     if (hovered) ImGui::SetTooltip("%s", tooltip);
     auto* d = ImGui::GetWindowDrawList();
     const ImVec2 end{p.x + width, p.y + height};
-    d->AddRectFilled(p, end, on ? color : panel, 4);
-    d->AddRect(p, end, hovered ? mint : IM_COL32(67, 84, 105, 255), 4);
+    d->AddRectFilled(p, end, on ? color : panel, 4 * s);
+    d->AddRect(p, end, hovered ? mint : IM_COL32(67, 84, 105, 255), 4 * s);
     const auto text = ImGui::CalcTextSize(label);
     d->AddText({p.x + (width - text.x) / 2, p.y + (height - text.y) / 2},
                on ? IM_COL32(20, 26, 36, 255) : IM_COL32(167, 186, 211, 255), label);
