@@ -39,7 +39,12 @@ void filterResponse() {
   const float low = filteredRms({}, 60, 0);
   CHECK(filteredRms({.highPassHz = 1200}, 60, 0) < low * .1f);
   CHECK(filteredRms({.highPassHz = 1200}, 4000, 0) > high * .85f);
-  VoiceFilter filter(swept);
+  const VoiceFilterSettings resonant{.lowPassHz = 4000, .resonance = 1};
+  CHECK(filteredRms(resonant, 4000, 0) > high * 3);
+  const VoiceFilterSettings bp{.bandPassHz = 1000};
+  CHECK(filteredRms(bp, 1000, 0) > 5 * filteredRms(bp, 100, 0));
+  CHECK(filteredRms(bp, 1000, 0) > 5 * filteredRms(bp, 10000, 0));
+  VoiceFilter filter(resonant);
   const auto first = filter.process(1.0f);
   (void)filter.process(0.5f);
   filter.reset();
@@ -120,6 +125,9 @@ int main() {
   delayImpulse();
   delayWrapsAndBypasses();
   reverbDecaysAndCarriesThroughLoop();
+  rejects([] { (void)VoiceFilter({.bandPassPeakHz = 500}); });
+  rejects([] { (void)VoiceFilter({.lfoOctaves = -1}); });
+  rejects([] { (void)VoiceFilter({.resonance = 1.1f}); });
   rejects([] { (void)VoiceFilter({.lowPassPeakHz = 4000}); });
   rejects([] { (void)Delay({.feedback = 1}); });
   rejects([] { (void)Reverb({.dampingHz = std::numeric_limits<float>::quiet_NaN()}); });

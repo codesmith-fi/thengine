@@ -58,6 +58,27 @@ MusicSequence score() {
   return song;
 }
 
+void modulationParity() {
+  auto song = score();
+  song.loopBeats = .3; // Keep release and filter tails inside the first loop.
+  song.tracks.front().gain = .1f; // Avoid offline peak normalization and real-time clipping.
+  auto &patch = song.instruments.front();
+  auto &osc = patch.oscillators.emplace();
+  osc.bEnabled = osc.ringMod = osc.hardSync = true;
+  osc.b.partial = {1.4f, .2f, MusicWaveform::Pulse};
+  osc.b.pwmDepth = .2f;
+  osc.a.filterRouting.lfo = false;
+  patch.filter = {.resonance = .4f, .keyTrack = .2f, .velocityResonance = .25f,
+                  .lfoOctaves = 2, .bandPassHz = 500};
+  RealtimeMusic player(song);
+  std::vector<synth::StereoFrame> data(3 * kRate / 10);
+  render(player, data);
+  const auto offline = renderMusicLoop(song);
+  for (std::size_t i = 0; i < data.size(); ++i) {
+    CHECK(synth::floatToS16(data[i].left) == offline[2 * i]);
+  }
+}
+
 void clockAndDelay() {
   auto song = score();
   song.tracks.resize(1);
@@ -216,6 +237,7 @@ void deviceCallback() {
 } // namespace
 
 int main() {
+  modulationParity();
   clockAndDelay();
   seedAndBlockSize();
   mixerAndBudget();

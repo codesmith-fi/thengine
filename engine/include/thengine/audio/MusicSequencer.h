@@ -30,6 +30,9 @@ struct MusicOscillator {
   MusicPartial partial{};
   float detuneCents = 0.0f; ///< -100 to +100 cents. Ignored for noise.
   std::optional<MusicVibrato> vibrato{}; ///< Applies to pitched oscillators.
+  synth::FilterRouting filterRouting{};
+  float pwmHz = 2; ///< Pulse-width modulation rate in Hz (0.01 to 30).
+  float pwmDepth = 0; ///< Peak duty cycle deviation (0 to 0.49).
 };
 
 struct MusicOscillators {
@@ -38,6 +41,8 @@ struct MusicOscillators {
   bool bEnabled = false;
   std::optional<synth::Adsr> bEnvelope{}; ///< Uses A's amplitude envelope when absent.
   float bVelocityAmount = 0.0f; ///< 0: fixed blend, 1: scale B by note velocity again.
+  bool hardSync = false; ///< Restart B's phase on A's wrap (pitched oscillators).
+  bool ringMod = false; ///< Multiply B by A before A's level and envelope.
 };
 
 struct MusicPortamento {

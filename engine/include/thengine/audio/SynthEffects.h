@@ -19,11 +19,30 @@ struct VoiceFilterSettings {
   float lowPassHz = 0.0f; ///< 0 bypasses this stage.
   float lowPassPeakHz = 0.0f; ///< If set, interpolate to this cutoff at envelope level 1.
   float highPassPeakHz = 0.0f; ///< If set, interpolate to this cutoff at envelope level 1.
+  float resonance = 0.0f; ///< Low-pass and band-pass resonance, 0 (original response) to 1.
+  float keyTrack = 0; ///< Cutoff octaves per octave from C4, -1 to 1.
+  float velocityOctaves = 0; ///< Cutoff octaves at full velocity, -4 to 4.
+  float velocityResonance = 0; ///< Resonance added at full velocity, -1 to 1.
+  float lfoHz = 2; ///< Note-synced sine, 0.01 to 30 Hz.
+  float lfoOctaves = 0; ///< Peak cutoff deviation, 0 to 4 octaves.
+  float bandPassHz = 0; ///< Band-pass centre, zero bypasses this stage.
+  float bandPassPeakHz = 0; ///< Optional centre at envelope level 1.
+};
+
+struct FilterRouting {
+  bool enabled = true;
+  bool resonance = true;
+  bool keyTrack = true;
+  bool velocityCutoff = true;
+  bool velocityResonance = true;
+  bool lfo = true;
+  bool operator==(const FilterRouting &) const = default;
 };
 
 class VoiceFilter {
 public:
   explicit VoiceFilter(VoiceFilterSettings settings = {}, int sampleRate = kSampleRate);
+  void noteOn(int pitch, float velocity, FilterRouting routing = {}) noexcept;
   [[nodiscard]] float process(float sample, float envelopeLevel = 0.0f) noexcept;
   void reset() noexcept;
 
@@ -31,6 +50,15 @@ private:
   VoiceFilterSettings settings_;
   OnePoleHPF highPass_;
   OnePoleLPF lowPass_;
+  float radiansPerHz_, maxHz_;
+  float scale_ = 1, resonance_ = 0;
+  float phase_ = 0, phaseStep_ = 0;
+  bool bypass_ = false;
+  struct StateVariable {
+    float band = 0, low = 0;
+    float process(float input, float g, float damping, bool bandPass) noexcept;
+  };
+  StateVariable bp_, lp_;
 };
 
 struct DelaySettings {

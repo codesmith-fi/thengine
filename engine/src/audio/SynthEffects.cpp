@@ -139,9 +139,18 @@ void processLoop(std::span<StereoFrame> frames, Effect &effect, std::size_t warm
 } // namespace
 
 VoiceFilter::VoiceFilter(VoiceFilterSettings settings, int sampleRate)
-    : settings_(settings), highPass_(sampleRate), lowPass_(sampleRate) {
+    : settings_(settings), highPass_(sampleRate), lowPass_(sampleRate),
+      radiansPerHz_(static_cast<float>(kTwoPi * .5) / std::max(1, sampleRate)),
+      maxHz_(std::min(20000.f, .49f * sampleRate)), resonance_(settings.resonance) {
   checkSampleRate(sampleRate);
-  if (!cutoffValid(settings.highPassHz, sampleRate) ||
+  if (!inRange(settings.keyTrack, -1, 1) || !inRange(settings.velocityOctaves, -4, 4) ||
+      !inRange(settings.velocityResonance, -1, 1) || !inRange(settings.lfoHz, .01f, 30) ||
+      !inRange(settings.lfoOctaves, 0, 4)) throw std::invalid_argument("Invalid filter modulation");
+  if (!inRange(settings.resonance, 0, 1)) throw std::invalid_argument("Invalid filter resonance");
+  if (!cutoffValid(settings.bandPassHz, sampleRate) ||
+      !cutoffValid(settings.bandPassPeakHz, sampleRate) ||
+      (settings.bandPassHz == 0 && settings.bandPassPeakHz != 0) ||
+      !cutoffValid(settings.highPassHz, sampleRate) ||
       !cutoffValid(settings.lowPassHz, sampleRate) ||
       !cutoffValid(settings.lowPassPeakHz, sampleRate) ||
       !cutoffValid(settings.highPassPeakHz, sampleRate) ||
@@ -151,16 +160,57 @@ VoiceFilter::VoiceFilter(VoiceFilterSettings settings, int sampleRate)
   }
 }
 
+void VoiceFilter::noteOn(int pitch, float velocity, FilterRouting routing) noexcept {
+  reset();
+  bypass_ = !routing.enabled;
+  const float v = std::isfinite(velocity) ? std::clamp(velocity, 0.f, 1.f) : 0.f;
+  const float octaves = (std::clamp(pitch, 0, 127) - 60) / 12.f;
+  scale_ = std::exp2((routing.keyTrack ? settings_.keyTrack * octaves : 0.f) +
+                     (routing.velocityCutoff ? settings_.velocityOctaves * v : 0.f));
+  resonance_ = routing.resonance ? std::clamp(settings_.resonance +
+      (routing.velocityResonance ? settings_.velocityResonance * v : 0.f), 0.f, 1.f) : 0.f;
+  phaseStep_ = routing.lfo && settings_.lfoOctaves > 0 ? 2 * radiansPerHz_ * settings_.lfoHz : 0;
+}
+
+// Trapezoidal state-variable filter, with independent integrators per stage.
+float VoiceFilter::StateVariable::process(float input, float g, float damping, bool bandPass) noexcept {
+  const float b = (band + g * (input - low)) / (1 + g * (g + damping));
+  const float l = low + g * b;
+  band = 2 * b - band;
+  low = 2 * l - low;
+  return bandPass ? b : l;
+}
+
 float VoiceFilter::process(float sample, float envelopeLevel) noexcept {
+  if (bypass_) return sample;
+  float scale = scale_;
+  if (phaseStep_ > 0) {
+    scale *= std::exp2(settings_.lfoOctaves * std::sin(phase_));
+    phase_ += phaseStep_;
+    if (phase_ >= kTwoPi) phase_ -= static_cast<float>(kTwoPi);
+  }
   if (settings_.highPassHz != 0.0f) {
     const float cutoff = settings_.highPassPeakHz == 0.0f ? settings_.highPassHz
         : std::lerp(settings_.highPassHz, settings_.highPassPeakHz, std::clamp(envelopeLevel, 0.0f, 1.0f));
-    sample = highPass_.process(sample, cutoff);
+    sample = highPass_.process(sample, std::clamp(cutoff * scale, 20.f, maxHz_));
+  }
+  const float damping = std::lerp(1.414214f, .25f, resonance_);
+  if (settings_.bandPassHz != 0) {
+    const float centre = settings_.bandPassPeakHz == 0 ? settings_.bandPassHz
+        : std::lerp(settings_.bandPassHz, settings_.bandPassPeakHz, std::clamp(envelopeLevel, 0.f, 1.f));
+    const float g = std::tan(radiansPerHz_ * std::clamp(centre * scale, 20.f, maxHz_));
+    sample = bp_.process(sample, g, damping, true);
   }
   if (settings_.lowPassHz != 0.0f) {
-    const float cutoff = settings_.lowPassPeakHz == 0.0f ? settings_.lowPassHz
+    float cutoff = settings_.lowPassPeakHz == 0.0f ? settings_.lowPassHz
         : std::lerp(settings_.lowPassHz, settings_.lowPassPeakHz, std::clamp(envelopeLevel, 0.0f, 1.0f));
+    cutoff = std::clamp(cutoff * scale, 20.f, maxHz_);
+    const float dry = sample;
     sample = lowPass_.process(sample, cutoff);
+    if (resonance_ > 0) {
+      const float low = lp_.process(dry, std::tan(radiansPerHz_ * cutoff), damping, false);
+      sample = std::lerp(sample, low, resonance_);
+    }
   }
   return sample;
 }
@@ -168,6 +218,8 @@ float VoiceFilter::process(float sample, float envelopeLevel) noexcept {
 void VoiceFilter::reset() noexcept {
   highPass_.reset();
   lowPass_.reset();
+  phase_ = 0;
+  bp_ = lp_ = {};
 }
 
 Delay::Delay(DelaySettings settings, int sampleRate)

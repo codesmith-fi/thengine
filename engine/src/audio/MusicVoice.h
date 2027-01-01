@@ -19,6 +19,11 @@ struct OscillatorVoice {
   synth::LfsrNoise noise{};
   const MusicVibrato *vibrato = nullptr;
   double phase = 0.0;
+  double lastStep = 0;
+  double wrapFraction = -1; ///< Fraction of the sample remaining after a cycle boundary.
+  float raw = 0;
+  double pwmStep = 0;
+  float pwmDepth = 0;
   double vibratoStep = 0.0;
   synth::LfsrNoise vibratoNoise{};
   std::size_t noiseCycle = 0;
@@ -45,7 +50,8 @@ public:
 private:
   const MusicInstrument *instrument_ = nullptr;
   std::array<OscillatorVoice, kMaxPartials> voices_{};
-  synth::VoiceFilter filter_{};
+  synth::VoiceFilter filter_{}, filterB_{};
+  bool separateFilters_ = false;
   MusicPitchStepper pitchStepper_{{}};
   std::size_t gate_ = 0;
   std::size_t length_ = 0;

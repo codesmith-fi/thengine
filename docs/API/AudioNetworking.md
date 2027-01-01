@@ -91,8 +91,9 @@ zero. If it closes during attack or decay, release starts from the level at
 gate close. Oscillator phases, pitch modulations and the gate clock run
 during the delay.
 
-An instrument can process its voice through a high-pass or low-pass filter,
-or use both for a band-pass response. The optional `filterEnvelope` controls
+Voice filters run high-pass, band-pass and low-pass stages in series.
+Set `bandPassHz` for the centre frequency and `bandPassPeakHz` for an
+optional second centre at full envelope level. The optional `filterEnvelope` controls
 the cutoff sweep with the same note-on and gate as the amplitude envelope.
 If absent, the amplitude envelope controls the sweep. The envelope level
 interpolates from the base cutoff at zero to the corresponding peak cutoff at
@@ -123,14 +124,32 @@ partial list. A and B each use a `MusicPartial` for waveform, ratio, gain
 and pulse width, plus `detuneCents` from −100 to +100 for pitched waveforms.
 B is disabled by default. A uses the instrument's amplitude envelope. When
 enabled, B shares that envelope unless `bEnvelope` supplies its own. Both use
-the note's gate. The combined signal passes through the instrument's voice
-filter. A and B can use different envelope delays to stagger their audible
+the note's gate. By default their sum passes through the instrument's
+voice filter. Different `MusicOscillator::filterRouting` values give A and B
+independent filter state with the same base settings. A and B can use different envelope delays to stagger their audible
 onsets while sharing the same note-on and gate.
 
 Note velocity scales the whole note. `bVelocityAmount` also adjusts B's
 level relative to A, using `lerp(1, velocity, bVelocityAmount)`. A value
 of 0 keeps the blend fixed. At 1, a note with velocity 0.5 has half as much
 B relative to A as a note at full velocity.
+
+Set `MusicOscillators::hardSync` to restart B every time A wraps. Sync
+requires two pitched sources. Set `ringMod` to multiply B by A's raw
+waveform. Set A's gain to zero to hear only the affected B signal.
+These are generic digital oscillators. Sync and ring modulation can
+introduce aliasing at high pitches. Pulse oscillators have a note-synced
+sine PWM LFO. `pwmHz` ranges from 0.01 to 30 Hz, `pwmDepth` from 0 to
+0.49 in duty-cycle units. Width is limited to 0.01–0.99.
+
+```cpp
+thengine::audio::MusicOscillators pair;
+pair.bEnabled = pair.hardSync = true;
+pair.b.partial.waveform = thengine::audio::MusicWaveform::Pulse;
+pair.b.partial.ratio = 1.5f;
+pair.b.pwmDepth = .15f;
+pair.b.filterRouting.velocityResonance = false;
+```
 
 Either oscillator can add independent vibrato with `MusicVibrato`. Choose
 the same five waveforms as for the oscillator, a rate from 0.01 to 30 Hz
@@ -350,6 +369,22 @@ nothing. `reset` clears the effect history while retaining its buffers.
   or `lowPassPeakHz` set, pass a normalized envelope level to `process` to
   control the cutoff. Cutoffs range from 20 Hz to the lesser of 20 kHz and
   49% of the sample rate.
+- `thengine::audio::synth::VoiceFilterSettings::resonance` (0–1) blends the
+  original low-pass response into a resonant two-pole response and raises
+  the band-pass peak. Allow headroom for the boost. Construction rejects
+  invalid ranges and peak frequencies without a base with `std::invalid_argument`.
+- Music playback calls `VoiceFilter::noteOn(pitch, velocity, routing)`.
+  For manual synthesis call it on each note to reset integrators and LFO
+  phase and apply modulation. MIDI pitch clamps to 0–127, velocity to 0–1.
+  The filter owns its state and copies settings and routing. `reset()` clears
+  signal history and phase while retaining the last note parameters.
+  `keyTrack` (−1 to 1) scales cutoff in octaves per octave relative to C4.
+  Velocity adds up to `velocityOctaves` (−4 to 4) and `velocityResonance`
+  (−1 to 1). The sine LFO uses `lfoHz` (0.01–30 Hz) and `lfoOctaves`
+  (0–4). Final frequencies and resonance clamp to their valid ranges.
+  `FilterRouting` switches default to on. Disabling `enabled` bypasses
+  the entire filter. Disabling `resonance` also suppresses its velocity
+  contribution. Modulation amounts default to zero in both renderers.
 - `Delay` adds stereo echoes with a delay of 0.005–2 seconds, a feedback gain
   of 0–0.8, and a wet gain of 0–1.
 - `Reverb` adds a stereo tail with a 0.5–2 room size scale, an approximate

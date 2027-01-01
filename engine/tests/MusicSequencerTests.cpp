@@ -148,6 +148,42 @@ double energy(const std::vector<std::int16_t> &pcm, double start, double end) {
   return total;
 }
 
+void modulationRouting() {
+  auto song = testScore();
+  song.tracks = {{0, .15f, -1, {{0, .5, 69, .65f}}}};
+  auto &instrument = song.instruments.front();
+  auto &osc = instrument.oscillators.emplace();
+  osc.a.partial.gain = 0;
+  osc.bEnabled = true;
+  osc.b.partial = {1.65f, .4f, MusicWaveform::Pulse};
+  const auto plain = renderMusicLoop(song);
+  osc.hardSync = true;
+  const auto synced = renderMusicLoop(song);
+  CHECK(synced != plain);
+  osc.ringMod = true;
+  CHECK(renderMusicLoop(song) != synced);
+  osc.hardSync = osc.ringMod = false;
+  osc.b.pwmDepth = .3f;
+  CHECK(renderMusicLoop(song) != plain);
+  osc.b.pwmDepth = 0;
+  instrument.filter = {.lowPassHz = 400, .resonance = .35f, .keyTrack = .5f,
+                       .velocityOctaves = 1, .velocityResonance = .5f, .lfoOctaves = .8f};
+  const auto modulated = renderMusicLoop(song);
+  CHECK(modulated != plain);
+  using Route = synth::FilterRouting;
+  for (auto toggle : {&Route::keyTrack, &Route::resonance, &Route::velocityCutoff,
+                      &Route::velocityResonance, &Route::lfo}) {
+    osc.b.filterRouting.*toggle = false;
+    CHECK(renderMusicLoop(song) != modulated);
+    osc.b.filterRouting.*toggle = true;
+  }
+  osc.b.filterRouting.enabled = false;
+  CHECK(renderMusicLoop(song) == plain);
+  osc.b.filterRouting.enabled = true;
+  osc.a.filterRouting.enabled = false;
+  CHECK(renderMusicLoop(song) == modulated);
+}
+
 void renderDualOscillators() {
   auto score = testScore();
   score.tracks = {{0, .35f, -1, {{0, .5, 69, 1}}}};
@@ -507,6 +543,7 @@ int main() {
   renderOptionalEffects();
   renderPartialWaveforms();
   renderDualOscillators();
+  modulationRouting();
   renderOscillatorVibrato();
   renderLegatoPortamento();
   clockPitchSequences();
