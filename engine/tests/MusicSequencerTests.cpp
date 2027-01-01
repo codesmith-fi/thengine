@@ -79,6 +79,27 @@ void renderTailsAcrossLoopBoundary() {
   CHECK(std::abs(wrapped[0] - wrapped[wrapped.size() - 2]) < 400);
 }
 
+void renderOptionalEffects() {
+  auto score = testScore();
+  score.tracks = {{0, .3f, -1, {{0, .1, 69, 1}}},
+                  {0, .3f, 1, {{0, .1, 57, 1}}}};
+  const auto dry = renderMusicLoop(score);
+  CHECK(dry == renderMusicLoop(score, {}));
+
+  MusicLoopEffects effects;
+  effects.delays = {{.seconds = .5f, .feedback = 0, .wet = .6f}};
+  const auto echoed = renderMusicLoop(score, effects);
+  CHECK(std::equal(echoed.begin(), echoed.begin() + kRate, dry.begin()));
+  const auto frame = 2 * (kRate / 2 + 1201);
+  CHECK(dry[frame] == 0 && echoed[frame] != 0 && echoed[frame + 1] == 0);
+
+  effects.filters = {{.lowPassHz = 100.0f, .lowPassPeakHz = 300.0f}};
+  effects.reverb = {.size = .9f, .decaySeconds = .9f, .dampingHz = 3500.0f, .wet = .35f};
+  const auto processed = renderMusicLoop(score, effects);
+  CHECK(processed.size() == dry.size() && processed != echoed);
+  CHECK(processed[frame + 1] != 0);
+}
+
 constexpr int kPeriod = 331;
 struct Capture {
   int frames = 0; // Audio callback thread only.
@@ -133,5 +154,6 @@ void checkDeviceDrivenPlayback() {
 int main() {
   renderPitchTempoAndMix();
   renderTailsAcrossLoopBoundary();
+  renderOptionalEffects();
   checkDeviceDrivenPlayback();
 }

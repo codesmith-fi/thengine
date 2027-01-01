@@ -29,6 +29,7 @@ set(THENGINE_SOURCES
     src/audio/AudioManager.cpp
     src/audio/MusicLoopStream.cpp
     src/audio/MusicSequencer.cpp
+    src/audio/SynthEffects.cpp
     src/audio/StbVorbis.cpp
     src/core/AudioSystem.cpp
     src/core/ContentManager.cpp
@@ -210,6 +211,10 @@ if(BUILD_TESTING)
     add_executable(thengine_synth_tests tests/SynthTests.cpp)
     target_link_libraries(thengine_synth_tests PRIVATE thengine)
     add_test(NAME thengine_synth_tests COMMAND thengine_synth_tests)
+
+    add_executable(thengine_synth_effects_tests tests/SynthEffectsTests.cpp)
+    target_link_libraries(thengine_synth_effects_tests PRIVATE thengine)
+    add_test(NAME thengine_synth_effects_tests COMMAND thengine_synth_effects_tests)
 
     add_executable(thengine_music_sequencer_tests tests/MusicSequencerTests.cpp)
     target_include_directories(thengine_music_sequencer_tests PRIVATE src)

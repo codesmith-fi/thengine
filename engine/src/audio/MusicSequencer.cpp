@@ -66,14 +66,9 @@ void validate(const MusicSequence &sequence, double secondsPerBeat) {
   }
 }
 
-struct Stereo {
-  float left = 0.0f;
-  float right = 0.0f;
-};
-
-void mixNote(std::vector<Stereo> &mix, const MusicNote &note,
+void mixNote(std::vector<synth::StereoFrame> &mix, const MusicNote &note,
              const MusicInstrument &instrument, double secondsPerBeat,
-             float left, float right) {
+             float left, float right, const synth::VoiceFilterSettings &settings) {
   const double frequency = 440.0 * std::exp2((note.pitch - 69) / 12.0);
   std::array<double, kMaxPartials> steps{};
   for (std::size_t i = 0; i < instrument.partials.size(); ++i) {
@@ -84,14 +79,17 @@ void mixNote(std::vector<Stereo> &mix, const MusicNote &note,
   const auto gate = frames(note.duration * secondsPerBeat);
   const float gateSeconds = static_cast<float>(gate / kRate);
   const auto length = gate + frames(instrument.envelope.release);
+  synth::VoiceFilter filter(settings);
+  const bool filtered = settings.lowPassHz != 0.0f || settings.highPassHz != 0.0f;
   std::size_t position = frames(note.beat * secondsPerBeat) % mix.size();
   for (std::size_t frame = 0; frame < length; ++frame) {
     float wave = 0;
     for (std::size_t i = 0; i < instrument.partials.size(); ++i) {
       wave += instrument.partials[i].gain * synth::sine(steps[i] * frame);
     }
-    const float sample = wave * note.velocity *
-        instrument.envelope.level(static_cast<float>(frame / kRate), gateSeconds);
+    const float envelope = instrument.envelope.level(static_cast<float>(frame / kRate), gateSeconds);
+    if (filtered) wave = filter.process(wave, envelope);
+    const float sample = wave * note.velocity * envelope;
     mix[position].left += sample * left;
     mix[position].right += sample * right;
     if (++position == mix.size()) position = 0;
@@ -101,18 +99,46 @@ void mixNote(std::vector<Stereo> &mix, const MusicNote &note,
 } // namespace
 
 std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence) {
+  return renderMusicLoop(sequence, {});
+}
+
+std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
+                                         const MusicLoopEffects &effects) {
   const double secondsPerBeat = 60.0 / sequence.bpm;
   validate(sequence, secondsPerBeat);
+  if (effects.filters.size() > sequence.instruments.size() ||
+      effects.delays.size() > sequence.tracks.size()) {
+    throw std::invalid_argument("Music effects refer to missing instruments or tracks");
+  }
+  for (const auto &filter : effects.filters) (void)synth::VoiceFilter(filter);
+  for (const auto &delay : effects.delays) synth::applyLoopDelay({}, delay);
+  synth::applyLoopReverb({}, effects.reverb);
 
-  std::vector<Stereo> mix(frames(sequence.loopBeats * secondsPerBeat));
-  for (const auto &track : sequence.tracks) {
-    float left, right;
-    synth::constantPowerGains(track.pan, left, right);
-    for (const auto &note : track.notes) {
-      mixNote(mix, note, sequence.instruments[track.instrument], secondsPerBeat,
-              left * track.gain, right * track.gain);
+  std::vector<synth::StereoFrame> mix(frames(sequence.loopBeats * secondsPerBeat));
+  {
+    std::vector<synth::StereoFrame> scratch;
+    for (std::size_t i = 0; i < sequence.tracks.size(); ++i) {
+      const auto &track = sequence.tracks[i];
+      const auto filter = track.instrument < effects.filters.size() ? effects.filters[track.instrument]
+          : synth::VoiceFilterSettings{};
+      const bool delayed = i < effects.delays.size() && effects.delays[i].wet != 0.0f;
+      if (delayed) scratch.assign(mix.size(), {});
+      auto &target = delayed ? scratch : mix;
+      float left, right;
+      synth::constantPowerGains(track.pan, left, right);
+      for (const auto &note : track.notes) {
+        mixNote(target, note, sequence.instruments[track.instrument], secondsPerBeat,
+                left * track.gain, right * track.gain, filter);
+      }
+      if (!delayed) continue;
+      synth::applyLoopDelay(scratch, effects.delays[i]);
+      for (std::size_t frame = 0; frame < mix.size(); ++frame) {
+        mix[frame].left += scratch[frame].left;
+        mix[frame].right += scratch[frame].right;
+      }
     }
   }
+  synth::applyLoopReverb(mix, effects.reverb);
 
   // Preserve the written mix whenever it has headroom, scaling all tracks
   // together if needed to keep the result below full scale.

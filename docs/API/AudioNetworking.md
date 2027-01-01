@@ -66,6 +66,32 @@ There is no per-frame music refill. Continue calling `AudioManager::update`
 for device recovery. `setMusicVolume` and `getMusicVolume` use a 0–100
 range on a dedicated bus. Use `stopMusic` to release the loop.
 
+## Synthesis effects
+
+[SynthEffects.h](../../engine/include/thengine/audio/SynthEffects.h) provides
+SDL-free processors. Construct them during setup at a sample rate from 8 to
+192 kHz. Each `process` call accepts one sample or stereo frame and allocates
+nothing. `reset` clears the effect history while retaining its buffers.
+
+- `VoiceFilter` applies high-pass and low-pass filters to one voice. A cutoff
+  of zero bypasses that stage. With `lowPassPeakHz` set, the voice envelope
+  interpolates the low-pass cutoff between `lowPassHz` and the peak. Cutoffs
+  range from 20 Hz to the lesser of 20 kHz and 49% of the sample rate.
+- `Delay` adds stereo echoes with a delay of 0.005–2 seconds, a feedback gain
+  of 0–0.8, and a wet gain of 0–1.
+- `Reverb` adds a stereo tail with a 0.5–2 room size scale, an approximate
+  decay time of 0.2–8 seconds, a damping cutoff in hertz, and a wet gain of 0–1.
+- `applyLoopDelay` and `applyLoopReverb` process a complete stereo loop in
+  place. They prime the processor from the repeating dry input so tails carry
+  across the boundary. Run these helpers during loading or offline rendering.
+
+The optional `MusicLoopEffects` argument to `renderMusicLoop` applies filters
+by instrument index and delays by track index, then runs the master reverb.
+Missing settings bypass the corresponding stage. Games and authoring tools
+can populate the settings from their own data formats. Invalid values throw
+`std::invalid_argument`. Device-independent tests cover the filter response,
+echo spacing, reverb decay, and repeat-boundary behavior.
+
 ## Native UDP (namespace thengine::net)
 
 Include `thengine/net/Net.h` or individual headers. This is a lightweight

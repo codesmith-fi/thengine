@@ -1,6 +1,6 @@
 #pragma once
 
-#include "thengine/audio/Synth.h"
+#include "thengine/audio/SynthEffects.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -49,5 +49,18 @@ struct MusicSequence {
  */
 [[nodiscard]] std::vector<std::int16_t>
 renderMusicLoop(const MusicSequence &sequence);
+
+/**
+ * Optional settings indexed by instrument and track. Unlisted entries bypass
+ * the effect. Track delays run before the master reverb.
+ */
+struct MusicLoopEffects {
+  std::vector<synth::VoiceFilterSettings> filters;
+  std::vector<synth::DelaySettings> delays;
+  synth::ReverbSettings reverb;
+};
+
+[[nodiscard]] std::vector<std::int16_t>
+renderMusicLoop(const MusicSequence &sequence, const MusicLoopEffects &effects);
 
 } // namespace thengine::audio

@@ -152,6 +152,7 @@ Start here if you are integrating the engine or working as a coding agent. All p
 - [`Sound.h`](../../engine/include/thengine/Sound.h)
 - [`audio/AudioManager.h`](../../engine/include/thengine/audio/AudioManager.h)
 - [`audio/Synth.h`](../../engine/include/thengine/audio/Synth.h)
+- [`audio/SynthEffects.h`](../../engine/include/thengine/audio/SynthEffects.h)
 - [`audio/MusicSequencer.h`](../../engine/include/thengine/audio/MusicSequencer.h)
 
 ### Native networking
