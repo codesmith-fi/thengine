@@ -345,7 +345,10 @@ void Editor::openInstrument() {
 }
 
 void Editor::instrumentBar() {
-    ImGui::SetNextItemWidth(120);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Instrument");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(150);
     bool editOnly = false;
     auto& instruments = project_.at("instruments");
     if (ImGui::BeginCombo("##instrument", activeInstrument_.c_str())) {

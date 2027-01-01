@@ -24,6 +24,7 @@ constexpr std::array kInputGrids{0.0, 1.0, .5, .25, .125, 1.0 / 3, 1.0 / 6};
 constexpr float kPatternListWidth = 176;
 constexpr float kMinTrackHeight = 96;
 constexpr float kMinEditorHeight = 220;
+constexpr float kGroupGap = 22;
 constexpr float kSplitterHeight = 8;
 double quantize(double beat, double step) { return std::floor(beat / step + 1e-6) * step; }
 const char* noteName(int pitch) {
@@ -89,6 +90,35 @@ const char* inactiveReason(const AutomationTarget& target, const Json& patch) {
 double barBeats(const Json& project) {
     const auto meter = project.value("timeSignature", Json::object());
     return thengine::audio::musicBeatsPerBar({meter.value("numerator", 4), meter.value("denominator", 4)});
+}
+
+// A group of toolbar controls follows the previous one behind a divider, and starts a new line
+// when its width, measured on the last frame, does not fit.
+void beginGroup(const char* id, bool first = false) {
+    if (!first) {
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        const float width = ImGui::GetStateStorage()->GetFloat(ImGui::GetID(id));
+        const ImVec2 end = ImGui::GetItemRectMax();
+        if (end.x + kGroupGap + width <= right) {
+            ImGui::SameLine(0, kGroupGap);
+            const auto at = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddLine({at.x - kGroupGap / 2, at.y + 2},
+                {at.x - kGroupGap / 2, at.y + ImGui::GetFrameHeight() - 2}, ImGui::GetColorU32(ImGuiCol_Separator));
+        }
+    }
+    ImGui::BeginGroup();
+}
+
+void endGroup(const char* id) {
+    ImGui::EndGroup();
+    ImGui::GetStateStorage()->SetFloat(ImGui::GetID(id), ImGui::GetItemRectSize().x);
+}
+
+// Names the control or buttons that follow on the same line.
+void caption(const char* text) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", text);
+    ImGui::SameLine();
 }
 
 } // namespace
@@ -551,12 +581,14 @@ void Editor::midiControls() {
 }
 
 void Editor::toolbar() {
+    beginGroup("file-group", true);
     if (ImGui::Button("File")) openFilePanel_ = !openFilePanel_;
     ImGui::SameLine();
     if (ImGui::Button("Undo")) undo();
     ImGui::SameLine();
     if (ImGui::Button("Redo")) redo();
-    ImGui::SameLine();
+    endGroup("file-group");
+    beginGroup("transport-group");
     ImGui::BeginDisabled(playback_.rendering() || playback_.playing() || playback_.countingIn());
     if (ImGui::Button("Play")) runAction([&] {
         stopRecording();
@@ -573,7 +605,8 @@ void Editor::toolbar() {
     }
     ImGui::SameLine();
     recordingControls();
-    ImGui::SameLine();
+    endGroup("transport-group");
+    beginGroup("tempo-group");
     bool loop = loops(project_);
     if (ImGui::Checkbox("Loop", &loop)) { record(); project_["loop"] = loop; }
     ImGui::SetItemTooltip("Saved with the song. Off plays it once, in games too.");
@@ -598,10 +631,17 @@ void Editor::toolbar() {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    endGroup("tempo-group");
+
+    // The second line: the sound of the selected track and the output.
+    beginGroup("instrument-group", true);
+    instrumentBar();
+    endGroup("instrument-group");
+    beginGroup("output-group");
     int volume = project_.at("volume").get<int>();
+    caption("Master");
     ImGui::SetNextItemWidth(100);
-    if (sliderInt("Master", &volume, 0, 100, "%d%%")) setVolume(volume);
+    if (sliderInt("##Master", &volume, 0, 100, "%d%%")) setVolume(volume);
     ImGui::SameLine();
     if (ImGui::Button("Mixer")) mixerOpen_ = !mixerOpen_;
     ImGui::SameLine();
@@ -609,16 +649,12 @@ void Editor::toolbar() {
         bank_.open = !bank_.open;
         bank_.focus = bank_.open;
     }
-    ImGui::SameLine();
-    if (project_.dump() != saved_) ImGui::TextColored({1, .77f, .43f, 1}, "Unsaved");
-
-    // The instrument controls follow on the same line when all of them fit there.
-    const auto& style = ImGui::GetStyle();
-    const float bar = 120 + ImGui::CalcTextSize("Edit instrument").x + ImGui::CalcTextSize("New Instrument").x +
-                      4 * style.FramePadding.x + 3 * style.ItemSpacing.x;
-    if (ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - style.WindowPadding.x - ImGui::GetItemRectMax().x > bar)
-        ImGui::SameLine();
-    instrumentBar();
+    endGroup("output-group");
+    if (project_.dump() != saved_) {
+        ImGui::SameLine(0, kGroupGap);
+        ImGui::TextColored({1, .77f, .43f, 1}, "Unsaved");
+    }
+    ImGui::Separator();
 
     if (openFilePanel_) {
         ImGui::SetNextItemWidth(-1);
@@ -670,27 +706,30 @@ void Editor::toolbar() {
 
 void Editor::arrangement(float footer) {
     auto& tracks = project_.at("tracks");
-    ImGui::TextUnformatted("Arrangement");
-    ImGui::SameLine();
-    if (ImGui::Button("New Track")) runAction([&] { record(); addTrack(project_); selectClip(tracks.size() - 1, 0); });
+    beginGroup("track-group", true);
+    caption("Track");
+    if (ImGui::Button("New##track")) runAction([&] { record(); addTrack(project_); selectClip(tracks.size() - 1, 0); });
     ImGui::SameLine();
     ImGui::BeginDisabled(tracks.empty());
-    if (ImGui::Button("Copy Track")) trackClipboard_ = copyTrack(project_, track_);
+    if (ImGui::Button("Copy##track")) trackClipboard_ = copyTrack(project_, track_);
     ImGui::SameLine();
-    if (ImGui::Button("Cut Track")) {
+    if (ImGui::Button("Cut##track")) {
         trackClipboard_ = copyTrack(project_, track_);
         record(); tracks.erase(tracks.begin() + static_cast<std::ptrdiff_t>(track_)); selectClip(track_, 0);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(!trackClipboard_.has_value());
-    if (ImGui::Button("Paste Track")) runAction([&] {
+    if (ImGui::Button("Paste##track")) runAction([&] {
         record(); selectClip(pasteTrack(project_, *trackClipboard_), 0);
     });
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    endGroup("track-group");
+
+    beginGroup("pattern-group");
+    caption("Pattern");
     ImGui::BeginDisabled(tracks.empty());
-    if (ImGui::Button("+ Pattern")) runAction([&] {
+    if (ImGui::Button("New##pattern")) runAction([&] {
         const double length = std::min(barBeats(project_), loopBeats());
         record();
         const auto id = addPattern(project_, length);
@@ -701,13 +740,22 @@ void Editor::arrangement(float footer) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(activePattern_.empty());
-    if (ImGui::Button("Copy Pattern")) patternClipboard_ = project_.at("patterns").at(activePattern_);
+    if (ImGui::Button("Copy##pattern")) patternClipboard_ = project_.at("patterns").at(activePattern_);
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    endGroup("pattern-group");
+
+    beginGroup("clip-group");
+    caption("Clip");
     ImGui::BeginDisabled(clip_ < 0);
+    if (ImGui::Button("Repeat##clip")) runAction([&] {
+        const auto next = tracks.at(track_).at("clips").at(clip_).at("beat").get<double>() +
+            project_.at("patterns").at(activePattern_).at("length").get<double>();
+        record(); selectClip(track_, static_cast<int>(placePattern(project_, track_, activePattern_, next)));
+    });
+    ImGui::SameLine();
     if (ImGui::Button("Make Unique")) { record(); selectPattern(makeUnique(project_, track_, clip_)); }
     ImGui::SameLine();
-    if (ImGui::Button("Cut Clip")) {
+    if (ImGui::Button("Cut##clip")) {
         patternClipboard_ = project_.at("patterns").at(activePattern_);
         record();
         auto& clips = tracks.at(track_).at("clips");
@@ -715,19 +763,24 @@ void Editor::arrangement(float footer) {
         selectClip(track_, clip_ - 1);
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    endGroup("clip-group");
+
+    beginGroup("view-group");
+    caption("Zoom");
     ImGui::SetNextItemWidth(100);
-    sliderFloat("Zoom##arr", &arrangementScale_, 7, 85, "%.0f");
+    sliderFloat("##Zoom-arr", &arrangementScale_, 7, 85, "%.0f");
     ImGui::SameLine();
     float beats = static_cast<float>(loopBeats());
-    ImGui::SetNextItemWidth(105);
-    if (dragFloat(loops(project_) ? "Loop beats###length" : "Song beats###length", &beats, .1f, 1, 1500, "%.2f")) {
+    caption(loops(project_) ? "Loop beats" : "Song beats");
+    ImGui::SetNextItemWidth(80);
+    if (dragFloat("##length", &beats, .1f, 1, 1500, "%.2f")) {
         record(); project_.erase("loopBars"); project_["loopBeats"] = std::clamp(beats, 1.0f, 1500.0f);
     }
+    endGroup("view-group");
 
     // The tracks take the height set with the splitter, as far as the window allows.
-    const bool oneControlRow = ImGui::GetContentRegionAvail().x > 1060;
-    const float controls = ImGui::GetFrameHeightWithSpacing() * (oneControlRow ? 1.0f : 2.0f);
+    const auto controlsId = ImGui::GetID("track-controls-height");
+    const float controls = ImGui::GetStateStorage()->GetFloat(controlsId, ImGui::GetFrameHeightWithSpacing());
     const float largest = std::max(kMinTrackHeight, ImGui::GetContentRegionAvail().y - footer - controls -
         kSplitterHeight - 2 * ImGui::GetStyle().ItemSpacing.y - kMinEditorHeight);
     const float visible = std::clamp(trackHeight_, kMinTrackHeight, largest);
@@ -860,9 +913,12 @@ void Editor::arrangement(float footer) {
         }
     }
     ImGui::EndChild();
+    const float controlsTop = ImGui::GetCursorPosY();
+    beginGroup("place-group", true);
     ImGui::BeginDisabled(tracks.empty());
-    ImGui::SetNextItemWidth(90);
-    dragFloat("Place at", &placementBeat_, .05f, 0, static_cast<float>(loopBeats()), "%.2f");
+    caption("At beat");
+    ImGui::SetNextItemWidth(70);
+    dragFloat("##Place at", &placementBeat_, .05f, 0, static_cast<float>(loopBeats()), "%.2f");
     ImGui::SameLine();
     ImGui::BeginDisabled(!patternClipboard_.has_value());
     if (ImGui::Button("Paste Pattern")) runAction([&] {
@@ -884,29 +940,25 @@ void Editor::arrangement(float footer) {
     });
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+    endGroup("place-group");
     if (clip_ >= 0) {
-        auto& clips = tracks.at(track_).at("clips");
-        auto& clip = clips.at(clip_);
+        auto& clip = tracks.at(track_).at("clips").at(clip_);
         float start = clip.at("beat").get<float>();
-        if (oneControlRow) ImGui::SameLine(0, 24);
-        ImGui::SetNextItemWidth(95);
+        beginGroup("selected-group");
+        caption("Clip start");
+        ImGui::SetNextItemWidth(70);
         // The id keeps a typed value from landing on a clip selected while the field is open.
         ImGui::PushID(static_cast<int>(track_));
         ImGui::PushID(static_cast<int>(clip_));
-        if (dragFloat("Start", &start, .05f, 0, static_cast<float>(loopBeats()), "%.2f")) {
+        if (dragFloat("##Start", &start, .05f, 0, static_cast<float>(loopBeats()), "%.2f")) {
             record(); clip["beat"] = start;
         }
         ImGui::PopID();
         ImGui::PopID();
         ImGui::SameLine();
-        if (ImGui::Button("Repeat Clip")) runAction([&] {
-            const auto next = clip.at("beat").get<double>() +
-                project_.at("patterns").at(activePattern_).at("length").get<double>();
-            record(); selectClip(track_, static_cast<int>(placePattern(project_, track_, activePattern_, next)));
-        });
-        ImGui::SameLine();
+        caption("plays");
         ImGui::SetNextItemWidth(145);
-        if (ImGui::BeginCombo("Pattern", activePattern_.c_str())) {
+        if (ImGui::BeginCombo("##Pattern", activePattern_.c_str())) {
             for (const auto& entry : project_.at("patterns").items()) {
                 if (ImGui::Selectable(entry.key().c_str(), entry.key() == activePattern_)) {
                     record(); clip["pattern"] = entry.key(); selectPattern(entry.key());
@@ -914,7 +966,9 @@ void Editor::arrangement(float footer) {
             }
             ImGui::EndCombo();
         }
+        endGroup("selected-group");
     }
+    ImGui::GetStateStorage()->SetFloat(controlsId, ImGui::GetCursorPosY() - controlsTop);
     splitter(visible, largest);
 }
 
@@ -973,32 +1027,42 @@ void Editor::pianoRoll() {
     }
     auto& pattern = project_.at("patterns").at(activePattern_);
     auto& notes = pattern.at("notes");
+    beginGroup("editor-title", true);
+    ImGui::AlignTextToFramePadding();
     ImGui::Text("Pattern Editor  /  %s", activePattern_.c_str());
-    ImGui::SameLine();
+    endGroup("editor-title");
+    beginGroup("editor-length");
     float length = pattern.at("length").get<float>();
-    ImGui::SetNextItemWidth(86);
+    caption("Beats");
+    ImGui::SetNextItemWidth(70);
     ImGui::PushID(activePattern_.c_str());
-    if (dragFloat("Beats", &length, .125f, .25f, static_cast<float>(loopBeats()), "%.2f")) {
+    if (dragFloat("##Beats", &length, .125f, .25f, static_cast<float>(loopBeats()), "%.2f")) {
         record(); pattern["length"] = std::clamp<double>(length, .25, loopBeats());
     }
     ImGui::PopID();
-    ImGui::SameLine();
+    endGroup("editor-length");
+    beginGroup("editor-view");
+    caption("Zoom");
     ImGui::SetNextItemWidth(86);
-    sliderFloat("Zoom##notes", &zoom_, 18, 180, "%.0f");
+    sliderFloat("##Zoom-notes", &zoom_, 18, 180, "%.0f");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(98);
-    dragInt("Lowest MIDI", &bottomPitch_, .5f, 0, 104);
+    caption("Lowest MIDI");
+    ImGui::SetNextItemWidth(60);
+    dragInt("##Lowest MIDI", &bottomPitch_, .5f, 0, 104);
     bottomPitch_ = std::clamp(bottomPitch_, 0, 104);
-    ImGui::SameLine();
+    endGroup("editor-view");
+    beginGroup("editor-snap");
+    caption("Snap");
     ImGui::SetNextItemWidth(68);
     float snap = static_cast<float>(snap_);
-    if (dragFloat("Snap", &snap, .01f, .0625f, 2.0f, "%.3f")) snap_ = std::clamp(snap, .0625f, 2.0f);
+    if (dragFloat("##Snap", &snap, .01f, .0625f, 2.0f, "%.3f")) snap_ = std::clamp(snap, .0625f, 2.0f);
     ImGui::SameLine();
     if (ImGui::Button("Quantize")) {
         auto snapped = pattern;
         if (quantizeNotes(snapped, snap_)) { record(); pattern = std::move(snapped); }
     }
     ImGui::SetItemTooltip("Move the note starts of this pattern to the Snap grid. Undo restores them.");
+    endGroup("editor-snap");
     if (note_ >= 0 && static_cast<std::size_t>(note_) < notes.size()) {
         auto& current = notes.at(note_);
         ImGui::SetNextItemWidth(135);
