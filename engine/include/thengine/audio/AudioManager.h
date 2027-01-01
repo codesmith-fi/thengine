@@ -252,6 +252,8 @@ public:
                                     std::uint32_t rampFrames = 480) noexcept;
   bool setRealtimeMusicTrackDelay(std::size_t track, synth::DelaySettings settings) noexcept;
   bool setRealtimeMusicReverb(synth::ReverbSettings settings) noexcept;
+  bool setRealtimeMusicTrackSyncedDelay(std::size_t track, synth::DelaySettings settings,
+                                        double beats) noexcept;
   bool crossfadeRealtimeMusic(std::size_t outgoing, std::size_t incoming, float incomingGain,
                               std::uint32_t rampFrames = 4800) noexcept;
   [[nodiscard]] RealtimeMusicStats realtimeMusicStats() const noexcept;

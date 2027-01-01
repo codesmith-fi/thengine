@@ -24,6 +24,9 @@ struct RealtimeMusicOptions {
   /// After its length, a one-shot continues with releases and echoes in place of silence.
   bool ringOut = false;
   bool allowEmpty = false; ///< Start without notes, which setScore can add later.
+  /// Tempo-synced delay times by track index. See MusicLoopEffects::delayBeats.
+  std::vector<double> delayBeats{};
+  std::vector<MusicDucking> ducking{}; ///< See MusicLoopEffects::ducking.
 };
 
 /// The parts of RealtimeMusicOptions that belong to a replacement score.
@@ -31,6 +34,8 @@ struct RealtimeScoreSettings {
   std::vector<MusicTrackAutomation> automation{}; ///< Replaces the curves of every track.
   std::vector<synth::DelaySettings> delays{}; ///< By track index. Read for added tracks only.
   std::vector<bool> muted{}; ///< By track index. Read for added tracks only.
+  std::vector<double> delayBeats{}; ///< By track index. Read for added tracks only.
+  std::vector<MusicDucking> ducking{}; ///< Replaces the ducking of every track.
 };
 
 struct MusicTrackMix {
@@ -103,6 +108,9 @@ public:
   /// False without that option, for invalid settings or a full queue.
   bool setTrackDelay(std::size_t track, synth::DelaySettings settings) noexcept;
   bool setReverb(synth::ReverbSettings settings) noexcept;
+  /// Like setTrackDelay, with a time in beats that follows later tempo changes.
+  /// `settings.seconds` is ignored. setTrackDelay ends the tempo sync.
+  bool setTrackSyncedDelay(std::size_t track, synth::DelaySettings settings, double beats) noexcept;
 
   /// Submit both track changes together. Pan is preserved, incoming gain is explicit.
   bool crossfade(std::size_t outgoing, std::size_t incoming, float incomingGain,

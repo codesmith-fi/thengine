@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace thengine::audio {
@@ -93,6 +94,10 @@ void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, do
       sequence.instruments.empty() || sequence.instruments.size() > 32 ||
       sequence.tracks.empty() || sequence.tracks.size() > 32) {
     throw std::invalid_argument("Invalid music loop tempo, length or track count");
+  }
+  if (!inRange(sequence.loopStartBeat, 0, loopBeats) ||
+      (sequence.loopStartBeat != 0 && !((loopBeats - sequence.loopStartBeat) * secondsPerBeat >= .05))) {
+    throw std::invalid_argument("Invalid music loop start");
   }
   for (const auto &instrument : sequence.instruments) validateInstrument(instrument);
 
@@ -402,27 +407,85 @@ float MusicVoice::next(const VoiceModulation *modulation) noexcept {
   return osc ? wave * velocity_ : wave * velocity_ * envelope;
 }
 
-void validateAutomation(const MusicTrackAutomation &automation, double loopBeats) {
-  const auto validatePoints = [loopBeats](const auto &points, float minimum, float maximum = 1) {
+void validateAutomation(const MusicTrackAutomation &automation, double loopBeats, std::size_t track) {
+  const auto validatePoints = [loopBeats, track](const auto &points, const std::string &lane,
+                                                 float minimum, float maximum = 1) {
     double previous = -1;
-    for (const auto &point : points) {
-      if (!inRange(point.beat, 0, loopBeats) || point.beat <= previous ||
-          !inRange(point.value, minimum, maximum)) {
-        throw std::invalid_argument("Invalid music automation point");
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      const auto &point = points[i];
+      const char *reason = !inRange(point.beat, 0, loopBeats) ? "beat is outside the score"
+          : point.beat <= previous ? "beats must increase"
+          : !inRange(point.value, minimum, maximum) ? "value is out of range"
+          : nullptr;
+      if (reason) {
+        throw std::invalid_argument("Invalid music automation point: track " + std::to_string(track) + ", " +
+                                    lane + " lane, point " + std::to_string(i) + " (beat " +
+                                    std::to_string(point.beat) + ", value " + std::to_string(point.value) +
+                                    "): " + reason);
       }
       previous = point.beat;
     }
   };
-  validatePoints(automation.gain, 0);
-  validatePoints(automation.pan, -1);
+  validatePoints(automation.gain, "gain", 0);
+  validatePoints(automation.pan, "pan", -1);
+  static constexpr const char *kNames[kParameterCount] = {
+      "Pitch", "FilterCutoff", "FilterResonance", "PulseWidth", "VibratoDepth", "OscillatorBLevel"};
   std::array<bool, kParameterCount> seen{};
   for (const auto &lane : automation.parameters) {
     const auto range = musicParameterRange(lane.parameter);
-    if (std::exchange(seen[static_cast<std::size_t>(lane.parameter)], true)) {
-      throw std::invalid_argument("Duplicate music parameter lane");
+    const auto index = static_cast<std::size_t>(lane.parameter);
+    if (std::exchange(seen[index], true)) {
+      throw std::invalid_argument("Duplicate music parameter lane: track " + std::to_string(track) + ", " +
+                                  kNames[index]);
     }
-    validatePoints(lane.points, range.minimum, range.maximum);
+    validatePoints(lane.points, kNames[index], range.minimum, range.maximum);
   }
+}
+
+void validateDucking(const std::vector<MusicDucking> &ducking, std::size_t tracks) {
+  for (std::size_t i = 0; i < ducking.size(); ++i) {
+    const auto &duck = ducking[i];
+    const bool duplicate = std::any_of(ducking.begin(), ducking.begin() + static_cast<std::ptrdiff_t>(i),
+                                       [&](const auto &other) { return other.track == duck.track; });
+    if (duck.track >= tracks || duck.source >= tracks || duplicate || !inRange(duck.depth, 0, 1) ||
+        !inRange(duck.attackSeconds, .001f, .5f) || !inRange(duck.releaseSeconds, .01f, 2)) {
+      throw std::invalid_argument("Invalid music ducking: entry " + std::to_string(i));
+    }
+  }
+}
+
+void validateDelayBeats(const std::vector<double> &beats) {
+  for (std::size_t i = 0; i < beats.size(); ++i) {
+    if (!inRange(beats[i], 0, 1e6))
+      throw std::invalid_argument("Invalid music delay length in beats: track " + std::to_string(i));
+  }
+}
+
+synth::DelaySettings syncedDelay(synth::DelaySettings settings, double beats, double secondsPerBeat) noexcept {
+  if (beats > 0) settings.seconds = std::clamp(static_cast<float>(beats * secondsPerBeat), .005f, 2.0f);
+  return settings;
+}
+
+void Ducker::trigger(const MusicDucking &settings, float velocity) noexcept {
+  // A softer hit during a deeper dip restarts the recovery from where it is.
+  target_ = std::max(amount_, settings.depth * velocity);
+  rise_ = (target_ - amount_) / static_cast<float>(frames(settings.attackSeconds));
+  releaseFrames_ = frames(settings.releaseSeconds);
+  attacking_ = true;
+}
+
+float Ducker::next() noexcept {
+  if (attacking_) {
+    amount_ += rise_;
+    if (rise_ <= 0 || amount_ >= target_) {
+      amount_ = target_;
+      fall_ = target_ / static_cast<float>(releaseFrames_);
+      attacking_ = false;
+    }
+  } else if (amount_ > 0) {
+    amount_ = std::max(0.0f, amount_ - fall_);
+  }
+  return 1 - amount_;
 }
 
 ParameterCurves::ParameterCurves(const MusicTrackAutomation &automation, double secondsPerBeat) {
@@ -570,6 +633,11 @@ std::uint32_t deriveMusicSeed(std::uint32_t seed, std::uint32_t track, std::uint
   return value ^ (value >> 16);
 }
 
+namespace {
+std::vector<std::int16_t> renderCycle(const MusicSequence &sequence, const MusicLoopEffects &effects,
+                                      bool wraps);
+}
+
 double musicTailSeconds(const MusicSequence &sequence, const MusicLoopEffects &effects) {
   const double secondsPerBeat = 60.0 / sequence.bpm;
   const double end = musicLoopBeats(sequence);
@@ -584,7 +652,8 @@ double musicTailSeconds(const MusicSequence &sequence, const MusicLoopEffects &e
       if (note.velocity > 0) last = std::max(last, (note.beat + note.duration - end) * secondsPerBeat + release);
     if (last == -1) continue;
     if (i < effects.delays.size() && effects.delays[i].wet > 0) {
-      const auto &echo = effects.delays[i];
+      const auto echo = detail::syncedDelay(effects.delays[i],
+          i < effects.delayBeats.size() ? effects.delayBeats[i] : 0, secondsPerBeat);
       constexpr double kSilence = 1e-4;
       const double repeats = echo.feedback > 0 ? std::ceil(std::log(kSilence) / std::log(echo.feedback)) : 0;
       last += echo.seconds * (1 + repeats);
@@ -598,10 +667,12 @@ double musicTailSeconds(const MusicSequence &sequence, const MusicLoopEffects &e
 
 std::vector<std::int16_t> renderMusicOnce(const MusicSequence &sequence, const MusicLoopEffects &effects) {
   detail::validate(sequence, effects, 60.0 / sequence.bpm);
+  detail::validateDelayBeats(effects.delayBeats);
   auto padded = sequence;
+  padded.loopStartBeat = 0;
   padded.loopBars = 0;
   padded.loopBeats = musicLoopBeats(sequence) + musicTailSeconds(sequence, effects) * sequence.bpm / 60.0;
-  return renderMusicLoop(padded, effects);
+  return renderCycle(padded, effects, false);
 }
 
 std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence) {
@@ -610,6 +681,36 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence) {
 
 std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
                                          const MusicLoopEffects &effects) {
+  if (sequence.loopStartBeat != 0) {
+    throw std::invalid_argument("A music loop start needs real-time playback");
+  }
+  return renderCycle(sequence, effects, true);
+}
+
+namespace {
+
+/// Turn the track down at every source note. A loop starts with the previous cycle's recovery.
+void applyDucking(std::vector<synth::StereoFrame> &frames, const MusicTrack &source,
+                  const MusicDucking &settings, double secondsPerBeat, bool wraps) {
+  std::vector<float> hits(frames.size(), 0.0f);
+  for (const auto &note : source.notes) {
+    const auto onset = detail::frames(note.beat * secondsPerBeat) % frames.size();
+    hits[onset] = std::max(hits[onset], note.velocity);
+  }
+  detail::Ducker ducker;
+  for (int cycle = wraps ? 0 : 1; cycle < 2; ++cycle) {
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+      if (hits[i] > 0) ducker.trigger(settings, hits[i]);
+      const float gain = ducker.next();
+      if (cycle == 0) continue;
+      frames[i].left *= gain;
+      frames[i].right *= gain;
+    }
+  }
+}
+
+std::vector<std::int16_t> renderCycle(const MusicSequence &sequence, const MusicLoopEffects &effects,
+                                      bool wraps) {
   const double secondsPerBeat = 60.0 / sequence.bpm;
   detail::validate(sequence, effects, secondsPerBeat);
   if (effects.filters.size() > sequence.instruments.size() ||
@@ -618,8 +719,19 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
     throw std::invalid_argument("Music effects refer to missing instruments or tracks");
   }
   for (const auto &filter : effects.filters) (void)synth::VoiceFilter(filter);
-  for (const auto &delay : effects.delays) synth::applyLoopDelay({}, delay);
-  for (const auto &lane : effects.automation) detail::validateAutomation(lane, musicLoopBeats(sequence));
+  detail::validateDelayBeats(effects.delayBeats);
+  if (effects.delayBeats.size() > sequence.tracks.size()) {
+    throw std::invalid_argument("Music effects refer to missing instruments or tracks");
+  }
+  detail::validateDucking(effects.ducking, sequence.tracks.size());
+  std::vector<synth::DelaySettings> delays = effects.delays;
+  for (std::size_t i = 0; i < delays.size(); ++i) {
+    delays[i] = detail::syncedDelay(delays[i], i < effects.delayBeats.size() ? effects.delayBeats[i] : 0,
+                                    secondsPerBeat);
+    synth::applyLoopDelay({}, delays[i]);
+  }
+  for (std::size_t i = 0; i < effects.automation.size(); ++i)
+    detail::validateAutomation(effects.automation[i], musicLoopBeats(sequence), i);
   synth::applyLoopReverb({}, effects.reverb);
 
   std::vector<synth::StereoFrame> mix(detail::frames(musicLoopBeats(sequence) * secondsPerBeat));
@@ -629,11 +741,14 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
       const auto &track = sequence.tracks[i];
       const auto &instrument = sequence.instruments[track.instrument];
       const auto &filter = detail::trackFilter(sequence, effects, track.instrument);
-      const bool delayed = i < effects.delays.size() && effects.delays[i].wet != 0.0f;
+      const bool delayed = i < delays.size() && delays[i].wet != 0.0f;
+      const auto duck = std::ranges::find(effects.ducking, i, &MusicDucking::track);
+      const bool ducked = duck != effects.ducking.end();
       const bool automated = i < effects.automation.size() &&
           (!effects.automation[i].gain.empty() || !effects.automation[i].pan.empty());
-      if (delayed || automated) scratch.assign(mix.size(), {});
-      auto &target = delayed || automated ? scratch : mix;
+      const bool separate = delayed || automated || ducked;
+      if (separate) scratch.assign(mix.size(), {});
+      auto &target = separate ? scratch : mix;
       float left, right;
       synth::constantPowerGains(track.pan, left, right);
       const auto offsets = instrument.portamento.enabled
@@ -657,8 +772,9 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
       if (automated) {
         detail::applyTrackAutomation(scratch, track, effects.automation[i], secondsPerBeat);
       }
-      if (delayed) synth::applyLoopDelay(scratch, effects.delays[i]);
-      if (!delayed && !automated) continue;
+      if (ducked) applyDucking(scratch, sequence.tracks[duck->source], *duck, secondsPerBeat, wraps);
+      if (delayed) synth::applyLoopDelay(scratch, delays[i]);
+      if (!separate) continue;
       for (std::size_t frame = 0; frame < mix.size(); ++frame) {
         mix[frame].left += scratch[frame].left;
         mix[frame].right += scratch[frame].right;
@@ -680,5 +796,7 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
   }
   return pcm;
 }
+
+} // namespace
 
 } // namespace thengine::audio

@@ -1096,6 +1096,12 @@ bool AudioManager::setRealtimeMusicReverb(synth::ReverbSettings settings) noexce
   return live && live->player.setReverb(settings);
 }
 
+bool AudioManager::setRealtimeMusicTrackSyncedDelay(std::size_t track, synth::DelaySettings settings,
+                                                    double beats) noexcept {
+  const auto &live = m_impl->realtimeMusic;
+  return live && live->player.setTrackSyncedDelay(track, settings, beats);
+}
+
 bool AudioManager::crossfadeRealtimeMusic(std::size_t outgoing, std::size_t incoming,
                                          float incomingGain, std::uint32_t rampFrames) noexcept {
   const auto &live = m_impl->realtimeMusic;

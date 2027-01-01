@@ -323,6 +323,39 @@ Both `AudioManager` playback modes use the dedicated music volume from 0 to
 100. Call `update` for device recovery. The device clock drives playback
 between updates. Call `stopMusic` to release the music.
 
+#### Ducking and tempo-synced delays
+
+`MusicDucking` gives sidechain-style pumping: each note of the `source` track,
+usually the kick, turns `track` down by `depth` times the note's velocity and
+lets it recover over `releaseSeconds`. Notes trigger it, not the audio level, so
+a muted source still pumps. A track takes at most one entry. Ducking applies to
+the dry track before its delay and the master reverb. There is no master limiter.
+
+`delayBeats` gives a track delay's length in beats, by track index. A value above
+zero replaces `DelaySettings::seconds` and follows the tempo, including tempo
+changes through `setScore`. The result is limited to 0.005 to 2 seconds.
+
+```cpp
+MusicLoopEffects effects;
+effects.ducking = {{.track = 1, .source = 0, .depth = .7f, .releaseSeconds = .18f}};
+effects.delays = {{}, {}, {.feedback = .35f, .wet = .3f}};
+effects.delayBeats = {0, 0, .75}; // A dotted eighth on track 2.
+```
+
+`RealtimeMusicOptions` has the same `ducking` and `delayBeats` fields.
+`RealtimeScoreSettings::ducking` replaces every entry with each new score, so
+give it again with `setScore`. Its `delayBeats` is read for added tracks only.
+With `adjustableEffects`, `setRealtimeMusicTrackSyncedDelay` changes a synced
+delay during playback.
+
+#### Intro before the loop
+
+Set `MusicSequence::loopStartBeat` to keep an intro in the same score. Real-time
+playback starts at beat 0 and later loops back to that beat, and releases and
+echoes continue across the jump. Restarting an ended score with looping on also
+starts there. `renderMusicLoop` throws for a nonzero value, and
+`renderMusicOnce` plays the score straight through.
+
 #### Songs that play once
 
 `renderMusicOnce(sequence, effects)` takes the same score as `renderMusicLoop`.

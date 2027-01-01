@@ -47,7 +47,23 @@ public:
 private:
   std::array<std::optional<MixCurve>, kParameterCount> curves_;
 };
-void validateAutomation(const MusicTrackAutomation &automation, double loopBeats);
+void validateAutomation(const MusicTrackAutomation &automation, double loopBeats, std::size_t track);
+void validateDucking(const std::vector<MusicDucking> &ducking, std::size_t tracks);
+void validateDelayBeats(const std::vector<double> &beats);
+/// The settings with `seconds` taken from a nonzero length in beats.
+synth::DelaySettings syncedDelay(synth::DelaySettings settings, double beats, double secondsPerBeat) noexcept;
+
+/// Gain envelope of one ducked track. Advances one sample per call.
+class Ducker {
+public:
+  void trigger(const MusicDucking &settings, float velocity) noexcept;
+  [[nodiscard]] float next() noexcept;
+
+private:
+  float amount_ = 0, target_ = 0, rise_ = 0, fall_ = 0;
+  std::size_t releaseFrames_ = 1;
+  bool attacking_ = false;
+};
 void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, double secondsPerBeat,
               bool allowEmpty = false);
 std::vector<float> portamentoOffsets(const MusicTrack &track, double secondsPerBeat,

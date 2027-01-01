@@ -12,7 +12,9 @@
 #include <new>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace thengine::audio;
 
@@ -881,6 +883,106 @@ void deviceCallback() {
   audio.stopMusic();
 }
 
+/// A held tone on track 0, a silent trigger note on track 1.
+MusicSequence pumped() {
+  MusicSequence song;
+  song.bpm = 120;
+  song.loopBeats = 2;
+  MusicInstrument tone;
+  tone.envelope = {.001f, 0, 1, .001f};
+  tone.partials = {{1, .25f, MusicWaveform::Pulse}};
+  song.instruments = {tone};
+  song.tracks = {{.instrument = 0, .notes = {{0, 2, 60, 1}}},
+                 {.instrument = 0, .gain = 0, .notes = {{1, .25, 60, 1}}}};
+  return song;
+}
+
+std::vector<synth::StereoFrame> play(RealtimeMusic &player, std::size_t count) {
+  std::vector<synth::StereoFrame> out(count);
+  render(player, out);
+  return out;
+}
+
+float level(const std::vector<synth::StereoFrame> &out, std::size_t at) { return std::abs(out[at].left); }
+
+void ducking() {
+  const auto song = pumped();
+  const MusicDucking duck{.track = 0, .source = 1, .depth = .5f, .attackSeconds = .01f, .releaseSeconds = .1f};
+  MusicLoopEffects effects;
+  effects.ducking = {duck};
+  const auto plain = renderMusicLoop(song), pumping = renderMusicLoop(song, effects);
+  const auto at = [](const auto &pcm, std::size_t frame) { return std::abs(pcm[2 * frame]); };
+  CHECK(at(pumping, 20000) == at(plain, 20000));                          // Before the hit.
+  CHECK(std::abs(at(pumping, 24480) - at(plain, 24480) / 2) <= 2);        // Full depth after the attack.
+  CHECK(at(pumping, 31000) == at(plain, 31000));                          // Recovered.
+  RealtimeMusic player(song, {.deriveNoiseSeed = false, .ducking = effects.ducking});
+  const auto live = play(player, 48000);
+  for (std::size_t i = 100; i < 47000; i += 97)
+    CHECK(std::abs(live[i].left - static_cast<float>(at(pumping, i)) / 32767 * (live[i].left < 0 ? -1 : 1)) < .001f);
+  // A new score replaces the ducking, and an invalid one is rejected.
+  CHECK(player.setScore(song));
+  CHECK(level(play(player, 48000), 24480) > level(live, 24480) * 1.5f);
+  bool threw = false;
+  try { (void)player.setScore(song, {.ducking = {{.track = 0, .source = 5}}}); }
+  catch (const std::invalid_argument &) { threw = true; }
+  CHECK(threw);
+}
+
+void loopStart() {
+  auto song = pumped();
+  song.tracks = {{.instrument = 0, .notes = {{0, .5, 60, 1}, {1, .25, 60, 1}}}};
+  song.loopStartBeat = 1;
+  RealtimeMusic player(song);
+  const auto out = play(player, 96000);
+  CHECK(level(out, 1000) > 0 && level(out, 25000) > 0);
+  // After the end comes beat 1 again, without the intro's silence in between.
+  CHECK(level(out, 49000) > 0 && level(out, 58000) == 0 && level(out, 73000) > 0);
+  CHECK(player.frame() >= 24000 && player.frame() < 48000);
+  bool threw = false;
+  try { (void)renderMusicLoop(song); } catch (const std::invalid_argument &) { threw = true; }
+  CHECK(threw);
+  CHECK(!renderMusicOnce(song).empty());
+  song.loopStartBeat = 2;
+  threw = false;
+  try { RealtimeMusic invalid(song); } catch (const std::invalid_argument &) { threw = true; }
+  CHECK(threw);
+}
+
+void syncedDelay() {
+  auto song = pumped();
+  song.tracks = {{.instrument = 0, .notes = {{0, .1, 60, 1}}}};
+  song.loopBeats = 8;
+  const synth::DelaySettings echo{.seconds = 1.5f, .feedback = 0, .wet = 1};
+  MusicLoopEffects effects;
+  effects.delays = {echo};
+  effects.delayBeats = {.5}; // A quarter of a second at 120 BPM.
+  const auto pcm = renderMusicLoop(song, effects);
+  CHECK(pcm[2 * 12100] != 0 && pcm[2 * 11900] == 0);
+  RealtimeMusic player(song, {.delays = {echo}, .delayBeats = {.5}});
+  CHECK(level(play(player, 24000), 12100) > 0);
+  auto slower = song;
+  slower.bpm = 60;
+  CHECK(player.setScore(slower));
+  (void)play(player, 8 * 48000 - 48000); // To the start of the next slow cycle.
+  (void)play(player, 24000 + 4000);
+  RealtimeMusic retimed(slower, {.delays = {echo}, .delayBeats = {.5}});
+  const auto out = play(retimed, 48000);
+  CHECK(level(out, 24100) > 0 && level(out, 12100) == 0);
+  RealtimeMusic manual(song, {.adjustableEffects = true});
+  CHECK(manual.setTrackSyncedDelay(0, echo, 1) && !manual.setTrackSyncedDelay(0, echo, 0));
+  CHECK(level(play(manual, 48000), 24100) > 0);
+}
+
+void automationErrors() {
+  auto song = pumped();
+  MusicLoopEffects effects;
+  effects.automation = {{}, {.gain = {{0, 1}, {9, 1}}}};
+  std::string message;
+  try { (void)renderMusicLoop(song, effects); } catch (const std::invalid_argument &error) { message = error.what(); }
+  CHECK(message.find("track 1, gain lane, point 1") != std::string::npos);
+  CHECK(message.find("outside the score") != std::string::npos);
+}
+
 } // namespace
 
 int main() {
@@ -903,4 +1005,8 @@ int main() {
   oneShots();
   deviceFormats();
   deviceCallback();
+  ducking();
+  loopStart();
+  syncedDelay();
+  automationErrors();
 }

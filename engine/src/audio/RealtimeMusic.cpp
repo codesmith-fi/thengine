@@ -31,6 +31,7 @@ struct MixCommand {
   std::uint32_t ramp = 0;
   std::size_t incoming = 0;
   synth::DelaySettings delay{};
+  double beats = 0;
   synth::ReverbSettings reverb{};
 };
 
@@ -39,6 +40,7 @@ struct TrackScore {
   std::size_t instrument = 0;
   std::optional<detail::MixCurve> gain, pan; ///< Both or neither.
   std::optional<detail::ParameterCurves> parameters;
+  std::optional<MusicDucking> ducking;
 };
 
 struct Channel {
@@ -57,6 +59,9 @@ struct Channel {
   float blendLeft = 0, blendRight = 0;
   detail::VoiceModulation blendModulation{};
   std::unique_ptr<synth::Delay> delay;
+  synth::DelaySettings echo{};
+  double echoBeats = 0; ///< Nonzero while the delay follows the tempo.
+  detail::Ducker ducker{};
   synth::StereoFrame dry{};
 
   void set(MusicTrackMix mix, std::uint32_t ramp) noexcept {
@@ -172,10 +177,13 @@ struct PreparedScore {
   std::vector<std::size_t> fresh; ///< Events that the previous score did not have.
   double secondsPerBeat = 0;
   std::size_t loopFrames = 0;
+  std::size_t loopStart = 0;
   // Only what this score adds to the previous one.
   struct AddedTrack {
     MusicTrackMix mix;
     std::unique_ptr<synth::Delay> delay;
+    synth::DelaySettings echo;
+    double echoBeats = 0;
   };
   std::vector<AddedTrack> addedTracks;
   std::vector<std::unique_ptr<PreparedPatch>> addedPatches;
@@ -254,7 +262,8 @@ struct RealtimeMusic::Impl {
     patches.resize(options.instrumentCapacity);
     looping = options.loop;
     score = prepare(std::move(sequence), {std::move(options.automation), std::move(options.delays),
-                                          std::move(options.muted)});
+                                          std::move(options.muted), std::move(options.delayBeats),
+                                          std::move(options.ducking)});
     if (options.adjustableEffects || options.reverb.wet != 0.0f)
       reverb.emplace(options.reverb, synth::kSampleRate, effectCapacity());
     addTracksAndPatches();
@@ -269,13 +278,17 @@ struct RealtimeMusic::Impl {
     const auto count = sequence.tracks.size();
     if (count < trackCount || count > options.trackCapacity ||
         sequence.instruments.size() < patchCount || sequence.instruments.size() > options.instrumentCapacity ||
-        settings.delays.size() > count || settings.muted.size() > count || settings.automation.size() > count)
+        settings.delays.size() > count || settings.muted.size() > count || settings.automation.size() > count ||
+        settings.delayBeats.size() > count)
       throw std::invalid_argument("Invalid real-time music capacity");
     auto result = std::make_unique<PreparedScore>();
     auto &next = *result;
     next.secondsPerBeat = 60.0 / sequence.bpm;
     detail::validate(sequence, {}, next.secondsPerBeat, options.allowEmpty || trackCount > 0);
     next.loopFrames = detail::frames(musicLoopBeats(sequence) * next.secondsPerBeat);
+    next.loopStart = detail::frames(sequence.loopStartBeat * next.secondsPerBeat);
+    detail::validateDelayBeats(settings.delayBeats);
+    detail::validateDucking(settings.ducking, count);
     for (std::size_t i = patchCount; i < sequence.instruments.size(); ++i) {
       auto prepared = std::make_unique<PreparedPatch>(std::move(sequence.instruments[i]));
       if (prepared->sources > options.oscillatorLimit)
@@ -291,7 +304,10 @@ struct RealtimeMusic::Impl {
       const auto &lane = next.automation[trackIndex];
       auto &typed = next.tracks[trackIndex];
       typed.instrument = track.instrument;
-      detail::validateAutomation(lane, musicLoopBeats(sequence));
+      detail::validateAutomation(lane, musicLoopBeats(sequence), trackIndex);
+      if (const auto duck = std::ranges::find(settings.ducking, trackIndex, &MusicDucking::track);
+          duck != settings.ducking.end())
+        typed.ducking = *duck;
       if (std::ranges::any_of(lane.parameters, [](const auto &entry) { return !entry.points.empty(); }))
         typed.parameters.emplace(lane, next.secondsPerBeat);
       if (!lane.gain.empty() || !lane.pan.empty()) {
@@ -303,8 +319,13 @@ struct RealtimeMusic::Impl {
         const auto echo = trackIndex < settings.delays.size() ? settings.delays[trackIndex] : synth::DelaySettings{};
         auto &added = next.addedTracks.emplace_back();
         added.mix = {track.gain, track.pan, muted};
+        added.echoBeats = trackIndex < settings.delayBeats.size() ? settings.delayBeats[trackIndex] : 0;
+        added.echo = detail::syncedDelay(echo, added.echoBeats, next.secondsPerBeat);
         if (options.adjustableEffects || echo.wet != 0)
-          added.delay = std::make_unique<synth::Delay>(echo, synth::kSampleRate, effectCapacity());
+          added.delay = std::make_unique<synth::Delay>(
+              added.echo, synth::kSampleRate,
+              // A synced delay needs room for the times of later tempos.
+              added.echoBeats > 0 ? synth::EffectCapacity::Adjustable : effectCapacity());
       }
       // Portamento can be enabled live, so retain the potential legato offsets.
       const auto offsets = detail::portamentoOffsets(track, next.secondsPerBeat, next.loopFrames);
@@ -344,6 +365,8 @@ struct RealtimeMusic::Impl {
     for (std::size_t i = 0; i < score->addedTracks.size(); ++i) {
       auto &channel = channels[firstTrack + i];
       channel.delay = std::move(score->addedTracks[i].delay);
+      channel.echo = score->addedTracks[i].echo;
+      channel.echoBeats = score->addedTracks[i].echoBeats;
       channel.setBase(score->addedTracks[i].mix, 0, score->tracks[firstTrack + i].gain.has_value());
     }
     auto slot = std::ranges::find_if(patches, [](const auto &patch) { return !patch; });
@@ -384,7 +407,15 @@ struct RealtimeMusic::Impl {
                                            old.secondsPerBeat);
     const bool wrapped = !ended && position >= score->loopFrames;
     if (ended) position = score->loopFrames;
-    else if (wrapped) position = looping.load(std::memory_order_relaxed) ? position % score->loopFrames : score->loopFrames;
+    else if (wrapped) position = looping.load(std::memory_order_relaxed)
+        ? score->loopStart + (position - score->loopStart) % (score->loopFrames - score->loopStart)
+        : score->loopFrames;
+    if (retimed)
+      for (auto &channel : std::span(channels).first(old.tracks.size()))
+        if (channel.echoBeats > 0 && channel.delay) {
+          channel.echo = detail::syncedDelay(channel.echo, channel.echoBeats, score->secondsPerBeat);
+          channel.delay->set(channel.echo);
+        }
     // Rounding at a new tempo must neither skip nor repeat a note, so compare at the old tempo.
     const auto passed = [&](const Event &event) {
       return wrapped || !retimed ? event.onset < position : old.onset(event.note.beat) < before;
@@ -463,7 +494,11 @@ struct RealtimeMusic::Impl {
       case MixCommand::Kind::Base:
         out.setBase(cmd.mix, cmd.ramp, score->tracks[cmd.track].gain.has_value());
         break;
-      case MixCommand::Kind::Delay: out.delay->set(cmd.delay); break;
+      case MixCommand::Kind::Delay:
+        out.echoBeats = cmd.beats;
+        out.echo = detail::syncedDelay(cmd.delay, cmd.beats, score->secondsPerBeat);
+        out.delay->set(out.echo);
+        break;
       case MixCommand::Kind::Reverb: reverb->set(cmd.reverb); break;
       }
       ++head;
@@ -550,13 +585,31 @@ struct RealtimeMusic::Impl {
     available->trigger(patch, patchId, event, clock);
   }
 
+  /// Return to the loop start, which skips any intro.
+  void wrap() noexcept {
+    position = score->loopStart;
+    nextEvent = static_cast<std::size_t>(
+        std::ranges::lower_bound(score->events, position, {}, &Event::onset) - score->events.begin());
+    for (auto &track : score->tracks) {
+      if (track.gain) {
+        track.gain->seek(position);
+        track.pan->seek(position);
+      }
+      if (track.parameters) track.parameters->seek(position);
+    }
+  }
+
   synth::StereoFrame next() noexcept {
     const bool loop = looping.load(std::memory_order_relaxed);
-    if (position == score->loopFrames && loop) position = nextEvent = 0;
+    if (position == score->loopFrames && loop) wrap();
     const bool ended = position == score->loopFrames;
     if (ended && !options.ringOut) return {};
     while (!ended && nextEvent < score->events.size() && score->events[nextEvent].onset <= position) {
-      start(score->events[nextEvent++]);
+      const auto &event = score->events[nextEvent++];
+      for (std::size_t i = 0; i < score->tracks.size(); ++i)
+        if (const auto &duck = score->tracks[i].ducking; duck && duck->source == event.track)
+          channels[i].ducker.trigger(*duck, event.note.velocity);
+      start(event);
     }
     const auto activeChannels = std::span(channels).first(score->tracks.size());
     for (std::size_t i = 0; i < activeChannels.size(); ++i) {
@@ -584,12 +637,15 @@ struct RealtimeMusic::Impl {
     }
     synth::StereoFrame bus{};
     for (auto &channel : activeChannels) {
+      const float ducked = channel.ducker.next();
+      channel.dry.left *= ducked;
+      channel.dry.right *= ducked;
       const auto signal = channel.delay ? channel.delay->process(channel.dry) : channel.dry;
       bus.left += signal.left;
       bus.right += signal.right;
     }
     ++clock;
-    if (!ended && ++position == score->loopFrames && loop) position = nextEvent = 0;
+    if (!ended && ++position == score->loopFrames && loop) wrap();
     if (reverb) bus = reverb->process(bus);
     bus.left = std::clamp(bus.left, -1.0f, 1.0f);
     bus.right = std::clamp(bus.right, -1.0f, 1.0f);
@@ -652,6 +708,14 @@ bool RealtimeMusic::setTrackDelay(std::size_t track, synth::DelaySettings settin
 bool RealtimeMusic::setReverb(synth::ReverbSettings settings) noexcept {
   return impl_->options.adjustableEffects && synth::Reverb::valid(settings) &&
          impl_->enqueue({.kind = MixCommand::Kind::Reverb, .reverb = settings});
+}
+
+bool RealtimeMusic::setTrackSyncedDelay(std::size_t track, synth::DelaySettings settings,
+                                        double beats) noexcept {
+  settings.seconds = .1f; // Replaced by the length in beats.
+  return impl_->options.adjustableEffects && track < impl_->playingTracks.load(std::memory_order_acquire) &&
+         beats > 0 && beats <= 1e6 && synth::Delay::valid(settings) &&
+         impl_->enqueue({.kind = MixCommand::Kind::Delay, .track = track, .delay = settings, .beats = beats});
 }
 
 bool RealtimeMusic::crossfade(std::size_t outgoing, std::size_t incoming, float incomingGain,

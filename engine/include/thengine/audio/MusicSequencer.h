@@ -94,6 +94,10 @@ struct MusicSequence {
   std::vector<MusicTrack> tracks;
   MusicTimeSignature timeSignature{};
   unsigned loopBars = 0; ///< If nonzero, derive the loop length from the meter.
+  /** Where real-time looping returns to, in beats. The part before it is an
+   * intro that plays once. Must be less than the loop length, and the repeated
+   * part at least 50 ms. renderMusicLoop rejects a nonzero value. */
+  double loopStartBeat = 0.0;
 };
 
 [[nodiscard]] double musicLoopBeats(const MusicSequence &sequence);
@@ -152,6 +156,17 @@ struct MusicTrackAutomation {
   std::vector<MusicParameterLane> parameters{};
 };
 
+/** Sidechain-style pumping. Each note of `source` turns `track` down and lets it
+ * recover. The notes trigger it, so a muted or silent source track still does.
+ */
+struct MusicDucking {
+  std::size_t track = 0; ///< The track that is turned down.
+  std::size_t source = 0; ///< The track whose notes trigger it, for example the kick.
+  float depth = 0.6f; ///< Gain removed at full velocity, 0 to 1. Scales with velocity.
+  float attackSeconds = 0.005f; ///< Fall time, 0.001 to 0.5 seconds.
+  float releaseSeconds = 0.2f; ///< Linear recovery time, 0.01 to 2 seconds.
+};
+
 /**
  * Optional settings indexed by instrument and track. Listed filters override
  * the instrument's filter settings. Unlisted delays bypass the effect.
@@ -163,6 +178,11 @@ struct MusicLoopEffects {
   synth::ReverbSettings reverb;
   std::optional<std::uint32_t> noiseSeed{}; ///< Unset preserves the original offline noise streams.
   std::vector<MusicTrackAutomation> automation{}; ///< Applied before track delay and master reverb.
+  /** Delay times in beats by track index. A value above zero replaces that
+   * delay's `seconds` with this length at the score's tempo, limited to
+   * 0.005 to 2 seconds. Zero keeps `seconds`. */
+  std::vector<double> delayBeats{};
+  std::vector<MusicDucking> ducking{}; ///< At most one per ducked track. Applied before track delay.
 };
 
 [[nodiscard]] std::vector<std::int16_t>
