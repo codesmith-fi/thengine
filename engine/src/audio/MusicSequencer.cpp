@@ -316,11 +316,11 @@ float MusicVoice::next() noexcept {
 void mixNote(std::vector<synth::StereoFrame> &mix, const MusicNote &note,
              const MusicInstrument &instrument, double secondsPerBeat,
              float left, float right, const synth::VoiceFilterSettings &settings, float startCents,
-             const MusicPitchStepper &pitchStepper) {
+             const MusicPitchStepper &pitchStepper, std::uint32_t noiseSeed) {
   std::size_t position = frames(note.beat * secondsPerBeat) % mix.size();
   MusicVoice voice;
   voice.start(note, instrument, synth::VoiceFilter(settings), pitchStepper,
-              frames(note.duration * secondsPerBeat), position, startCents, 0,
+              frames(note.duration * secondsPerBeat), position, startCents, noiseSeed,
               filterEnabled(settings));
   while (voice.active()) {
     const float sample = voice.next();
@@ -389,9 +389,12 @@ std::vector<std::int16_t> renderMusicLoop(const MusicSequence &sequence,
           ? detail::portamentoOffsets(track, secondsPerBeat, mix.size()) : std::vector<float>{};
       const MusicPitchStepper pitchStepper(instrument.pitchSequencer);
       for (std::size_t n = 0; n < track.notes.size(); ++n) {
+        const auto noiseSeed = effects.noiseSeed
+            ? deriveMusicSeed(*effects.noiseSeed, static_cast<std::uint32_t>(i),
+                              static_cast<std::uint32_t>(n)) : 0u;
         detail::mixNote(target, track.notes[n], instrument, secondsPerBeat,
                         left * track.gain, right * track.gain, filter,
-                        offsets.empty() ? 0.0f : offsets[n], pitchStepper);
+                        offsets.empty() ? 0.0f : offsets[n], pitchStepper, noiseSeed);
       }
       if (!delayed) continue;
       synth::applyLoopDelay(scratch, effects.delays[i]);

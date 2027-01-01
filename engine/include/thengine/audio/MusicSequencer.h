@@ -113,6 +113,7 @@ struct MusicLoopEffects {
   std::vector<synth::VoiceFilterSettings> filters;
   std::vector<synth::DelaySettings> delays;
   synth::ReverbSettings reverb;
+  std::optional<std::uint32_t> noiseSeed{}; ///< Unset preserves the original offline noise streams.
 };
 
 [[nodiscard]] std::vector<std::int16_t>

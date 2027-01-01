@@ -60,6 +60,15 @@ ratio from 0.1 to 16 relative to the note. Pulse width is a duty cycle from
 deterministic. A partial specified as `{ratio, gain}` defaults to sine.
 Notes mix at sample positions, and tails wrap across the cycle boundary.
 
+Set `MusicLoopEffects::noiseSeed` to a 32-bit unsigned seed to derive
+deterministic noise streams from track, note and oscillator or partial indices. The seed also
+controls sample-and-hold noise vibrato. Use the same value in
+`RealtimeMusicOptions::seed` to audition the same noise streams in real time.
+Omitting the offline seed preserves the original offline rendering. Noise
+sources ignore frequency ratio. Instrument editors can hide that control when
+`Noise` is selected, and present `lowPassHz` and `filterEnvelope` for shaping
+the brightness of percussion and other noise patches.
+
 An instrument can use a low-pass or high-pass filter, or both stages in
 series for a band-pass response. The high-pass cutoff sets the lower edge
 of the band and the low-pass cutoff sets the upper edge. Set a base cutoff

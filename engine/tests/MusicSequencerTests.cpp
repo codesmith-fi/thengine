@@ -412,6 +412,44 @@ void renderIndependentFilterEnvelope() {
   CHECK(renderMusicLoop(score) == overridden);
 }
 
+void renderSeededNoiseWithDelayedEnvelopes() {
+  auto score = testScore();
+  score.tracks = {{0, .35f, -1, {{0, .25, 69, 1}}}};
+  auto &patch = score.instruments.front();
+  patch.partials = {{1, .4f, MusicWaveform::Noise}};
+  patch.envelope.delay = .0625f;
+  patch.filter = {.lowPassHz = 80, .lowPassPeakHz = 3500};
+  patch.filterEnvelope = synth::Adsr{.attack = .01f, .delay = .125f};
+  const MusicLoopEffects effects{.noiseSeed = 1234};
+  auto pcm = renderMusicLoop(score, effects);
+  CHECK(pcm == renderMusicLoop(score, effects));
+  CHECK(pcm != renderMusicLoop(score, {.noiseSeed = 1235}));
+  CHECK(pcm != renderMusicLoop(score));
+  CHECK(energy(pcm, 0, .0625) == 0);
+  CHECK(energy(pcm, .075, .125) > 0);
+
+  patch.filter.lowPassPeakHz = 0;
+  const auto staticCutoff = renderMusicLoop(score, effects);
+  patch.filter.lowPassPeakHz = 3500;
+  CHECK(std::equal(pcm.begin(), pcm.begin() + kRate / 4, staticCutoff.begin()));
+  CHECK(energy(pcm, .175, .25) > 5 * energy(staticCutoff, .175, .25));
+
+  // Rotate a note whose two envelope attacks start on opposite sides of the seam.
+  score.tracks.front().notes.front().beat = 1.90625;
+  std::rotate(pcm.begin(), pcm.begin() + 2 * 4500, pcm.end());
+  CHECK(pcm == renderMusicLoop(score, effects));
+  score.tracks.front().notes.front().duration = .03125;
+  const auto silent = renderMusicLoop(score, effects);
+  CHECK(std::ranges::all_of(silent, [](auto sample) { return sample == 0; }));
+
+  patch.oscillators = MusicOscillators{
+      .a = {.vibrato = MusicVibrato{.waveform = MusicWaveform::Noise, .depthCents = 60}}};
+  score.tracks.front().notes.front() = {0, .5, 69, 1};
+  const auto vibrato = renderMusicLoop(score, effects);
+  CHECK(vibrato == renderMusicLoop(score, effects));
+  CHECK(vibrato != renderMusicLoop(score, {.noiseSeed = 1235}));
+}
+
 constexpr int kPeriod = 331;
 struct Capture {
   int frames = 0; // Audio callback thread only.
@@ -475,5 +513,6 @@ int main() {
   pitchSequenceJson();
   renderSteppedPitch();
   renderIndependentFilterEnvelope();
+  renderSeededNoiseWithDelayedEnvelopes();
   checkDeviceDrivenPlayback();
 }

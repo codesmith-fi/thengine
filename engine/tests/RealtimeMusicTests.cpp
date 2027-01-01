@@ -99,6 +99,16 @@ void seedAndBlockSize() {
   const auto equal = [](auto x, auto y) { return x.left == y.left && x.right == y.right; };
   CHECK(std::ranges::equal(a, b, equal));
   CHECK(!std::ranges::equal(a, c, equal));
+
+  song.tracks[0].notes.front().duration = .035;
+  RealtimeMusic live(song, {.seed = 125});
+  const auto offline = renderMusicLoop(song, {.noiseSeed = 125});
+  std::array<synth::StereoFrame, 2400> frames;
+  render(live, frames);
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    CHECK(synth::floatToS16(frames[i].left) == offline[2 * i]);
+    CHECK(synth::floatToS16(frames[i].right) == offline[2 * i + 1]);
+  }
 }
 
 void mixerAndBudget() {
