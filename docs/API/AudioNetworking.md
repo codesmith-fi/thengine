@@ -52,8 +52,39 @@ renders a typed score to one cycle of interleaved stereo S16 PCM at 48 kHz.
 A score sets a tempo in beats per minute and a loop duration in beats.
 Tracks select an instrument, gain and pan. Each note specifies its onset and
 gate length in beats, MIDI pitch (69 is A4 at 440 Hz), and velocity from 0 to 1.
-Instruments combine frequency ratios and gains with the existing ADSR envelope.
+Each instrument mixes up to eight partials under one amplitude ADSR. Each
+partial has a gain from 0 to 1 and a waveform selected from `Sine`,
+`Triangle`, `Saw`, `Pulse` and `Noise`. Pitched partials use a frequency
+ratio from 0.1 to 16 relative to the note. Pulse width is a duty cycle from
+0.01 to 0.99, with 0.5 giving a square wave. Noise is unpitched and
+deterministic. A partial specified as `{ratio, gain}` defaults to sine.
 Notes mix at sample positions, and tails wrap across the cycle boundary.
+
+An instrument can use a low-pass or high-pass filter, or both stages in
+series for a band-pass response. The high-pass cutoff sets the lower edge
+of the band and the low-pass cutoff sets the upper edge. Set a base cutoff
+for either stage and optionally its peak cutoff. The normalized ADSR level interpolates from
+the base at level 0 to the peak at level 1. The peak may be below the base
+for a downward sweep. The optional `filterEnvelope` has its own ADSR and
+uses the same note-on and note-off times as the amplitude envelope. If it
+is absent, the amplitude envelope also controls the filter. With neither
+peak cutoff set, the filter is static. Attack and release range from
+0.001 to 10 seconds, decay from 0 to 10 seconds and sustain from 0 to 1.
+
+```cpp
+#include "thengine/audio/MusicSequencer.h"
+
+using namespace thengine::audio;
+
+MusicInstrument patch{
+    .envelope = {.attack = .02f, .decay = .3f, .sustain = .55f, .release = .18f},
+    .partials = {{1, .6f, MusicWaveform::Pulse, .3f}, {1, .08f, MusicWaveform::Noise}},
+    .filter = {.highPassHz = 160, .lowPassHz = 900,
+               .lowPassPeakHz = 4200, .highPassPeakHz = 320},
+    .filterEnvelope = synth::Adsr{.attack = .12f, .decay = .25f,
+                                  .sustain = .1f, .release = .15f}
+};
+```
 
 Render at content load. The caller owns the returned buffer until it moves
 the buffer into `AudioManager::playMusicLoop`. Invalid or oversized scores
@@ -73,10 +104,11 @@ SDL-free processors. Construct them during setup at a sample rate from 8 to
 192 kHz. Each `process` call accepts one sample or stereo frame and allocates
 nothing. `reset` clears the effect history while retaining its buffers.
 
-- `VoiceFilter` applies high-pass and low-pass filters to one voice. A cutoff
-  of zero bypasses that stage. With `lowPassPeakHz` set, the voice envelope
-  interpolates the low-pass cutoff between `lowPassHz` and the peak. Cutoffs
-  range from 20 Hz to the lesser of 20 kHz and 49% of the sample rate.
+- `VoiceFilter` applies 6 dB/octave high-pass and low-pass stages to one
+  voice. A base cutoff of zero bypasses that stage. With `highPassPeakHz`
+  or `lowPassPeakHz` set, pass a normalized envelope level to `process` to
+  control the cutoff. Cutoffs range from 20 Hz to the lesser of 20 kHz and
+  49% of the sample rate.
 - `Delay` adds stereo echoes with a delay of 0.005–2 seconds, a feedback gain
   of 0–0.8, and a wet gain of 0–1.
 - `Reverb` adds a stereo tail with a 0.5–2 room size scale, an approximate
@@ -85,11 +117,11 @@ nothing. `reset` clears the effect history while retaining its buffers.
   place. They prime the processor from the repeating dry input so tails carry
   across the boundary. Run these helpers during loading or offline rendering.
 
-The optional `MusicLoopEffects` argument to `renderMusicLoop` applies filters
-by instrument index and delays by track index, then runs the master reverb.
-Missing settings bypass the corresponding stage. Games and authoring tools
-can populate the settings from their own data formats. Invalid values throw
-`std::invalid_argument`. Device-independent tests cover the filter response,
+The optional `MusicLoopEffects` argument to `renderMusicLoop` overrides
+filter settings by instrument index and adds delays by track index, then runs
+the master reverb. Unlisted instruments use their own filter settings.
+Games and authoring tools can populate the settings from their own data
+formats. Invalid values throw `std::invalid_argument`. Device-independent tests cover the filter response,
 echo spacing, reverb decay, and repeat-boundary behavior.
 
 ## Native UDP (namespace thengine::net)

@@ -100,6 +100,75 @@ void renderOptionalEffects() {
   CHECK(processed[frame + 1] != 0);
 }
 
+void renderPartialWaveforms() {
+  auto score = testScore();
+  score.tracks = {{0, .35f, -1, {{0, .5, 69, 1}}}};
+  const auto sine = renderMusicLoop(score);
+  auto &partial = score.instruments.front().partials.front();
+  partial.waveform = MusicWaveform::Sine;
+  CHECK(renderMusicLoop(score) == sine);
+
+  std::vector<std::vector<std::int16_t>> waveforms{sine};
+  for (const auto waveform : {MusicWaveform::Triangle, MusicWaveform::Saw,
+                              MusicWaveform::Pulse, MusicWaveform::Noise}) {
+    partial.waveform = waveform;
+    auto pcm = renderMusicLoop(score);
+    CHECK(std::ranges::any_of(pcm, [](auto sample) { return sample != 0; }));
+    CHECK(std::ranges::find(waveforms, pcm) == waveforms.end());
+    if (waveform != MusicWaveform::Noise) CHECK(risingCrossings(pcm, 0) == 88);
+    waveforms.push_back(std::move(pcm));
+  }
+  CHECK(renderMusicLoop(score) == waveforms.back());
+  partial.ratio = 3.0f;
+  CHECK(renderMusicLoop(score) == waveforms.back());
+
+  partial = {1, 1, MusicWaveform::Pulse, .25f};
+  CHECK(renderMusicLoop(score) != waveforms[3]);
+  score.instruments.front().partials.push_back({1, .2f, MusicWaveform::Noise});
+  const auto combined = renderMusicLoop(score);
+  CHECK(combined == renderMusicLoop(score));
+  score.instruments.front().partials.pop_back();
+  CHECK(combined != renderMusicLoop(score));
+
+  score.tracks.front().notes.front().pitch = 127;
+  score.instruments.front().partials.front() = {16, 1, MusicWaveform::Pulse};
+  const auto aboveNyquist = renderMusicLoop(score);
+  CHECK(std::ranges::all_of(aboveNyquist, [](auto sample) { return sample == 0; }));
+}
+
+double energy(const std::vector<std::int16_t> &pcm, double start, double end) {
+  double total = 0;
+  for (auto frame = static_cast<std::size_t>(start * kRate); frame < end * kRate; ++frame) {
+    const double sample = pcm[2 * frame];
+    total += sample * sample;
+  }
+  return total;
+}
+
+void renderIndependentFilterEnvelope() {
+  auto score = testScore();
+  score.tracks = {{0, .35f, -1, {{0, .75, 69, 1}}}};
+  auto &instrument = score.instruments.front();
+  instrument.filter = {.lowPassHz = 30, .lowPassPeakHz = 5000};
+  const auto amplitudeDriven = renderMusicLoop(score);
+  instrument.filterEnvelope = synth::Adsr{.attack = .6f, .decay = 0, .sustain = 1, .release = .1f};
+  const auto openingLowPass = renderMusicLoop(score);
+  CHECK(energy(openingLowPass, .02, .04) < .5 * energy(amplitudeDriven, .02, .04));
+  CHECK(energy(openingLowPass, .62, .64) > .99 * energy(amplitudeDriven, .62, .64));
+
+  instrument.filter = {.highPassHz = 30, .highPassPeakHz = 8000};
+  const auto openingHighPass = renderMusicLoop(score);
+  CHECK(energy(openingHighPass, .62, .64) < .1 * energy(openingHighPass, .02, .04));
+
+  instrument.filter.lowPassHz = 9000;
+  instrument.filter.lowPassPeakHz = 8500;
+  CHECK(renderMusicLoop(score) != openingHighPass);
+  const MusicLoopEffects bypass{.filters = {{}}};
+  const auto overridden = renderMusicLoop(score, bypass);
+  instrument.filter = {};
+  CHECK(renderMusicLoop(score) == overridden);
+}
+
 constexpr int kPeriod = 331;
 struct Capture {
   int frames = 0; // Audio callback thread only.
@@ -155,5 +224,7 @@ int main() {
   renderPitchTempoAndMix();
   renderTailsAcrossLoopBoundary();
   renderOptionalEffects();
+  renderPartialWaveforms();
+  renderIndependentFilterEnvelope();
   checkDeviceDrivenPlayback();
 }

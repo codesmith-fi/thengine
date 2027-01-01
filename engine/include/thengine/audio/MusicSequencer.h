@@ -4,18 +4,25 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace thengine::audio {
 
+enum class MusicWaveform { Sine, Triangle, Saw, Pulse, Noise };
+
 struct MusicPartial {
-  float ratio = 1.0f; ///< Frequency relative to the note.
+  float ratio = 1.0f; ///< Frequency relative to the note. Ignored for noise.
   float gain = 1.0f;
+  MusicWaveform waveform = MusicWaveform::Sine;
+  float pulseWidth = 0.5f; ///< Pulse duty cycle, from 0.01 to 0.99.
 };
 
 struct MusicInstrument {
   synth::Adsr envelope;
   std::vector<MusicPartial> partials{{}};
+  synth::VoiceFilterSettings filter{};
+  std::optional<synth::Adsr> filterEnvelope{}; ///< Uses the amplitude envelope when absent.
 };
 
 struct MusicNote {
@@ -51,8 +58,9 @@ struct MusicSequence {
 renderMusicLoop(const MusicSequence &sequence);
 
 /**
- * Optional settings indexed by instrument and track. Unlisted entries bypass
- * the effect. Track delays run before the master reverb.
+ * Optional settings indexed by instrument and track. Listed filters override
+ * the instrument's filter settings. Unlisted delays bypass the effect.
+ * Track delays run before the master reverb.
  */
 struct MusicLoopEffects {
   std::vector<synth::VoiceFilterSettings> filters;

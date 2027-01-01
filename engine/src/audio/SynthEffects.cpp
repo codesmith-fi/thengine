@@ -144,13 +144,19 @@ VoiceFilter::VoiceFilter(VoiceFilterSettings settings, int sampleRate)
   if (!cutoffValid(settings.highPassHz, sampleRate) ||
       !cutoffValid(settings.lowPassHz, sampleRate) ||
       !cutoffValid(settings.lowPassPeakHz, sampleRate) ||
+      !cutoffValid(settings.highPassPeakHz, sampleRate) ||
+      (settings.highPassHz == 0.0f && settings.highPassPeakHz != 0.0f) ||
       (settings.lowPassHz == 0.0f && settings.lowPassPeakHz != 0.0f)) {
     throw std::invalid_argument("Invalid voice filter cutoff");
   }
 }
 
 float VoiceFilter::process(float sample, float envelopeLevel) noexcept {
-  if (settings_.highPassHz != 0.0f) sample = highPass_.process(sample, settings_.highPassHz);
+  if (settings_.highPassHz != 0.0f) {
+    const float cutoff = settings_.highPassPeakHz == 0.0f ? settings_.highPassHz
+        : std::lerp(settings_.highPassHz, settings_.highPassPeakHz, std::clamp(envelopeLevel, 0.0f, 1.0f));
+    sample = highPass_.process(sample, cutoff);
+  }
   if (settings_.lowPassHz != 0.0f) {
     const float cutoff = settings_.lowPassPeakHz == 0.0f ? settings_.lowPassHz
         : std::lerp(settings_.lowPassHz, settings_.lowPassPeakHz, std::clamp(envelopeLevel, 0.0f, 1.0f));

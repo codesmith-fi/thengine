@@ -18,6 +18,7 @@ struct VoiceFilterSettings {
   float highPassHz = 0.0f; ///< 0 bypasses this stage.
   float lowPassHz = 0.0f; ///< 0 bypasses this stage.
   float lowPassPeakHz = 0.0f; ///< If set, interpolate to this cutoff at envelope level 1.
+  float highPassPeakHz = 0.0f; ///< If set, interpolate to this cutoff at envelope level 1.
 };
 
 class VoiceFilter {
