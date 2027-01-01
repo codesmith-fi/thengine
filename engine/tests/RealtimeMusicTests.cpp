@@ -447,6 +447,307 @@ void liveEffects() {
   CHECK(!wet.setTrackDelay(1, {}) && !wet.setTrackDelay(0, {.seconds = 3}) && !wet.setReverb({.size = 3}));
 }
 
+bool matches(std::span<const synth::StereoFrame> a, std::span<const synth::StereoFrame> b, float tolerance = 0) {
+  return std::ranges::equal(a, b, [&](auto x, auto y) {
+    return std::abs(x.left - y.left) <= tolerance && std::abs(x.right - y.right) <= tolerance;
+  });
+}
+
+bool silent(std::span<const synth::StereoFrame> data) {
+  return std::ranges::all_of(data, [](auto f) { return f.left == 0 && f.right == 0; });
+}
+
+// One sustained sine at 60 BPM, so beats are seconds.
+MusicSequence held(double duration = 2, double loopBeats = 2) {
+  auto song = score();
+  song.loopBeats = loopBeats;
+  song.tracks.resize(1);
+  song.tracks[0] = {0, 1, 0, {{0, duration, 69, 1}}};
+  song.instruments[0].envelope = {.005f, 0, 1, .02f};
+  return song;
+}
+
+void liveNotes() {
+  std::array<synth::StereoFrame, 4800> a, b;
+  // The same score again changes nothing, also with curves, effects and held voices.
+  auto song = held(1.5);
+  song.tracks[0].notes.push_back({.25, .5, 64, .4f});
+  song.instruments[0].filter = {.lowPassHz = 900, .lfoOctaves = 1};
+  MusicTrackAutomation lane{{{0, .2f, true}, {1, .9f}}, {}};
+  lane.parameters = {{MusicParameter::FilterCutoff, {{0, -1, true}, {1.5, 1}}}};
+  const RealtimeMusicOptions options{.reverb = {.wet = .2f}, .delays = {{.1f, .3f, .4f}}, .automation = {lane}};
+  RealtimeMusic original(song, options), replaced(song, options);
+  for (int i = 0; i < 45; ++i) {
+    CHECK(replaced.setScore(song, {.automation = {lane}}));
+    render(original, a);
+    render(replaced, b);
+    CHECK(matches(a, b, .00001f));
+  }
+
+  // A later note changes without touching the held one.
+  song = held(.5);
+  song.tracks[0].notes.push_back({1, .5, 60, 1});
+  auto edited = song;
+  edited.tracks[0].notes[1] = {1.2, .3, 72, .5f};
+  RealtimeMusic player(song), reference(edited);
+  render(player, a);
+  render(reference, b);
+  CHECK(player.setScore(edited));
+  for (int i = 0; i < 40; ++i) {
+    render(player, a);
+    render(reference, b);
+    CHECK(matches(a, b));
+  }
+
+  // Length edits of a sounding note move its end.
+  for (const double duration : {.4, 1.3}) {
+    RealtimeMusic changing(held(.8)), target(held(duration));
+    render(changing, a);
+    render(target, b);
+    CHECK(changing.setScore(held(duration)));
+    for (int i = 0; i < 18; ++i) {
+      render(changing, a);
+      render(target, b);
+      CHECK(matches(a, b, .0001f));
+    }
+  }
+
+  // A removed note is released without a click. Written back, it sounds at once.
+  RealtimeMusic removed(held());
+  render(removed, a);
+  const float steady = largestStep(a);
+  auto empty = held();
+  empty.tracks[0].notes.clear();
+  CHECK(removed.setScore(empty));
+  render(removed, a);
+  CHECK(largestStep(a) < 1.5f * steady && !silent(a));
+  render(removed, a);
+  CHECK(silent(a));
+  try {
+    RealtimeMusic refused(empty);
+    CHECK(false);
+  } catch (const std::invalid_argument &) {}
+  RealtimeMusic waiting(empty, {.allowEmpty = true});
+  render(waiting, a);
+  CHECK(silent(a));
+  CHECK(removed.setScore(held()));
+  render(removed, a);
+  CHECK(!silent(a) && largestStep(a) < 1.5f * steady);
+  // It ends where the score says, and a new pitch also sounds at once.
+  auto higher = held();
+  higher.tracks[0].notes[0].pitch = 81;
+  CHECK(removed.setScore(higher));
+  render(removed, a);
+  render(removed, a);
+  const auto crossings = [&] {
+    int count = 0;
+    for (std::size_t i = 1; i < a.size(); ++i) count += a[i - 1].left < 0 && a[i].left >= 0;
+    return count;
+  };
+  CHECK(std::abs(crossings() - 88) <= 1);
+  // A velocity edit does not retrigger the sounding note.
+  RealtimeMusic soft(held()), plain(held());
+  render(soft, a);
+  render(plain, b);
+  auto quiet = held();
+  quiet.tracks[0].notes[0].velocity = .1f;
+  CHECK(soft.setScore(quiet));
+  render(soft, a);
+  render(plain, b);
+  CHECK(matches(a, b));
+}
+
+void liveTempo() {
+  // Short notes stay countable while the tempo changes in every block.
+  auto song = held(.05, 4);
+  song.tracks[0].notes.clear();
+  song.instruments[0].envelope = {.001f, 0, 1, .001f};
+  for (int i = 0; i < 16; ++i) song.tracks[0].notes.push_back({i * .25, .05, 69, 1});
+  RealtimeMusic player(song);
+  std::array<synth::StereoFrame, 64> block;
+  int notes = 0, quiet = 1000, cycles = 0;
+  double previous = 0;
+  unsigned random = 7;
+  while (cycles < 30) {
+    song.bpm = 60 + (random = random * 1103515245u + 12345u) / 65536 % 200;
+    CHECK(player.setScore(song));
+    render(player, block);
+    const double beat = player.beat();
+    CHECK(beat < 4 && std::abs(std::remainder(beat - previous, 4.0)) < .01);
+    if (beat < previous) ++cycles;
+    previous = beat;
+    for (const auto &f : block) {
+      if (f.left == 0) ++quiet;
+      else {
+        if (quiet > 300) ++notes;
+        quiet = 0;
+      }
+    }
+  }
+  // The first note of the cycle after the last one may have started.
+  CHECK(notes == 30 * 16 || notes == 30 * 16 + 1);
+
+  // A held note keeps its phase and ends at its beat.
+  std::array<synth::StereoFrame, 4800> data;
+  RealtimeMusic slow(held(1));
+  render(slow, data);
+  const float steady = largestStep(data);
+  auto fast = held(1);
+  fast.bpm = 120;
+  CHECK(slow.setScore(fast));
+  for (int i = 0; i < 4; ++i) {
+    render(slow, data);
+    CHECK(largestStep(data) < 1.1f * steady && std::abs(data.back().left) + std::abs(data[4760].left) > 0);
+  }
+  CHECK(std::abs(slow.beat() - .9) < .0001);
+  render(slow, data);
+  CHECK(data[2000].left != 0 && silent(std::span(data).subspan(2400 + 970)));
+
+  // A shorter score wraps the position, and a one-shot goes to its end.
+  CHECK(slow.setScore(held(.5, .5)));
+  render(slow, data);
+  CHECK(slow.beat() < .5);
+  RealtimeMusic once(held(1), {.loop = false});
+  for (int i = 0; i < 8; ++i) render(once, data);
+  CHECK(!once.ended() && once.setScore(held(.5, .5)));
+  render(once, data);
+  CHECK(once.ended() && once.beat() == .5);
+}
+
+void liveAutomation() {
+  std::array<synth::StereoFrame, 4800> data;
+  RealtimeMusic player(held());
+  render(player, data);
+  const float steady = largestStep(data);
+  const auto level = [&] {
+    float peak = 0;
+    for (const auto &f : data) peak = std::max(peak, std::abs(f.left));
+    return peak;
+  };
+  const float full = level();
+  const auto apply = [&](MusicTrackAutomation lane) {
+    CHECK(player.setScore(held(), {.automation = {std::move(lane)}}));
+    render(player, data);
+    CHECK(largestStep(data) < 2.2f * steady);
+    render(player, data);
+  };
+  apply({{{0, .25f}}, {}});
+  CHECK(std::abs(level() - .25f * full) < .001f);
+  // The track's own gain changes under the lane and applies when the lane goes away.
+  CHECK(player.setTrackBaseMix(0, {.5f, 0}));
+  apply({{{0, .75f}}, {}});
+  CHECK(std::abs(level() - .75f * full) < .001f);
+  apply({});
+  CHECK(std::abs(level() - .5f * full) < .001f);
+  MusicTrackAutomation pitch;
+  pitch.parameters = {{MusicParameter::Pitch, {{0, 12}}}};
+  apply(pitch);
+  CHECK(std::abs(largestStep(data) - steady) < .1f * steady); // Half the level at twice the pitch.
+  apply({});
+  CHECK(std::abs(largestStep(data) - .5f * steady) < .05f * steady);
+  // A manual override still wins over new curves.
+  CHECK(player.setTrackMix(0, {1, 0}));
+  apply({{{0, .1f}}, {}});
+  CHECK(std::abs(level() - full) < .001f);
+}
+
+void liveTracks() {
+  std::array<synth::StereoFrame, 4800> a, b;
+  auto song = held();
+  RealtimeMusic player(song, {.trackCapacity = 3, .instrumentCapacity = 2, .adjustableEffects = true});
+  render(player, a);
+  // A new track with a new instrument joins under the playhead with its own mix.
+  auto wider = song;
+  wider.instruments.push_back(song.instruments[0]);
+  wider.instruments[1].partials = {{3, .1f}};
+  wider.tracks.push_back({1, .5f, 1, {{0, 2, 69, 1}}});
+  CHECK(!player.setTrackBaseMix(1, {}) && !player.setInstrument(1, wider.instruments[1]));
+  CHECK(player.setScore(wider, {.delays = {{}, {.02f, 0, .5f}}}));
+  CHECK(!player.setTrackBaseMix(1, {})); // Not rendered yet.
+  auto louder = wider.instruments[1];
+  louder.partials[0].gain = .2f;
+  CHECK(player.setInstrument(1, louder)); // Applied after the score that adds it.
+  render(player, a);
+  render(player, a);
+  float added = 0;
+  for (const auto &f : std::span(a).subspan(2400)) added = std::max(added, std::abs(f.right - f.left));
+  CHECK(std::abs(added - .0664f) < .002f); // The louder patch at half gain, partly cancelled by its echo.
+  CHECK(player.setTrackBaseMix(1, {0, 0}) && player.setTrackDelay(1, {}));
+  render(player, a);
+
+  // A track changes its instrument during a note.
+  RealtimeMusic routed(wider), direct(wider);
+  render(routed, a);
+  wider.tracks[0].instrument = 1;
+  wider.tracks[1].notes.clear();
+  CHECK(routed.setScore(wider));
+  for (int i = 0; i < 20; ++i) render(routed, a);
+  RealtimeMusic expected(wider);
+  for (int i = 0; i < 21; ++i) render(expected, b);
+  CHECK(matches(a, b, .0001f));
+
+  const auto refused = [&](const MusicSequence &invalid, RealtimeScoreSettings settings = {}) {
+    try { (void)player.setScore(invalid, std::move(settings)); } catch (const std::invalid_argument &) { return true; }
+    return false;
+  };
+  CHECK(refused(song)); // Fewer tracks.
+  auto invalid = wider;
+  invalid.tracks.resize(4);
+  CHECK(refused(invalid));
+  invalid = wider;
+  invalid.instruments.resize(3, song.instruments[0]);
+  CHECK(refused(invalid));
+  invalid = wider;
+  invalid.tracks[0].notes = {{3, 1, 60, 1}};
+  CHECK(refused(invalid));
+  invalid.tracks[0].notes.assign(33, {0, 1, 60, 1});
+  CHECK(refused(invalid));
+  invalid = wider;
+  invalid.bpm = 0;
+  CHECK(refused(invalid));
+  CHECK(refused(wider, {.automation = {MusicTrackAutomation{{{0, 2}}, {}}}}));
+  for (int i = 0; i < 8; ++i) CHECK(player.setScore(wider));
+  CHECK(!player.setScore(wider) && player.stats().droppedCommands == 1);
+  render(player, a);
+  CHECK(player.setScore(wider));
+}
+
+void oneShots() {
+  auto song = held(.45, .5);
+  song.tracks[0].gain = .3f;
+  song.instruments[0].envelope.release = .2f;
+  const synth::DelaySettings echo{.seconds = .15f, .feedback = .3f, .wet = .5f};
+  const MusicLoopEffects effects{.delays = {echo}, .reverb = {.decaySeconds = .5f, .wet = .2f}};
+  const auto offline = renderMusicOnce(song, effects);
+  const double tail = musicTailSeconds(song, effects);
+  CHECK(tail > .9 && offline.size() / 2 == static_cast<std::size_t>(std::llround((.5 + tail) * kRate)));
+  CHECK(std::abs(offline[offline.size() - 2]) <= 1 && offline[0] == 0);
+  const auto peak = [](auto samples) {
+    int result = 0;
+    for (const int sample : samples) result = std::max(result, std::abs(sample));
+    return result;
+  };
+  CHECK(peak(std::span(offline).subspan(kRate + 9600, 9600)) > 100); // The tail sounds past the end.
+  RealtimeMusic player(song, {.reverb = effects.reverb, .loop = false, .delays = {echo}, .ringOut = true});
+  std::vector<synth::StereoFrame> data(offline.size() / 2);
+  render(player, data);
+  CHECK(player.ended() && player.frame() == kRate / 2 && player.beat() == .5);
+  for (std::size_t i = 0; i < data.size(); ++i)
+    CHECK(std::abs(synth::floatToS16(data[i].left) - offline[2 * i]) <= 2);
+  CHECK(musicTailSeconds(held(.5, 2)) == 0);
+
+  // The choice can change at any time, and an ended score starts again.
+  player.setLoop(true);
+  std::array<synth::StereoFrame, 4800> block;
+  render(player, block);
+  CHECK(!player.ended() && player.frame() == block.size());
+  for (int i = 0; i < 5; ++i) render(player, block);
+  CHECK(player.frame() == block.size());
+  player.setLoop(false);
+  for (int i = 0; i < 9; ++i) render(player, block);
+  CHECK(player.ended());
+}
+
 // Editing a held preview note matches the same edit of a playing score note.
 void liveNotePatches() {
   auto song = score();
@@ -563,6 +864,11 @@ void deviceCallback() {
   CHECK(audio.realtimeMusicStats().stolenVoices > 0);
   CHECK(audio.setRealtimeMusicInstrument(0, score().instruments.front()));
   CHECK(audio.crossfadeRealtimeMusic(0, 1, .5f));
+  auto faster = score();
+  faster.bpm = 120;
+  CHECK(audio.setRealtimeMusicScore(faster) && audio.setRealtimeMusicLoop(false));
+  for (int i = 0; i < 100 && !audio.realtimeMusicEnded(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  CHECK(audio.realtimeMusicEnded() && std::abs(audio.getRealtimeMusicBeat() - .1) < .001);
   const auto held = audio.startLiveNote(score().instruments.front(), 60);
   CHECK(held != 0);
   audio.stopLiveNote(held);
@@ -571,6 +877,7 @@ void deviceCallback() {
   CHECK(!audio.setRealtimeMusicInstrument(0, score().instruments.front()));
   CHECK(audio.getRealtimeMusicFrame() == 0);
   CHECK(!audio.setRealtimeMusicTrackMix(0, {}));
+  CHECK(!audio.setRealtimeMusicScore(score()) && !audio.setRealtimeMusicLoop(true) && !audio.realtimeMusicEnded());
   audio.stopMusic();
 }
 
@@ -589,6 +896,11 @@ int main() {
   liveMixer();
   liveEffects();
   liveNotePatches();
+  liveNotes();
+  liveTempo();
+  liveAutomation();
+  liveTracks();
+  oneShots();
   deviceFormats();
   deviceCallback();
 }

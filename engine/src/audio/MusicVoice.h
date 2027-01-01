@@ -17,6 +17,7 @@ struct MixCurve {
   float fallback;
   double secondsPerBeat;
   std::size_t next = 0;
+  void seek(std::size_t frame) noexcept; ///< Move the cursor to evaluate any frame next.
   float at(std::size_t frame) noexcept;
 };
 /// One track's automation at a single sample, applied to all of its voices.
@@ -29,6 +30,9 @@ struct VoiceModulation {
   float vibrato = 1;
   float sourceB = 1;
 };
+/// The change from one modulation to another, and its weighted part added to a modulation.
+VoiceModulation difference(const VoiceModulation &from, const VoiceModulation &to) noexcept;
+void addScaled(VoiceModulation &target, const VoiceModulation &change, float weight) noexcept;
 
 inline constexpr std::size_t kParameterCount = 6;
 
@@ -37,13 +41,15 @@ class ParameterCurves {
 public:
   ParameterCurves(const MusicTrackAutomation &automation, double secondsPerBeat);
   void rewind() noexcept;
+  void seek(std::size_t frame) noexcept;
   [[nodiscard]] VoiceModulation at(std::size_t frame) noexcept;
 
 private:
   std::array<std::optional<MixCurve>, kParameterCount> curves_;
 };
 void validateAutomation(const MusicTrackAutomation &automation, double loopBeats);
-void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, double secondsPerBeat);
+void validate(const MusicSequence &sequence, const MusicLoopEffects &effects, double secondsPerBeat,
+              bool allowEmpty = false);
 std::vector<float> portamentoOffsets(const MusicTrack &track, double secondsPerBeat,
                                     std::size_t loopFrames);
 
@@ -81,9 +87,12 @@ public:
   [[nodiscard]] bool active() const noexcept { return frame_ < length_; }
   [[nodiscard]] bool released() const noexcept { return frame_ >= gate_; }
   [[nodiscard]] std::size_t gate() const noexcept { return gate_; }
+  [[nodiscard]] std::size_t age() const noexcept { return frame_; }
   void stop() noexcept { frame_ = length_; }
   /// End the gate of a held note at its current age, or shortly after its onset.
   void release() noexcept;
+  /// Close the gate of a held note after this many more frames. Zero releases it.
+  void holdFor(std::size_t frames) noexcept;
 
 private:
   const MusicInstrument *instrument_ = nullptr;

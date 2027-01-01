@@ -17,6 +17,7 @@ using Json = nlohmann::json;
 struct Score {
     thengine::audio::MusicSequence sequence;
     thengine::audio::MusicLoopEffects effects;
+    bool loop = true;
 };
 
 /// A pattern lane controls one target. Project JSON stores the ID and display-scale values.
@@ -43,8 +44,8 @@ struct MixerSettings {
 };
 [[nodiscard]] MixerSettings decodeMixer(const Json& project);
 
-/** Finds the tracks of a playing score in the project while tracks are added and
- * removed. A track that undo brings back is found again.
+/** Keeps a playback slot for every track while tracks are added and removed. A new
+ * track gets a slot of its own, and a track that undo brings back gets its old one.
  */
 class TrackMap {
 public:
@@ -52,7 +53,7 @@ public:
     explicit TrackMap(const Json& tracks);
     /// Call after every edit that changes the number of tracks.
     void follow(const Json& tracks);
-    /// Current index of each playing track, or empty while it is removed.
+    /// Current track index of each slot, or empty while the track is removed.
     [[nodiscard]] const std::vector<std::optional<std::size_t>>& current() const { return current_; }
 
 private:
@@ -67,6 +68,11 @@ Json exportSoundtrack(const Json& project);
 Json readDocument(const std::filesystem::path& path);
 void writeDocument(const std::filesystem::path& path, const Json& document);
 Score compileScore(const Json& project, bool audition = false);
+/// True when two projects have the same notes, automation, tempo, length and track
+/// instruments. Mixer settings and the instruments' sounds may differ.
+[[nodiscard]] bool sameArrangement(const Json& a, const Json& b);
+/// Whether the song starts over at its end. Projects without the setting loop.
+[[nodiscard]] bool loops(const Json& project);
 thengine::audio::MusicInstrument decodeInstrument(const Json& patch);
 std::string nextId(const Json& objects, const std::string& prefix);
 std::string addPattern(Json& project, double length);

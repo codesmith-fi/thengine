@@ -104,17 +104,34 @@ void mixerFollowsTracks() {
     tracks.erase(0);
     map.follow(tracks);
     CHECK(is({{}, 0, 1}));
-    addTrack(project); // A new track is not playing yet.
+    addTrack(project); // A new track gets a slot of its own.
     map.follow(tracks);
-    CHECK(is({{}, 0, 1}));
+    CHECK(is({{}, 0, 1, 2}));
     tracks.erase(2);
     map.follow(tracks);
+    CHECK(is({{}, 0, 1, {}}));
     tracks = full; // Undo brings the removed track back.
     map.follow(tracks);
-    CHECK(is({0, 1, 2}));
+    CHECK(is({0, 1, 2, {}}));
     tracks = before;
     map.follow(tracks);
-    CHECK(is({0, 1, 2}));
+    CHECK(is({0, 1, 2, {}}));
+    // With every slot used once, a new track takes the first free one.
+    while (map.current().size() < 32) {
+        addTrack(project);
+        tracks.back()["name"] = "Track " + std::to_string(map.current().size());
+        map.follow(tracks);
+    }
+    tracks.erase(1);
+    map.follow(tracks);
+    addTrack(project);
+    tracks.back()["name"] = "Another";
+    map.follow(tracks);
+    CHECK(map.current().size() == 32 && map.current().at(1) == tracks.size() - 1);
+    addTrack(project);
+    map.follow(tracks);
+    CHECK(map.current().size() == 32 && map.current().at(3) == tracks.size() - 1);
+    tracks = before;
 
     tracks[0]["solo"] = true;
     tracks[2]["pan"] = -.5;
@@ -123,6 +140,43 @@ void mixerFollowsTracks() {
     const auto mixer = decodeMixer(project);
     CHECK(!mixer.tracks.at(0).mix.muted && mixer.tracks.at(1).mix.muted && mixer.tracks.at(2).mix.muted);
     CHECK(mixer.tracks.at(2).mix.pan == -.5f && mixer.tracks.at(2).delay.wet == .3f && mixer.reverb.wet == .2f);
+}
+
+void loopSetting() {
+    auto project = newProject();
+    const auto id = project["tracks"][0]["clips"][0]["pattern"].get<std::string>();
+    project["patterns"][id]["notes"].push_back(Json::array({0, 1, 60, .5}));
+    // Songs without the setting loop, and the game file of a looping song has no new field.
+    CHECK(loops(project) && compileScore(project).loop);
+    const auto original = exportSoundtrack(project);
+    CHECK(!original.contains("loop"));
+    project["loop"] = true;
+    CHECK(exportSoundtrack(project) == original);
+    project["loop"] = false;
+    CHECK(!compileScore(Json::parse(project.dump())).loop);
+    const auto once = exportSoundtrack(project);
+    CHECK(once.at("loop") == false);
+    CHECK(!loops(importSoundtrack(once)) && exportSoundtrack(importSoundtrack(once)) == once);
+    project["loop"] = "no";
+    bool refused = false;
+    try { (void)compileScore(project); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+}
+
+void arrangementChanges() {
+    const auto project = newProject();
+    const auto id = project["tracks"][0]["clips"][0]["pattern"].get<std::string>();
+    const auto changed = [&](const char* pointer, Json value) {
+        auto edited = project;
+        edited[Json::json_pointer(pointer)] = std::move(value);
+        return !sameArrangement(project, edited);
+    };
+    CHECK(changed("/bpm", 90) && changed("/loopBeats", 8) && changed("/loopBars", 2));
+    CHECK(changed("/timeSignature/numerator", 3) && changed("/tracks/0/instrument", "other"));
+    CHECK(changed(("/patterns/" + id + "/notes/0").c_str(), Json::array({0, 1, 60, .5})));
+    CHECK(changed("/tracks/0/clips/0/beat", 4) && changed("/tracks/1", project["tracks"][0]));
+    CHECK(!changed("/tracks/0/gain", .1) && !changed("/tracks/0/solo", true) && !changed("/loop", false));
+    CHECK(!changed("/instruments/sine/filter", {{"lowPassHz", 400}}) && !changed("/volume", 3));
 }
 
 } // namespace
@@ -223,6 +277,8 @@ int main(int argc, char** argv) {
     }
     liveInstrumentControls();
     mixerFollowsTracks();
+    loopSetting();
+    arrangementChanges();
     const auto silent = renderMusicLoop(score.sequence, score.effects);
     CHECK(std::ranges::all_of(silent, [](auto sample) { return sample == 0; }));
     try {

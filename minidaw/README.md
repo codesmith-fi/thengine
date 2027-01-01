@@ -27,7 +27,7 @@ soundtrack suggests a `.minidaw.json` path for the editable project.
 sample rate from 11.025 to 48 kHz and a folder. **Browse...** opens
 the system's folder picker. An existing file is replaced only after you confirm.
 
-The file plays the song once from the first beat to the end of the loop, with the
+The file plays the song once from the first beat to its end, whether **Loop** is on or off, with the
 current mute, solo and master volume. Last notes and echoes then ring out for up to
 30 seconds, so the file is not a seamless loop. Song and tail together can last five
 minutes. The level matches playback, and the whole song is turned down only if it would clip.
@@ -90,10 +90,19 @@ them to restore the default layout. Under Wayland the desktop places the main wi
   using the same instrument. A 4 ms crossfade smooths changes. Master volume
   also updates live, and so do track volume, pan, mute, solo, delay and the master
   reverb. Where a pattern automates gain or pan, its lane still replaces the
-  track's setting. Restart for arrangement, automation, tempo and routing
-  changes. A track added during playback stays silent and a removed one keeps
-  sounding until then.
-  The playhead can lead output by the device buffer. MiniDAW requests 512 frames
+  track's setting.
+- Compose while the song plays. Notes, clips, automation, tempo, song length, a
+  track's instrument and added or removed tracks are heard at once, and playback
+  keeps its place. A note written under the playhead sounds for the rest of its
+  length. Changing only a note's velocity is heard the next time it starts. An
+  empty project also plays. If an edit cannot play, for example a pattern that no
+  longer fits in the song, the last working version continues and a message below
+  the piano roll says why.
+- **Loop** belongs to the song and is saved in its project and in an exported
+  soundtrack. With it off, the song plays once and stops after its last echoes.
+  Projects and soundtracks without the setting loop. You can change it while the song
+  plays.
+- The playhead can lead output by the device buffer. MiniDAW requests 512 frames
   and allows 32 voices and 128 sources. If live playback is unavailable or
   more than 32 notes start on one sample, a buffered preview requires a restart
   for edits. Live output clips at full scale, so leave headroom for resonance.
@@ -123,6 +132,9 @@ vertically with Shift for fine adjustment. Times are seconds.
 
 MiniDAW projects preserve JSON fields that the editor does not use. Emberborn
 schema-1 export flattens pattern placements into ordered notes per track.
+A song with **Loop** off gets the field `"loop": false`. Other exports do not have
+the field, so their format is unchanged. A game must support the field to load
+such a song, and can render it with `renderMusicOnce`.
 Export reports features that Emberborn's current format cannot represent,
 including pattern automation, track delay, enabled portamento, hard sync, ring
 modulation, PWM, band-pass, resonance, modulation and per-oscillator filter bypass.
@@ -140,7 +152,7 @@ shared library `minidaw_mp3lame`. When you distribute MiniDAW, ship that library
 Run the headless editor and project tests after building the corresponding targets:
 
 ```sh
-cmake --build build-minidaw --target thengine_minidaw minidaw_project_tests minidaw_export_tests minidaw_layout_tests
+cmake --build build-minidaw --target thengine_minidaw minidaw_project_tests minidaw_playback_tests minidaw_export_tests minidaw_layout_tests
 ctest --test-dir build-minidaw -R minidaw --output-on-failure
 ```
 

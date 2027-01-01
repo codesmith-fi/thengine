@@ -239,6 +239,11 @@ public:
   bool playRealtimeMusic(MusicSequence score, RealtimeMusicOptions options = {});
   /// Main-thread updates to a running transport. See RealtimeMusic::setInstrument.
   bool setRealtimeMusicInstrument(std::size_t index, MusicInstrument instrument);
+  /// See RealtimeMusic::setScore, setLoop, beat and ended.
+  bool setRealtimeMusicScore(MusicSequence score, RealtimeScoreSettings settings = {});
+  bool setRealtimeMusicLoop(bool loop) noexcept;
+  [[nodiscard]] double getRealtimeMusicBeat() const noexcept;
+  [[nodiscard]] bool realtimeMusicEnded() const noexcept;
   [[nodiscard]] std::uint32_t getRealtimeMusicFrame() const noexcept;
   bool setRealtimeMusicTrackMix(std::size_t track, MusicTrackMix mix,
                                 std::uint32_t rampFrames = 480) noexcept;

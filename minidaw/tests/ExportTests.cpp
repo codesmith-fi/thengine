@@ -63,6 +63,14 @@ void rendering() {
     CHECK(peak(std::span(full).last(1)) >= 1e-4f || full.size() == 96000); // Trailing silence is removed.
     CHECK(peak(full) <= 1);
 
+    // The song's Loop setting does not change the file.
+    auto once = project;
+    once["loop"] = false;
+    const auto single = renderSong(once, progress);
+    CHECK(single.size() == full.size() && std::ranges::equal(single, full, [](const auto& a, const auto& b) {
+        return a.left == b.left && a.right == b.right;
+    }));
+
     auto quiet = project;
     quiet["volume"] = 50;
     const auto half = renderSong(quiet, progress);
