@@ -431,12 +431,12 @@ void Editor::toolbar() {
     ImGui::SameLine();
     int bpm = static_cast<int>(std::round(project_.at("bpm").get<double>()));
     ImGui::SetNextItemWidth(125);
-    if (ImGui::DragInt("BPM", &bpm, .25f, 20, 300)) { record(); project_["bpm"] = std::clamp(bpm, 20, 300); }
+    if (dragInt("BPM", &bpm, .25f, 20, 300)) { record(); project_["bpm"] = std::clamp(bpm, 20, 300); }
     ImGui::SameLine();
     auto meter = project_.value("timeSignature", Json::object());
     int numerator = meter.value("numerator", 4);
     ImGui::SetNextItemWidth(60);
-    if (ImGui::DragInt("##numerator", &numerator, .15f, 1, 32)) {
+    if (dragInt("##numerator", &numerator, .15f, 1, 32)) {
         record(); project_["timeSignature"] = {{"numerator", std::clamp(numerator, 1, 32)}, {"denominator", meter.value("denominator", 4)}};
     }
     ImGui::SameLine();
@@ -452,7 +452,7 @@ void Editor::toolbar() {
     ImGui::SameLine();
     int volume = project_.at("volume").get<int>();
     ImGui::SetNextItemWidth(100);
-    if (ImGui::SliderInt("Master", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) setVolume(volume);
+    if (sliderInt("Master", &volume, 0, 100, "%d%%")) setVolume(volume);
     ImGui::SameLine();
     if (ImGui::Button("Mixer")) mixerOpen_ = !mixerOpen_;
     ImGui::SameLine();
@@ -558,11 +558,11 @@ void Editor::arrangement(float footer) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::SetNextItemWidth(100);
-    ImGui::SliderFloat("Zoom##arr", &arrangementScale_, 7, 85, "%.0f");
+    sliderFloat("Zoom##arr", &arrangementScale_, 7, 85, "%.0f");
     ImGui::SameLine();
     float beats = static_cast<float>(loopBeats());
     ImGui::SetNextItemWidth(105);
-    if (ImGui::DragFloat(loops(project_) ? "Loop beats###length" : "Song beats###length", &beats, .1f, 1, 1500, "%.2f")) {
+    if (dragFloat(loops(project_) ? "Loop beats###length" : "Song beats###length", &beats, .1f, 1, 1500, "%.2f")) {
         record(); project_.erase("loopBars"); project_["loopBeats"] = std::clamp(beats, 1.0f, 1500.0f);
     }
 
@@ -684,8 +684,7 @@ void Editor::arrangement(float footer) {
     ImGui::EndChild();
     ImGui::BeginDisabled(tracks.empty());
     ImGui::SetNextItemWidth(90);
-    ImGui::DragFloat("Place at", &placementBeat_, .05f, 0, static_cast<float>(loopBeats()), "%.2f",
-                     ImGuiSliderFlags_AlwaysClamp);
+    dragFloat("Place at", &placementBeat_, .05f, 0, static_cast<float>(loopBeats()), "%.2f");
     ImGui::SameLine();
     ImGui::BeginDisabled(!patternClipboard_.has_value());
     if (ImGui::Button("Paste Pattern")) runAction([&] {
@@ -713,9 +712,14 @@ void Editor::arrangement(float footer) {
         float start = clip.at("beat").get<float>();
         if (oneControlRow) ImGui::SameLine(0, 24);
         ImGui::SetNextItemWidth(95);
-        if (ImGui::DragFloat("Start", &start, .05f, 0, static_cast<float>(loopBeats()), "%.2f")) {
+        // The id keeps a typed value from landing on a clip selected while the field is open.
+        ImGui::PushID(static_cast<int>(track_));
+        ImGui::PushID(static_cast<int>(clip_));
+        if (dragFloat("Start", &start, .05f, 0, static_cast<float>(loopBeats()), "%.2f")) {
             record(); clip["beat"] = start;
         }
+        ImGui::PopID();
+        ImGui::PopID();
         ImGui::SameLine();
         if (ImGui::Button("Repeat Clip")) runAction([&] {
             const auto next = clip.at("beat").get<double>() +
@@ -795,20 +799,22 @@ void Editor::pianoRoll() {
     ImGui::SameLine();
     float length = pattern.at("length").get<float>();
     ImGui::SetNextItemWidth(86);
-    if (ImGui::DragFloat("Beats", &length, .125f, .25f, static_cast<float>(loopBeats()), "%.2f")) {
+    ImGui::PushID(activePattern_.c_str());
+    if (dragFloat("Beats", &length, .125f, .25f, static_cast<float>(loopBeats()), "%.2f")) {
         record(); pattern["length"] = std::clamp<double>(length, .25, loopBeats());
     }
+    ImGui::PopID();
     ImGui::SameLine();
     ImGui::SetNextItemWidth(86);
-    ImGui::SliderFloat("Zoom##notes", &zoom_, 18, 180, "%.0f");
+    sliderFloat("Zoom##notes", &zoom_, 18, 180, "%.0f");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(98);
-    ImGui::DragInt("Lowest MIDI", &bottomPitch_, .5f, 0, 104);
+    dragInt("Lowest MIDI", &bottomPitch_, .5f, 0, 104);
     bottomPitch_ = std::clamp(bottomPitch_, 0, 104);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(68);
     float snap = static_cast<float>(snap_);
-    if (ImGui::DragFloat("Snap", &snap, .01f, .0625f, 2.0f, "%.3f")) snap_ = std::clamp(snap, .0625f, 2.0f);
+    if (dragFloat("Snap", &snap, .01f, .0625f, 2.0f, "%.3f")) snap_ = std::clamp(snap, .0625f, 2.0f);
     ImGui::SameLine();
     if (ImGui::Button("Quantize")) {
         auto snapped = pattern;
@@ -819,7 +825,11 @@ void Editor::pianoRoll() {
         auto& current = notes.at(note_);
         ImGui::SetNextItemWidth(135);
         float velocity = current.at(3).get<float>();
-        if (ImGui::SliderFloat("Velocity", &velocity, 0, 1, "%.2f")) { record(); current.at(3) = velocity; }
+        ImGui::PushID(activePattern_.c_str());
+        ImGui::PushID(static_cast<int>(note_));
+        if (sliderFloat("Velocity", &velocity, 0, 1, "%.2f")) { record(); current.at(3) = velocity; }
+        ImGui::PopID();
+        ImGui::PopID();
         ImGui::SameLine();
         if (ImGui::Button("Delete Note")) { record(); notes.erase(notes.begin() + note_); note_ = -1; }
     }

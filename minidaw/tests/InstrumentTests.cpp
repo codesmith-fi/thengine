@@ -143,6 +143,81 @@ int main(int argc, char** argv) {
     CHECK(saved.at("instruments").at("lead 2") != lead);
     CHECK(saved.at("tracks").at(0).at("instrument") == "lead");
 
+    // Right-click turns a slider into a text field. The number is stored once, within the slider's range.
+    editor.open(path);
+    using Steps = std::vector<std::function<void()>>;
+    const auto click = [](int button) {
+        return Steps{[button] { ImGui::GetIO().AddMouseButtonEvent(button, true); },
+                     [button] { ImGui::GetIO().AddMouseButtonEvent(button, false); },
+                     [] {}}; // The field takes the keyboard on the frame after it appears.
+    };
+    const auto enter = [&](const char* text, ImGuiKey last) {
+        return then(click(ImGuiMouseButton_Right), Steps{
+            [text] { CHECK(ImGui::GetIO().WantTextInput); ImGui::GetIO().AddInputCharactersUTF8(text); },
+            [last] { key(last, true); },
+            [last] { key(last, false); },
+            [] {}});
+    };
+    bool found = false;
+    float probe = 0;
+    Steps pointAtResonance{[] { press("MiniDAW", "Edit instrument"); }, [] {}};
+    for (int i = 0; i < 40; ++i)
+        pointAtResonance.push_back([&] {
+            const auto* filter = find("lead/Filter");
+            found = found || GImGui->HoveredId == find("lead/Filter")->GetID("Resonance");
+            if (!found) ImGui::GetIO().AddMousePosEvent(filter->Pos.x + 40, filter->Pos.y + 30 + (probe += 6));
+        });
+    // Saves the song and checks the resonance in the file.
+    const auto stored = [&](float expected) {
+        return then(save, Steps{[&, expected] {
+            CHECK(readDocument(path).at("instruments").at("lead").at("filter").at("resonance").get<float>() == expected);
+        }});
+    };
+    auto steps = then(pointAtResonance, Steps{[&] { CHECK(found); }});
+    steps = then(then(steps, enter("0,75", ImGuiKey_Enter)), stored(.75f));
+    steps = then(then(steps, enter("5", ImGuiKey_Enter)), stored(1));
+    steps = then(then(steps, enter("0.25", ImGuiKey_Escape)), stored(1));
+    steps = then(then(steps, enter("nan", ImGuiKey_Enter)), stored(1));
+    // One entry is one undo step.
+    steps = then(then(steps, Steps{[] { press("MiniDAW", "Undo"); }, [] {}}), stored(.75f));
+    run(editor, steps);
+
+    // A drag field opens on double-click, and a knob of the envelope on Ctrl+click.
+    editor.open(path);
+    bool onTempo = false, onKnob = false;
+    float x = 0;
+    Steps typed{[] { press("MiniDAW", "Edit instrument"); }, [] {}};
+    // Moves the mouse to the right until it is over the control.
+    const auto pointAt = [&](bool& on, const char* name, float y, auto id) {
+        for (int i = 0; i < 30; ++i)
+            typed.push_back([&on, &x, name, y, id, i] {
+                const auto* window = find(name);
+                if (i == 0) x = 0;
+                on = on || GImGui->HoveredId == id();
+                if (!on) ImGui::GetIO().AddMousePosEvent(window->Pos.x + (x += 40), window->Pos.y + y);
+            });
+    };
+    const auto type = [](const char* text) {
+        return Steps{[text] { CHECK(ImGui::GetIO().WantTextInput); ImGui::GetIO().AddInputCharactersUTF8(text); },
+                     [] { key(ImGuiKey_Enter, true); }, [] { key(ImGuiKey_Enter, false); }, [] {}};
+    };
+    pointAt(onTempo, "MiniDAW", 18, [] { return find("MiniDAW")->GetID("BPM"); });
+    // The test frames are slow, so the two clicks may be far apart.
+    typed.push_back([] { ImGui::GetIO().MouseDoubleClickTime = 30; });
+    for (int i = 0; i < 2; ++i) typed = then(typed, click(ImGuiMouseButton_Left));
+    typed = then(typed, type("999"));
+    pointAt(onKnob, "lead/Amplitude", 75, [] {
+        auto* window = find("lead/Amplitude");
+        return ImHashStr("attack", 0, window->GetID(0));
+    });
+    typed = then(then(typed, Steps{[] { key(ImGuiMod_Ctrl, true); }}), click(ImGuiMouseButton_Left));
+    typed = then(then(typed, Steps{[] { key(ImGuiMod_Ctrl, false); }}), type("2.5"));
+    run(editor, then(typed, save));
+    CHECK(onTempo && onKnob);
+    saved = readDocument(path);
+    CHECK(saved.at("bpm") == 300);
+    CHECK(saved.at("instruments").at("lead").at("envelope").at("attack") == 2.5);
+
     // A reopened song has the instruments as they were saved, unused ones too.
     Editor again;
     again.open(path);
