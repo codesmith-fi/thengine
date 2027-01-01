@@ -1,4 +1,4 @@
-add_library(minidaw_project STATIC src/Project.cpp src/Recorder.cpp src/Score.cpp)
+add_library(minidaw_project STATIC src/PresetBank.cpp src/Project.cpp src/Recorder.cpp src/Score.cpp)
 target_include_directories(minidaw_project PUBLIC src)
 target_link_libraries(minidaw_project PUBLIC thengine::thengine)
 
@@ -7,7 +7,7 @@ add_library(minidaw_export STATIC src/Export.cpp)
 target_link_libraries(minidaw_export PUBLIC minidaw_project PRIVATE minidaw_vorbisenc minidaw_mp3lame)
 
 add_executable(thengine_minidaw src/Main.cpp src/Editor.cpp src/ExportDialog.cpp src/Inspector.cpp
-               src/InstrumentControls.cpp src/Playback.cpp)
+               src/InstrumentControls.cpp src/Playback.cpp src/PresetBankWindow.cpp)
 target_link_libraries(thengine_minidaw PRIVATE minidaw_project minidaw_export thengine::imgui)
 
 if(BUILD_TESTING)
@@ -26,15 +26,20 @@ if(BUILD_TESTING)
     add_test(NAME minidaw_playback_tests COMMAND minidaw_playback_tests)
     set_tests_properties(minidaw_playback_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
     add_executable(minidaw_layout_tests tests/LayoutTests.cpp src/Editor.cpp src/ExportDialog.cpp src/Inspector.cpp
-                   src/InstrumentControls.cpp src/Playback.cpp)
+                   src/InstrumentControls.cpp src/Playback.cpp src/PresetBankWindow.cpp)
     target_link_libraries(minidaw_layout_tests PRIVATE minidaw_project minidaw_export thengine::imgui)
     add_test(NAME minidaw_layout_tests COMMAND minidaw_layout_tests "${CMAKE_CURRENT_BINARY_DIR}/layout-test")
     set_tests_properties(minidaw_layout_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
     add_executable(minidaw_instrument_tests tests/InstrumentTests.cpp src/Editor.cpp src/ExportDialog.cpp src/Inspector.cpp
-                   src/InstrumentControls.cpp src/Playback.cpp)
+                   src/InstrumentControls.cpp src/Playback.cpp src/PresetBankWindow.cpp)
     target_link_libraries(minidaw_instrument_tests PRIVATE minidaw_project minidaw_export thengine::imgui)
     add_test(NAME minidaw_instrument_tests COMMAND minidaw_instrument_tests "${CMAKE_CURRENT_BINARY_DIR}/instrument-test")
     set_tests_properties(minidaw_instrument_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+    add_executable(minidaw_bank_tests tests/BankTests.cpp src/Editor.cpp src/ExportDialog.cpp src/Inspector.cpp
+                   src/InstrumentControls.cpp src/Playback.cpp src/PresetBankWindow.cpp)
+    target_link_libraries(minidaw_bank_tests PRIVATE minidaw_project minidaw_export thengine::imgui)
+    add_test(NAME minidaw_bank_tests COMMAND minidaw_bank_tests "${CMAKE_CURRENT_BINARY_DIR}/bank-test")
+    set_tests_properties(minidaw_bank_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
     add_test(NAME minidaw_ui_smoke COMMAND thengine_minidaw --ui-smoke)
     set_tests_properties(minidaw_ui_smoke PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 endif()

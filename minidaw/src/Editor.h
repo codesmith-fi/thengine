@@ -2,6 +2,7 @@
 
 #include "ExportDialog.h"
 #include "Playback.h"
+#include "PresetBank.h"
 #include "Recorder.h"
 
 #include "imgui.h"
@@ -11,6 +12,7 @@
 #include <optional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace minidaw {
@@ -24,6 +26,8 @@ public:
     bool requestClose();
     void initializeAudio();
     void openInstrument();
+    /// Keep the preset bank in this file. Without it the bank lasts only for the run.
+    void openPresetBank(const std::filesystem::path& file);
     /// Reopen the windows that were open when the previous run ended, and keep the
     /// file up to date. Instrument windows return only with the same project.
     void restoreSession(const std::filesystem::path& file);
@@ -42,6 +46,11 @@ private:
     /// Store the edits as a new instrument and move the editor window to it.
     void saveAsNew(const std::string& from, const std::string& to);
     void mixer();
+    void presetBank();
+    void bankDialogs();
+    /// Change the bank and store it. Throws, and keeps the old bank, when that fails.
+    void changeBank(const std::function<void(Json&)>& edit);
+    void useSelectedPreset();
     void setVolume(int volume);
     void automation(Json& pattern);
     void keys();
@@ -77,6 +86,21 @@ private:
     /// Keep the selection valid after the project is replaced.
     void reselect();
 
+    /// The preset bank and the state of its window.
+    struct BankView {
+        enum class Ask { None, NewGroup, RenameGroup, RenamePreset, DeleteGroup, DeletePreset, LoadBank };
+        Json data = newPresetBank();
+        std::filesystem::path file;
+        std::string problem; ///< Why the file could not be read. The bank is then not edited.
+        bool open = false;
+        bool focus = false;
+        std::optional<std::size_t> group; ///< Empty shows all presets.
+        std::optional<std::pair<std::size_t, std::size_t>> preset; ///< Group and preset.
+        Ask ask = Ask::None;
+        std::string name, search, bankPath, presetPath, source, message;
+        Json loaded; ///< A bank that waits for confirmation.
+    };
+    BankView bank_;
     Json project_;
     std::vector<Json> undo_;
     std::vector<Json> redo_;

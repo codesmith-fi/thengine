@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
         if (!smoke) {
             if (const auto settings = thengine::ui::userSettingsDirectory("MiniDAW"); !settings.empty()) {
                 window.layoutFile = settings / "layout.ini";
+                editor.openPresetBank(settings / "presets.json");
                 editor.restoreSession(settings / "session.json");
             }
         }

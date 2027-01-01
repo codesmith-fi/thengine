@@ -456,9 +456,19 @@ void Editor::toolbar() {
     ImGui::SameLine();
     if (ImGui::Button("Mixer")) mixerOpen_ = !mixerOpen_;
     ImGui::SameLine();
+    if (ImGui::Button("Presets")) {
+        bank_.open = !bank_.open;
+        bank_.focus = bank_.open;
+    }
+    ImGui::SameLine();
     if (project_.dump() != saved_) ImGui::TextColored({1, .77f, .43f, 1}, "Unsaved");
 
-    if (ImGui::GetContentRegionAvail().x > 1320) ImGui::SameLine();
+    // The instrument controls follow on the same line when all of them fit there.
+    const auto& style = ImGui::GetStyle();
+    const float bar = 120 + ImGui::CalcTextSize("Edit instrument").x + ImGui::CalcTextSize("New Instrument").x +
+                      4 * style.FramePadding.x + 3 * style.ItemSpacing.x;
+    if (ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - style.WindowPadding.x - ImGui::GetItemRectMax().x > bar)
+        ImGui::SameLine();
     instrumentBar();
 
     if (openFilePanel_) {
@@ -678,6 +688,7 @@ void Editor::arrangement(float footer) {
                 }
                 ImGui::EndMenu();
             }
+            if (ImGui::MenuItem("Preset bank...")) bank_.open = bank_.focus = true;
             ImGui::EndPopup();
         }
     }
@@ -1036,7 +1047,7 @@ void Editor::automation(Json& pattern) {
 }
 
 Json Editor::session() const {
-    Json result = {{"formatVersion", 1}, {"mixer", mixerOpen_}, {"instruments", Json::array()},
+    Json result = {{"formatVersion", 1}, {"mixer", mixerOpen_}, {"presets", bank_.open}, {"instruments", Json::array()},
                    {"trackHeight", trackHeight_},
                    {"project", path_.empty() ? path_ : std::filesystem::absolute(path_).lexically_normal().string()}};
     for (const auto& entry : windows_) result["instruments"].push_back(entry.first);
@@ -1055,6 +1066,7 @@ void Editor::restoreSession(const std::filesystem::path& file) {
             return;
         }
         mixerOpen_ = previous.at("mixer").get<bool>();
+        bank_.open = previous.value("presets", false);
         trackHeight_ = std::clamp(previous.value("trackHeight", trackHeight_), kMinTrackHeight, 4000.0f);
         if (previous.at("project") == session().at("project"))
             for (const auto& id : previous.at("instruments"))
@@ -1128,6 +1140,7 @@ bool Editor::frame() {
         ImGui::TextWrapped("Playing the last version that works. %s", playback_.problem().c_str());
     ImGui::End();
     runAction([&] { mixer(); });
+    runAction([&] { presetBank(); });
     runAction([&] { inspector(); });
     if (playback_.live()) runAction([&] { playback_.sync(project_); });
     runAction([&] { syncNotes(); });
