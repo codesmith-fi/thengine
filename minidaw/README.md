@@ -20,6 +20,18 @@ export an Emberborn soundtrack. The file panel takes a path, and the export
 writes a sibling file with the `.soundtrack.json` suffix. Importing an Emberborn
 soundtrack suggests a `.minidaw.json` path for the editable project.
 
+## Export a song
+
+**File > Export Song** writes the arrangement to an audio file. Choose WAV
+(16-bit), OGG (Vorbis) or MP3, both with a high-quality variable bit rate, a name, a
+sample rate from 11.025 to 48 kHz and a folder. **Browse...** opens
+the system's folder picker. An existing file is replaced only after you confirm.
+
+The file plays the song once from the first beat to its end, whether **Loop** is on or off, with the
+current mute, solo and master volume. Last notes and echoes then ring out for up to
+30 seconds, so the file is not a seamless loop. Song and tail together can last five
+minutes. The level matches playback, and the whole song is turned down only if it would clip.
+
 Closing the window with unsaved changes asks for confirmation first.
 
 MiniDAW remembers the size and position of its main, mixer and instrument
@@ -149,12 +161,19 @@ including pattern automation, track delay, enabled portamento, hard sync, ring
 modulation, PWM, band-pass, resonance, modulation and per-oscillator filter bypass.
 Use the editable MiniDAW project or a preset to preserve those settings.
 
+## Encoder libraries
+
+CMake downloads libogg 1.3.6, libvorbis 1.3.7 (both BSD) and LAME 3.100 (LGPL) when
+MiniDAW is enabled. The engine and games do not use them. LAME is built as the
+shared library `minidaw_mp3lame`. When you distribute MiniDAW, ship that library and the texts in
+[licenses](licenses), and follow LAME's terms for offering its source.
+
 ## Verification
 
 Run the headless editor and project tests after building the corresponding targets:
 
 ```sh
-cmake --build build-minidaw --target thengine_minidaw minidaw_project_tests minidaw_recorder_tests minidaw_playback_tests minidaw_layout_tests
+cmake --build build-minidaw --target thengine_minidaw minidaw_project_tests minidaw_recorder_tests minidaw_playback_tests minidaw_export_tests minidaw_layout_tests
 ctest --test-dir build-minidaw -R minidaw --output-on-failure
 ```
 

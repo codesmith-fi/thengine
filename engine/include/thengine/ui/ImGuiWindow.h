@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 
 namespace thengine::ui {
@@ -28,6 +30,23 @@ struct ImGuiWindowOptions {
 /// Writable per-user directory for an application's settings, created when missing.
 /// Empty on failure.
 std::filesystem::path userSettingsDirectory(const std::string& application);
+
+/** The system's folder picker, for use in the frame callback of runImGuiWindow. The
+ * picker runs beside the application, so poll take() every frame after open().
+ */
+class FolderDialog {
+public:
+    /// Ignored while a picker is open. The picker may ignore `initial`.
+    void open(const std::filesystem::path& initial = {});
+    [[nodiscard]] bool pending() const;
+    /// The chosen folder, once. Empty while pending and after the user cancels.
+    /// Throws std::runtime_error once when the system cannot show a picker.
+    std::optional<std::filesystem::path> take();
+
+private:
+    struct State;
+    std::shared_ptr<State> state_;
+};
 
 /** Run an ImGui application on the calling thread. Available from thengine::imgui.
  * The frame callback runs between NewFrame and Render. Return false to exit.
