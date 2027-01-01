@@ -17,7 +17,7 @@ Start here if you are integrating the engine or working as a coding agent. All p
 - [Animation](Rendering3D.md)
 - [Physics, navigation and mathematics](Simulation.md)
 - [User interface](UI.md)
-- [Audio](AudioNetworking.md), including [synthesized music](AudioNetworking.md#synthesized-music) and [synthesis effects](AudioNetworking.md#synthesis-effects)
+- [Audio](AudioNetworking.md), including [music instruments](AudioNetworking.md#music-instruments), [offline rendering](AudioNetworking.md#offline-rendering), [real-time playback](AudioNetworking.md#real-time-playback) and [synthesis effects](AudioNetworking.md#synthesis-effects)
 - [Native networking](AudioNetworking.md)
 - [Assets and packing](../AssetPacking.md)
 

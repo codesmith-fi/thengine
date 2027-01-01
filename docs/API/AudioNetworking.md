@@ -47,70 +47,76 @@ On the web, audio may require a genuine user gesture to start.
 
 ## Synthesized music
 
-`thengine::audio::renderMusicLoop` ([MusicSequencer.h](../../engine/include/thengine/audio/MusicSequencer.h))
-renders a typed score to one cycle of interleaved stereo S16 PCM at 48 kHz.
-A score sets a tempo in beats per minute and a loop duration in beats.
-Tracks select an instrument, gain and pan. Each note specifies its onset and
-gate length in beats, MIDI pitch (69 is A4 at 440 Hz), and velocity from 0 to 1.
+`MusicSequence` in [MusicSequencer.h](../../engine/include/thengine/audio/MusicSequencer.h)
+describes a looping score. Tracks select a shared instrument by zero-based index
+and set their own gain (0 to 1) and pan (−1 to +1). Each note specifies its
+onset and gate length in quarter-note beats, MIDI pitch (69 is A4 at 440 Hz)
+and velocity from 0 to 1. See [meter and loop length](#meter-and-loop-length)
+for bar-based scores.
+
+| Use | API | Output |
+| --- | --- | --- |
+| Render at load time or export a loop | [`renderMusicLoop`](#offline-rendering) | One cycle of interleaved stereo S16 PCM at 48 kHz |
+| Preview a score in an editor callback | [`RealtimeMusic::render`](#real-time-playback) | Successive stereo float blocks at 48 kHz |
+| Play a score and mix tracks during gameplay | [`AudioManager::playRealtimeMusic`](#real-time-playback) | Sample-clock playback on the audio device with ramped track controls |
+
+Games and editors own their score formats and convert them to the typed C++
+API. The engine provides JSON helpers for the [pitch-step settings](#pitch-step-sequencer).
+
+### Music instruments
+
 Each instrument mixes up to eight partials under one amplitude DADSR. Each
 partial has a gain from 0 to 1 and a waveform selected from `Sine`,
 `Triangle`, `Saw`, `Pulse` and `Noise`. Pitched partials use a frequency
 ratio from 0.1 to 16 relative to the note. Pulse width is a duty cycle from
 0.01 to 0.99, with 0.5 giving a square wave. Noise is unpitched and
 deterministic. A partial specified as `{ratio, gain}` defaults to sine.
-Notes mix at sample positions, and tails wrap across the cycle boundary.
 
 Set `MusicLoopEffects::noiseSeed` to a 32-bit unsigned seed to derive
-deterministic noise streams from track, note and oscillator or partial indices. The seed also
-controls sample-and-hold noise vibrato. Use the same value in
+deterministic noise streams from track, note and oscillator or partial indices.
+The seed also controls sample-and-hold noise vibrato. Use the same value in
 `RealtimeMusicOptions::seed` to audition the same noise streams in real time.
 Omitting the offline seed preserves the original offline rendering. Noise
 sources ignore frequency ratio. Instrument editors can hide that control when
 `Noise` is selected, and present `lowPassHz` and `filterEnvelope` for shaping
 the brightness of percussion and other noise patches.
 
-An instrument can use a low-pass or high-pass filter, or both stages in
-series for a band-pass response. The high-pass cutoff sets the lower edge
-of the band and the low-pass cutoff sets the upper edge. Set a base cutoff
-for either stage and optionally its peak cutoff. The normalized envelope level interpolates from
-the base at level 0 to the peak at level 1. The peak may be below the base
-for a downward sweep. The optional `filterEnvelope` has its own envelope and
-uses the same note-on and note-off times as the amplitude envelope. If it
-is absent, the amplitude envelope also controls the filter. With neither
-peak cutoff set, the filter is static. Attack and release range from
-0.001 to 10 seconds, delay and decay from 0 to 10 seconds, and sustain
-from 0 to 1. Set the trailing `synth::Adsr::delay` field to hold the
-envelope at zero before its attack. The gate remains relative to note-on.
-A gate that closes before or at the end of the delay stays silent. The
-oscillator phases, pitch modulations and gate clock run during the delay.
+#### Amplitude and filter envelopes
+
+Set `synth::Adsr::delay` to hold the envelope at zero before its attack.
+The delay defaults to zero. Attack and release range from 0.001 to 10 seconds,
+delay and decay from 0 to 10 seconds, and sustain from 0 to 1. The gate is
+measured from note-on. If it closes during the delay, the envelope stays at
+zero. If it closes during attack or decay, release starts from the level at
+gate close. Oscillator phases, pitch modulations and the gate clock run
+during the delay.
+
+An instrument can process its voice through a high-pass or low-pass filter,
+or use both for a band-pass response. The optional `filterEnvelope` controls
+the cutoff sweep with the same note-on and gate as the amplitude envelope.
+If absent, the amplitude envelope controls the sweep. The envelope level
+interpolates from the base cutoff at zero to the corresponding peak cutoff at
+one. During a filter delay, the cutoff stays at its base. A peak cutoff below
+the base sweeps downward. A stage with a base cutoff and no peak stays fixed.
 
 ```cpp
 #include "thengine/audio/MusicSequencer.h"
 
 using namespace thengine::audio;
 
-MusicInstrument patch{
-    .envelope = {.attack = .02f, .decay = .3f, .sustain = .55f, .release = .18f},
-    .partials = {{1, .6f, MusicWaveform::Pulse, .3f}, {1, .08f, MusicWaveform::Noise}},
-    .filter = {.highPassHz = 160, .lowPassHz = 900,
-               .lowPassPeakHz = 4200, .highPassPeakHz = 320},
-    .filterEnvelope = synth::Adsr{.attack = .12f, .decay = .25f,
-                                  .sustain = .1f, .release = .15f}
-};
+MusicInstrument makeBrush() {
+    return {
+        .envelope = {.attack = .009f, .decay = .09f, .sustain = .05f,
+                     .release = .08f, .delay = .004f},
+        .partials = {{1.0f, .65f, MusicWaveform::Noise}},
+        .filter = {.highPassHz = 150, .lowPassHz = 950, .lowPassPeakHz = 3800},
+        .filterEnvelope = synth::Adsr{.attack = .017f, .decay = .09f,
+                                      .sustain = .12f, .release = .10f, .delay = .014f}
+    };
+}
 ```
 
-Render at content load. The caller owns the returned buffer until it moves
-the buffer into `AudioManager::playMusicLoop`. Invalid or oversized scores
-throw `std::invalid_argument`. The rendering limit is five minutes.
-`playMusicLoop` returns false for invalid PCM or an unavailable device.
-
-Music uses the same audio device as procedural sound effects. Its stream
-pulls successive samples on the audio thread, including across loop boundaries.
-There is no per-frame music refill. Continue calling `AudioManager::update`
-for device recovery. `setMusicVolume` and `getMusicVolume` use a 0–100
-range on a dedicated bus. Use `stopMusic` to release the loop.
-
-### Dual-oscillator patches
+#### Dual-oscillator patches
 
 Set `MusicInstrument::oscillators` to select A/B synthesis in place of its
 partial list. A and B each use a `MusicPartial` for waveform, ratio, gain
@@ -118,7 +124,8 @@ and pulse width, plus `detuneCents` from −100 to +100 for pitched waveforms.
 B is disabled by default. A uses the instrument's amplitude envelope. When
 enabled, B shares that envelope unless `bEnvelope` supplies its own. Both use
 the note's gate. The combined signal passes through the instrument's voice
-filter, whose cutoff uses the filter envelope or A's envelope as before.
+filter. A and B can use different envelope delays to stagger their audible
+onsets while sharing the same note-on and gate.
 
 Note velocity scales the whole note. `bVelocityAmount` also adjusts B's
 level relative to A, using `lerp(1, velocity, bVelocityAmount)`. A value
@@ -154,7 +161,7 @@ MusicInstrument makeDualPatch() {
 }
 ```
 
-### Portamento
+#### Portamento
 
 Set `patch.portamento = {.enabled = true, .seconds = .12f};` on either
 instrument type. A note glides in cents from the target pitch of the most
@@ -180,8 +187,8 @@ portamento still apply. Unpitched noise ignores pitch steps.
 The effect is disabled by default. With `loop` disabled, the last offset
 holds until the voice ends. Set `pingPong: true` together with `loop: true`
 to alternate directions without playing either endpoint twice. Three
-steps play as 0, 1, 2, 1, 0, 1, and a single-step patch stays on that step. With `keySync` enabled, each note starts at
-step zero. With it disabled, each voice starts from the shared sample
+steps play as 0, 1, 2, 1, 0, 1, and a single-step patch stays on that step.
+With `keySync` enabled, each note starts at step zero. With it disabled, each voice starts from the shared sample
 clock, including the fraction of the current step already elapsed.
 A non-looping free-running sequence therefore holds the final step for
 notes started after the sequence ends. Offline rendering uses the note's
@@ -229,6 +236,37 @@ value to derive the loop length from whole bars. With its default of zero,
 playback uses the authored `loopBeats` value. Note positions and lengths
 always use quarter-note beats.
 
+### Offline rendering
+
+`renderMusicLoop` renders a complete cycle from a typed score. It mixes
+overlapping notes at sample positions and wraps note releases and effect tails
+at the loop boundary. Set `MusicLoopEffects` to override filters by instrument
+index, add track delays, set a master reverb or choose the offline noise seed.
+
+```cpp
+#include "thengine/audio/AudioManager.h"
+
+using namespace thengine::audio;
+
+bool playPreparedLoop(AudioManager& audio, const MusicSequence& score, std::uint32_t seed) {
+    // Call at load time with an initialized AudioManager.
+    MusicLoopEffects effects;
+    effects.noiseSeed = seed;
+    return audio.playMusicLoop(renderMusicLoop(score, effects));
+}
+```
+
+The returned buffer owns its samples. `AudioManager::playMusicLoop` takes
+ownership on playback and returns false for invalid PCM or an unavailable
+device. Score validation throws `std::invalid_argument` for invalid input or
+scores that exceed the rendering budget. Tempo ranges from 20 to 300 BPM, loop
+length from 0.05 seconds to five minutes, and note count up to 4096. Up to 32
+instruments and 32 tracks are available for offline rendering.
+
+Both `AudioManager` playback modes use the dedicated music volume from 0 to
+100. Call `update` for device recovery. The device clock drives playback
+between updates. Call `stopMusic` to release the music.
+
 ### Real-time playback
 
 Use [RealtimeMusic.h](../../engine/include/thengine/audio/RealtimeMusic.h)
@@ -240,10 +278,9 @@ commands use fixed storage and lock-free atomics. Repeating events use the
 same seeded per-track and per-note noise streams. When generating score
 or arpeggio data in game code, `deriveMusicSeed(gameSeed, trackId, stepId)`
 provides repeatable per-step seeds that are independent of generation order.
-Voices, filter tails,
-reverb and the free-running pitch clock continue across loop boundaries.
-Portamento uses the same overlap and envelope retrigger rules as offline
-rendering.
+Voices, filter tails, reverb and the free-running pitch clock continue across
+loop boundaries. Portamento uses the same overlap and envelope retrigger rules
+as offline rendering.
 
 For device playback, `AudioManager::playRealtimeMusic` takes the score by
 value and runs the transport in SDL's audio callback. The device path
@@ -255,10 +292,22 @@ postmix callback is unavailable. Use `stopMusic` for either mode. Device
 playback was verified with SDL's native dummy driver.
 
 ```cpp
-// Track 0 is exploration, track 1 is combat. Start track 1 at gain 0.
-audio.playRealtimeMusic(score, {.trackCapacity = 4, .seed = levelSeed});
-// Fade exploration out and combat in over 250 ms.
-audio.crossfadeRealtimeMusic(0, 1, 0.8f, 12000);
+#include "thengine/audio/AudioManager.h"
+
+#include <utility>
+
+using namespace thengine::audio;
+
+bool startExploration(AudioManager& audio, MusicSequence score, std::uint32_t seed) {
+    // With an initialized AudioManager, start an exploration and combat score.
+    score.tracks.at(1).gain = 0.0f; // Combat track, initially silent.
+    return audio.playRealtimeMusic(std::move(score), {.seed = seed});
+}
+
+bool fadeToCombat(AudioManager& audio) {
+    // Queue a 250 ms fade after the exploration score has started.
+    return audio.crossfadeRealtimeMusic(0, 1, .8f, 12000);
+}
 ```
 
 One score can address 16 instrument slots and 4 mixer tracks by default.
@@ -266,7 +315,10 @@ Set `trackCapacity` up to 32 at setup. `setRealtimeMusicTrackMix` changes
 track gain, pan or mute, with a timed ramp from the current stereo gains.
 `crossfadeRealtimeMusic` queues both track changes together and keeps
 each track's pan. Both controls return false for invalid values or when the
-64-command queue is full. Commands take effect at the next render block.
+64-command queue is full. Ramps use frames at 48 kHz. Set a ramp length of
+zero for an immediate mix change at the next render block. The direct
+`RealtimeMusic` transport exposes the same controls through `setTrackMix`
+and `crossfade`.
 
 Playback allows up to 16 concurrent notes and 32 sources, including
 additive partials. Set lower limits for constrained devices. A new
@@ -299,10 +351,10 @@ nothing. `reset` clears the effect history while retaining its buffers.
 
 The optional `MusicLoopEffects` argument to `renderMusicLoop` overrides
 filter settings by instrument index and adds delays by track index, then runs
-the master reverb. Unlisted instruments use their own filter settings.
-Games and authoring tools can populate the settings from their own data
-formats. Invalid values throw `std::invalid_argument`. Device-independent tests cover the filter response,
-echo spacing, reverb decay, and repeat-boundary behavior.
+the master reverb. Unlisted instruments use their own filter settings. Real-time score playback
+uses the instrument filters and the master reverb from `RealtimeMusicOptions`.
+Invalid values throw `std::invalid_argument`. Device-independent tests cover
+filter response, echo spacing, reverb decay and loop boundaries.
 
 ## Native UDP (namespace thengine::net)
 
