@@ -16,7 +16,7 @@ namespace {
 void slider(Json& object, const char* field, const char* label, float fallback, float low, float high,
             const Changed& changed, const char* format = "%.3f") {
     float value = object.value(field, fallback);
-    if (ImGui::SliderFloat(label, &value, low, high, format, ImGuiSliderFlags_AlwaysClamp)) {
+    if (sliderFloat(label, &value, low, high, format)) {
         changed();
         object[field] = value;
     }
@@ -229,7 +229,7 @@ void pitchSteps(Json& patch, const Changed& changed) {
         int offset = offsets.at(n).get<int>();
         if (n % 6) ImGui::SameLine();
         ImGui::SetNextItemWidth(40);
-        if (ImGui::DragInt("##Semitones", &offset, .15f, -48, 48)) {
+        if (dragInt("##Semitones", &offset, .15f, -48, 48)) {
             changed();
             offsets.at(n) = std::clamp(offset, -48, 48);
         }
@@ -463,7 +463,7 @@ void Editor::inspector() {
             if (ImGui::IsItemActivated()) audition(60, id);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(115);
-            ImGui::SliderFloat("Velocity", &previewVelocity_, .01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            sliderFloat("Velocity", &previewVelocity_, .01f, 1.f, "%.2f");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(260);
             ImGui::InputTextWithHint("##preset", "Preset file path", &window.presetPath);

@@ -1,10 +1,15 @@
 #include "InstrumentControls.h"
 #include "imgui.h"
+#include "imgui_internal.h"
+#include "misc/cpp/imgui_stdlib.h"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace minidaw {
@@ -34,13 +39,116 @@ constexpr Stage stages[] = {{"delay", "Delay", 0, 10},
                             {"sustain", "Sustain", 0, 1},
                             {"release", "Release", .001f, 10}};
 
+/// The one text field that can be open at a time.
+struct Entry {
+    ImGuiID id = 0;
+    std::string text, initial;
+    int opened = 0, seen = 0;
+    bool focus = false;
+};
+Entry entry;
+
+/// True while the control of this id is a text field. Opens the field when the control's area is
+/// clicked for typing.
+bool typing(ImGuiID id, ImVec2 size, bool doubleClick, const char* format, double value) {
+    const int frame = ImGui::GetFrameCount();
+    // A field whose control was not drawn on the last frame is gone, e.g. with its window.
+    if (entry.id != 0 && (frame < entry.seen || frame > entry.seen + 1)) entry.id = 0;
+    if (entry.id == id) return true;
+    const auto p = ImGui::GetCursorScreenPos();
+    const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
+        (ImGui::GetIO().KeyCtrl && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) ||
+        (doubleClick && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
+    if (!click || (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) || !ImGui::IsWindowHovered() ||
+        !ImGui::IsMouseHoveringRect(p, {p.x + size.x, p.y + size.y}))
+        return false;
+    char text[32];
+    std::snprintf(text, sizeof text, format, value);
+    entry = {id, text, text, frame, frame, true};
+    return true;
+}
+
+/// Draws the open field. Returns the number once the user has entered one.
+std::optional<double> field(const char* label, double low, double high) {
+    entry.seen = ImGui::GetFrameCount();
+    // The opening click may move the window, as on a knob's dial, so wait until the button is up.
+    const bool waiting = entry.focus && ImGui::IsAnyMouseDown();
+    if (entry.focus && !waiting) {
+        ImGui::SetKeyboardFocusHere();
+        entry.focus = false;
+        entry.opened = entry.seen;
+    }
+    ImGui::InputText(label, &entry.text, ImGuiInputTextFlags_AutoSelectAll);
+    if (ImGui::IsItemActive()) ImGui::SetTooltip("%g to %g", low, high);
+    // A field that never got the keyboard closes too.
+    if (!ImGui::IsItemDeactivated() && (waiting || ImGui::IsItemActive() || entry.seen < entry.opened + 3)) return {};
+    entry.id = 0;
+    // Escape restores the initial text. The stored value may be more precise than it, so keep that.
+    if (entry.text == entry.initial) return {};
+    auto text = entry.text;
+    std::replace(text.begin(), text.end(), ',', '.');
+    text.erase(0, text.find_first_not_of(" +"));
+    text.erase(text.find_last_not_of(' ') + 1);
+    double number = 0;
+    const auto* end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, number);
+    if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(number)) return {};
+    return std::clamp(number, low, high);
+}
+
+ImVec2 frameSize() { return {ImGui::CalcItemWidth(), ImGui::GetFrameHeight()}; }
+
+/// The part of a value format that is the number, e.g. "%.2f" of "%.2f s".
+std::string numberFormat(std::string_view format) {
+    return std::string(format.substr(0, format.find_first_of("fd") + 1));
+}
+
+template <class Control>
+bool floatControl(const char* label, float* value, float low, float high, const char* format, bool doubleClick,
+                  Control control) {
+    if (!typing(ImGui::GetID(label), frameSize(), doubleClick, numberFormat(format).c_str(), *value))
+        return control();
+    const auto number = field(label, low, high);
+    if (!number || static_cast<float>(*number) == *value) return false;
+    *value = static_cast<float>(*number);
+    return true;
+}
+
+template <class Control>
+bool intControl(const char* label, int* value, int low, int high, bool doubleClick, Control control) {
+    if (!typing(ImGui::GetID(label), frameSize(), doubleClick, "%.0f", *value)) return control();
+    const auto number = field(label, low, high);
+    if (!number || std::lround(*number) == *value) return false;
+    *value = static_cast<int>(std::lround(*number));
+    return true;
+}
+
+// ImGui's own text input stores every keystroke, so it stays off.
+constexpr ImGuiSliderFlags controlFlags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput;
+
 void knob(Json& env, Stage stage, const Changed& changed) {
     const auto [field, name, lo, hi] = stage;
     float value = env.value(field, 0.f);
     const auto p = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton(field, {68, 89});
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag vertically. Shift for fine adjustment.");
-    if (ImGui::IsItemActive()) {
+    const char* format = hi == 1 ? "%.3f" : "%.3f s";
+    const auto id = ImGui::GetID(field);
+    const bool typed = typing(id, {68, 89}, true, "%.3f", value);
+    if (typed) {
+        ImGui::SetCursorScreenPos({p.x, p.y + 68});
+        ImGui::SetNextItemWidth(68);
+        const auto number = minidaw::field((std::string("##") + field).c_str(), lo, hi);
+        if (number && static_cast<float>(*number) != value) {
+            changed();
+            env[field] = value = static_cast<float>(*number);
+        }
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy({68, 89});
+    } else {
+        ImGui::InvisibleButton(field, {68, 89});
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Drag vertically. Shift for fine adjustment.\nRight-click to type a value.");
+    }
+    if (!typed && ImGui::IsItemActive()) {
         const auto& io = ImGui::GetIO();
         const float delta = -io.MouseDelta.y * (io.KeyShift ? .0005f : .005f);
         const float next = std::clamp(value + delta * (hi == 1 ? 1 : std::max(.2f, value * 5)), lo, hi);
@@ -60,11 +168,31 @@ void knob(Json& env, Stage stage, const Changed& changed) {
     d->PathStroke(mint, 0, 3);
     d->AddLine(center, {center.x + 18 * std::cos(angle), center.y + 18 * std::sin(angle)}, mint, 2);
     char text[24];
-    std::snprintf(text, sizeof text, hi == 1 ? "%.3f" : "%.3f s", value);
+    std::snprintf(text, sizeof text, format, value);
     d->AddText({center.x - ImGui::CalcTextSize(name).x / 2, p.y}, IM_COL32_WHITE, name);
-    d->AddText({center.x - ImGui::CalcTextSize(text).x / 2, p.y + 72}, mint, text);
+    if (!typed) d->AddText({center.x - ImGui::CalcTextSize(text).x / 2, p.y + 72}, mint, text);
 }
 } // namespace
+
+bool sliderFloat(const char* label, float* value, float low, float high, const char* format) {
+    return floatControl(label, value, low, high, format, false,
+                        [&] { return ImGui::SliderFloat(label, value, low, high, format, controlFlags); });
+}
+
+bool sliderInt(const char* label, int* value, int low, int high, const char* format) {
+    return intControl(label, value, low, high, false,
+                      [&] { return ImGui::SliderInt(label, value, low, high, format, controlFlags); });
+}
+
+bool dragFloat(const char* label, float* value, float speed, float low, float high, const char* format) {
+    return floatControl(label, value, low, high, format, true,
+                        [&] { return ImGui::DragFloat(label, value, speed, low, high, format, controlFlags); });
+}
+
+bool dragInt(const char* label, int* value, float speed, int low, int high) {
+    return intControl(label, value, low, high, true,
+                      [&] { return ImGui::DragInt(label, value, speed, low, high, "%d", controlFlags); });
+}
 
 std::array<float, 5> envelopeX(const Json& env, float segment) {
     // Each time stage has its own square-root scale to keep short attacks editable.

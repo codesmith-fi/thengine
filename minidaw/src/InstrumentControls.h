@@ -14,6 +14,14 @@ std::array<float, 5> envelopeX(const Json& env, float segment);
 void filterGraph(const Json& filter);
 void waveCards(Json& source, const Changed& changed);
 
+/// ImGui's sliders and drag fields, with typing: right-click or Ctrl+click turns the control into a
+/// text field, as does double-click on a drag field. Enter or leaving the field stores the number,
+/// limited to [low, high]. Escape, or text that is not a number, keeps the old value.
+bool sliderFloat(const char* label, float* value, float low, float high, const char* format = "%.3f");
+bool sliderInt(const char* label, int* value, int low, int high, const char* format = "%d");
+bool dragFloat(const char* label, float* value, float speed, float low, float high, const char* format = "%.3f");
+bool dragInt(const char* label, int* value, float speed, int low, int high);
+
 /// Current font size relative to the base size. The controls below grow with it.
 float uiScale();
 /// Packed ImGui color that identifies a track in the arrangement and the mixer.
