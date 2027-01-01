@@ -50,6 +50,33 @@ int main() {
     CHECK(messages[1].type == MidiMessage::Type::NoteOff);
     CHECK(messages[2].type == MidiMessage::Type::Controller && messages[2].number == 1 && messages[2].value == 64);
 
+    const auto wait = [&] { // The input looks for changes while it is polled.
+        for (int i = 0; i < 60; ++i) {
+            std::this_thread::sleep_for(10ms);
+            input.poll(messages);
+        }
+    };
+    // A device's first port is the default, whatever the ports are called. A
+    // Launchkey's keys are on "MIDI", which sorts after its "InControl" port.
+    {
+        controller.reset();
+        wait();
+        RtMidiOut keys(RtMidi::UNSPECIFIED, "Aaa Keys");
+        keys.openVirtualPort("MIDI");
+        RtMidiOut surface(RtMidi::UNSPECIFIED, "Aaa Keys");
+        surface.openVirtualPort("InControl");
+        MidiInput fresh;
+        std::vector<std::string> ours;
+        for (const auto& device : fresh.devices())
+            if (device.starts_with("Aaa Keys")) ours.push_back(device);
+        CHECK(ours.size() == 2 && ours[0] == "Aaa Keys:MIDI" && ours[1] == "Aaa Keys:InControl");
+    }
+    controller = std::make_unique<RtMidiOut>(RtMidi::UNSPECIFIED, "Test Keys");
+    controller->openVirtualPort("Port");
+    wait(); // Plugged in again, the same name works.
+    send({0x90, 62, 90});
+    CHECK(receive(1));
+
     // Unplugging releases what still sounds, and the device leaves the list.
     controller.reset();
     CHECK(receive(2));
