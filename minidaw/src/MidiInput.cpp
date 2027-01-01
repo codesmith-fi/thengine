@@ -37,6 +37,8 @@ std::map<std::string, unsigned> listed(RtMidiIn& input) {
 
 struct MidiInput::Port {
     std::string name;
+    std::string address; ///< The system's name, which also tells a reconnection apart.
+    unsigned number = 0; ///< Position in the system's list.
     std::unique_ptr<RtMidiIn> input;
     std::bitset<16 * 128> sounding;
 };
@@ -47,10 +49,12 @@ MidiInput::~MidiInput() = default;
 void MidiInput::scan() {
     scanned_ = std::chrono::steady_clock::now();
     try {
-        RtMidiIn probe(RtMidi::UNSPECIFIED, kClient);
+        if (!probe_) probe_ = std::make_unique<RtMidiIn>(RtMidi::UNSPECIFIED, kClient);
+        auto& probe = *probe_;
         const auto found = listed(probe);
         std::erase_if(ports_, [&](const std::unique_ptr<Port>& port) {
-            if (found.contains(port->name)) return false;
+            const auto same = found.find(port->name);
+            if (same != found.end() && probe.getPortName(same->second) == port->address) return false;
             for (int key = 0; key < 16 * 128; ++key)
                 if (port->sounding[static_cast<std::size_t>(key)])
                     unplugged_.push_back({MidiMessage::Type::NoteOff, key / 128, key % 128, 0, port->name});
@@ -61,10 +65,14 @@ void MidiInput::scan() {
             if (std::ranges::any_of(ports_, [&](const auto& port) { return port->name == name; })) continue;
             auto port = std::make_unique<Port>();
             port->name = name;
+            port->address = probe.getPortName(number);
             port->input = std::make_unique<RtMidiIn>(RtMidi::UNSPECIFIED, kClient, 1024);
             port->input->openPort(number, "input");
             if (port->input->isPortOpen()) ports_.push_back(std::move(port));
         }
+        // Keep the system's order, where a device's first port comes first.
+        for (const auto& port : ports_) port->number = found.at(port->name);
+        std::ranges::sort(ports_, {}, [](const auto& port) { return port->number; });
         problem_.clear();
     } catch (const RtMidiError& error) {
         problem_ = error.getMessage();
@@ -72,7 +80,7 @@ void MidiInput::scan() {
 }
 
 void MidiInput::poll(std::vector<MidiMessage>& messages) {
-    if (std::chrono::steady_clock::now() - scanned_ >= std::chrono::seconds(1)) scan();
+    if (std::chrono::steady_clock::now() - scanned_ >= std::chrono::milliseconds(250)) scan();
     messages.insert(messages.end(), unplugged_.begin(), unplugged_.end());
     unplugged_.clear();
     std::vector<unsigned char> bytes;
@@ -97,7 +105,6 @@ void MidiInput::poll(std::vector<MidiMessage>& messages) {
 std::vector<std::string> MidiInput::devices() const {
     std::vector<std::string> names;
     for (const auto& port : ports_) names.push_back(port->name);
-    std::ranges::sort(names);
     return names;
 }
 

@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+class RtMidiIn;
+
 namespace minidaw {
 
 /** Reads every connected MIDI controller. RtMidi receives on threads of its own,
@@ -20,11 +22,12 @@ public:
     MidiInput& operator=(const MidiInput&) = delete;
 
     /** Append the messages that arrived. Looks for plugged and unplugged devices
-     * once a second. Unplugging sends note-offs for the sounding notes and lifts
+     * four times a second. Unplugging sends note-offs for the sounding notes and lifts
      * the pedal.
      */
     void poll(std::vector<MidiMessage>& messages);
-    /// Names of the connected devices, which stay the same when a device is plugged in again.
+    /// Names of the connected devices in the system's order. A name stays the same
+    /// when its device is plugged in again.
     [[nodiscard]] std::vector<std::string> devices() const;
     /// The device to use until the user selects one, or empty when there is none.
     [[nodiscard]] std::string preferred() const;
@@ -34,6 +37,7 @@ public:
 private:
     struct Port;
     void scan();
+    std::unique_ptr<RtMidiIn> probe_; ///< Lists the devices without opening one.
     std::vector<std::unique_ptr<Port>> ports_;
     std::vector<MidiMessage> unplugged_;
     std::chrono::steady_clock::time_point scanned_{};
