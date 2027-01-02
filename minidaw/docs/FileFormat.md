@@ -54,6 +54,7 @@ indentation and replaces the old file only after the new one is complete.
 | `timeSignature` | no | `numerator` 1 to 32 and `denominator` 2, 4, 8 or 16. Default 4/4 |
 | `volume` | yes | Master volume, integer 0 to 100 |
 | `loop` | no | Boolean. Default `true`. `false` plays the song once |
+| `loopStartBeat` | no | 0 to 1500, default 0. Where a looping song returns to |
 | `reverb` | no | Master reverb, see below |
 | `noiseSeed` | no | Unsigned 32-bit integer for repeatable noise |
 | `instruments` | yes | Object of 1 to 32 instruments, keyed by name |
@@ -61,6 +62,11 @@ indentation and replaces the old file only after the new one is complete.
 | `tracks` | yes | Array of up to 32 tracks |
 
 The song must last from 0.05 seconds to five minutes.
+
+With `loopStartBeat`, the part before it is an intro that plays once. The
+repeated part must be at least 50 ms. When the song is too short for that, the
+value is kept and the song loops from the start. Songs that play once and the
+audio export ignore it.
 
 `reverb` has `size` (0.5 to 2, default 1), `decaySeconds` (0.2 to 8, default 2),
 `dampingHz` (20 to 20000, default 4200) and `wet` (0 to 1, default 0).
@@ -75,10 +81,28 @@ The song must last from 0.05 seconds to five minutes.
 | `clips` | yes | Up to 4096 placements, each `{"pattern": ID, "beat": start}` |
 | `name` | no | Label shown in the editor |
 | `mute`, `solo` | no | Booleans. Default `false` |
-| `delay` | no | `seconds` (0.005 to 2, default 0.35), `feedback` (0 to 0.8, default 0.25), `wet` (0 to 1, default 0) |
+| `delay` | no | `seconds` (0.005 to 2, default 0.35), `beats` (0 to 1500, default 0), `feedback` (0 to 0.8, default 0.25), `wet` (0 to 1, default 0) |
+| `ducking` | no | Sidechain pumping, see below |
 | `midiInput` | no | Name of the MIDI controller that always plays this track |
 
 A clip must fit inside the song. Clips that share a pattern ID are linked.
+
+A delay with `beats` above 0 follows the tempo and does not use `seconds`. The
+resulting time is limited to 0.005 to 2 seconds. This is `delayBeats` in the
+engine.
+
+Each note of the `ducking` source turns this track down and lets it recover.
+Muted source tracks still do that.
+
+| Field | Value |
+| --- | --- |
+| `source` | Required: index of a track in `tracks`, starting from 0 |
+| `depth` | Gain removed at full velocity, 0 to 1, default 0.6 |
+| `attack` | Fall time, 0.001 to 0.5 seconds, default 0.005 |
+| `release` | Recovery time, 0.01 to 2 seconds, default 0.2 |
+
+MiniDAW updates `source` when tracks are removed, and removes the `ducking` of
+a track whose source is removed.
 
 ### Patterns and notes
 
@@ -146,11 +170,11 @@ A partial is either `[ratio, gain]`, which is a sine wave, or an object:
 | --- | --- |
 | `waveform` | Required: `sine`, `triangle`, `saw`, `pulse` or `noise` |
 | `ratio` | Frequency relative to the note, 0.1 to 16, default 1 |
-| `gain` | 0 to 1, default 0 (silent) |
+| `gain` | 0 to 1, or 0 to 4 for `noise`, default 0 (silent) |
 | `pulseWidth` | 0.01 to 0.99, default 0.5 |
 
-MiniDAW rejects a gain above 1 for every waveform, also for noise, although the
-engine allows up to 4 for noise.
+Noise may be louder because a filter and a short envelope leave it quiet. The
+gain in the `[ratio, gain]` form is 0 to 1.
 
 ### Oscillators
 
@@ -215,7 +239,7 @@ suggests a `.minidaw.json` name.
 length), `volume`, `instruments`, `tracks`, and `reverb` and `noiseSeed` if the
 project has them. `"loop": false` is written only for a song that plays once. A
 game must support the field to load such a song, and can render it with
-`renderMusicOnce`.
+`renderMusicOnce`. `loopStartBeat`, `ducking` and `delay` are never written.
 
 - Each track's clips become one `notes` array in clip order, with onsets
   counted from the start of the song.
@@ -226,7 +250,9 @@ game must support the field to load such a song, and can render it with
   `filterEnvelope` and `pitchSequencer` are written.
 
 Export fails if the song has no notes or uses something the format cannot hold:
-track delay with `wet` above 0, automation in a placed pattern, enabled
+track delay with `wet` above 0, ducking with `depth` above 0 on a track with
+notes, a loop start in a looping song, noise with a gain above 1 in any
+instrument, automation in a placed pattern, enabled
 portamento, band-pass, resonance, key tracking, velocity or LFO filter
 modulation, hard sync or ring modulation with oscillator B, pulse-width
 modulation, or a filtered instrument with an oscillator that bypasses the filter.
