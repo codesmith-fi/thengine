@@ -95,6 +95,18 @@ private:
     /// Apply instrument edits to the held preview notes.
     void syncNotes();
     void exitConfirmation();
+    /// What a right-click menu of a list has asked for. Handled after the panels are
+    /// drawn, with a window for the questions.
+    struct Request {
+        enum class Kind { None, DuplicateTrack, RenameTrack, DeleteTrack };
+        Kind kind = Kind::None;
+        std::size_t track = 0;
+        std::string name{};    ///< Text of the name field.
+        std::string problem{}; ///< Why the name was refused.
+        bool opening = true;
+    };
+    void listRequests();
+    void deleteTrack(std::size_t track);
     [[nodiscard]] Json session() const;
     void saveSession();
     void selectClip(std::size_t track, int clip);
@@ -175,6 +187,7 @@ private:
     std::optional<Json> patternClipboard_;
     std::optional<Json> trackClipboard_;
     float placementBeat_ = 0.0f;
+    Request request_;
     std::size_t track_ = 0;
     int clip_ = 0;
     int note_ = -1;

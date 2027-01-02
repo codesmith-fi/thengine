@@ -95,6 +95,14 @@ void removeTrack(Json& project, std::size_t track);
 /// Update one track object after the track at `removed` is gone. Ducking from it is dropped.
 void forgetTrack(Json& track, std::size_t removed);
 std::size_t pasteTrack(Json& project, const Json& clipboard);
+/// The name the editor shows for a track: its own, or else its instrument.
+[[nodiscard]] std::string trackName(const Json& track);
+/// Append an independent copy of a track, named "<name> - copy" and numbered when
+/// that is taken. Returns its index. Throws, without changes, when there is no room.
+std::size_t duplicateTrack(Json& project, std::size_t track);
+/// Name a track, without the spaces around the name. Throws, without changes, when
+/// nothing is left or it is longer than 64 bytes.
+void renameTrack(Json& project, std::size_t track, const std::string& name);
 std::size_t placePattern(Json& project, std::size_t track, const std::string& id, double beat);
 std::size_t pastePattern(Json& project, std::size_t track, const Json& pattern, double beat);
 std::string makeUnique(Json& project, std::size_t track, std::size_t clip);

@@ -83,6 +83,10 @@ them to restore the default layout. Under Wayland the desktop places the main wi
 - **New Instrument** creates a patch and opens its editor without changing
   any track. **Track > New** adds and selects a track. Right-click a track name
   and choose **Instrument** to change what it plays, or use the instrument list.
+- The same right-click menu has **Duplicate**, which adds an independent copy
+  of the track named after it (`Bass - copy`), **Rename**, and **Delete**, which
+  asks first. Deleting a track keeps its patterns in the pattern list. **Undo**
+  reverts all three.
 - A new instrument stays selected in the instrument list, so **Edit instrument**
   reopens it until you select a track or clip. Right-click a name in the list to
   edit that instrument without changing any track. Type in the editor's **Name**

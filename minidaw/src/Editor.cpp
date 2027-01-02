@@ -94,6 +94,28 @@ double barBeats(const Json& project) {
 
 // A group of toolbar controls follows the previous one behind a divider, and starts a new line
 // when its width, measured on the last frame, does not fit.
+// A window in the middle of the main one, opened when the question is first asked.
+bool beginQuestion(const char* title, bool& opening) {
+    if (opening) ImGui::OpenPopup(title);
+    opening = false;
+    const auto* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowViewport(view->ID);
+    ImGui::SetNextWindowPos(view->GetCenter(), ImGuiCond_Appearing, {.5f, .5f});
+    return ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+}
+
+// The name field of a rename window. True when the user accepts the name.
+bool nameField(std::string& name, bool& cancel) {
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(260);
+    bool accept = ImGui::InputText("Name", &name,
+                                   ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    accept = ImGui::Button("OK") || accept;
+    ImGui::SameLine();
+    cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    return accept;
+}
+
 void beginGroup(const char* id, bool first = false) {
     if (!first) {
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
@@ -404,7 +426,7 @@ void Editor::syncNotes() {
 
 void Editor::keys() {
     const auto& io = ImGui::GetIO();
-    if (io.WantTextInput || export_.shown()) return;
+    if (io.WantTextInput || export_.shown() || request_.kind != Request::Kind::None) return;
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) io.KeyShift ? redo() : undo();
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) redo();
     const auto instrument = playedInstrument(previewInstrument_);
@@ -825,7 +847,7 @@ void Editor::arrangement(float footer) {
                                 take(t) || countingTrack_ == t
                                     ? IM_COL32(150, 45, 55, 255)
                                     : t == track_ ? IM_COL32(49, 65, 87, 255) : IM_COL32(34, 45, 61, 255), 3);
-            const auto labelText = track.value("name", track.at("instrument").get<std::string>());
+            const auto labelText = trackName(track);
             draw->AddText({origin.x + 7, y + 7}, IM_COL32_WHITE, labelText.c_str());
             const auto& clips = track.at("clips");
             for (int c = static_cast<int>(clips.size()) - 1; c >= 0; --c) {
@@ -883,6 +905,14 @@ void Editor::arrangement(float footer) {
             draw->AddLine({x, start.y}, {x, start.y + height}, kHead, 2);
         }
         if (ImGui::BeginPopup("Track menu")) {
+            if (track_ < tracks.size()) {
+                using Kind = Request::Kind;
+                if (ImGui::MenuItem("Duplicate")) request_ = {Kind::DuplicateTrack, track_};
+                if (ImGui::MenuItem("Rename..."))
+                    request_ = {Kind::RenameTrack, track_, trackName(tracks.at(track_))};
+                if (ImGui::MenuItem("Delete...")) request_ = {Kind::DeleteTrack, track_};
+                ImGui::Separator();
+            }
             if (track_ < tracks.size() && ImGui::BeginMenu("Instrument")) {
                 const auto current = tracks.at(track_).at("instrument").get<std::string>();
                 for (const auto& entry : project_.at("instruments").items()) {
@@ -974,6 +1004,68 @@ void Editor::arrangement(float footer) {
     }
     ImGui::GetStateStorage()->SetFloat(controlsId, ImGui::GetCursorPosY() - controlsTop);
     splitter(visible, largest);
+}
+
+void Editor::deleteTrack(std::size_t track) {
+    stopRecording();
+    record();
+    removeTrack(project_, track);
+    if (trackClipboard_) forgetTrack(trackClipboard_->at("track"), track);
+    selectClip(track, 0);
+}
+
+void Editor::listRequests() {
+    using Kind = Request::Kind;
+    if (request_.kind == Kind::None) return;
+    if (request_.track >= project_.at("tracks").size()) {
+        request_ = {};
+        return;
+    }
+    if (request_.kind == Kind::DuplicateTrack) {
+        const auto source = request_.track;
+        request_ = {};
+        auto next = project_;
+        const auto copy = duplicateTrack(next, source);
+        record();
+        project_ = std::move(next);
+        selectClip(copy, 0);
+        return;
+    }
+    const auto name = trackName(project_.at("tracks").at(request_.track));
+    const bool renaming = request_.kind == Kind::RenameTrack;
+    if (!beginQuestion(renaming ? "Rename track" : "Delete track", request_.opening)) {
+        request_ = {};
+        return;
+    }
+    bool done = false;
+    if (renaming) {
+        bool cancel = false;
+        if (nameField(request_.name, cancel)) {
+            try {
+                auto next = project_;
+                renameTrack(next, request_.track, request_.name);
+                if (trackName(next.at("tracks").at(request_.track)) != name) {
+                    record();
+                    project_ = std::move(next);
+                }
+                done = true;
+            } catch (const std::invalid_argument& e) { request_.problem = e.what(); }
+        }
+        done = done || cancel;
+        // A refused name keeps the window open with the reason.
+        if (!request_.problem.empty()) ImGui::TextUnformatted(request_.problem.c_str());
+    } else {
+        ImGui::Text("Delete the track %s?", name.c_str());
+        const bool accept = ImGui::Button("Delete");
+        ImGui::SameLine();
+        done = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape) || accept;
+        if (accept) deleteTrack(request_.track);
+    }
+    if (done) {
+        ImGui::CloseCurrentPopup();
+        request_ = {};
+    }
+    ImGui::EndPopup();
 }
 
 void Editor::splitter(float visible, float largest) {
@@ -1372,6 +1464,7 @@ bool Editor::frame() {
         if (ImGui::BeginChild("Pattern view", {0, -footer})) pianoRoll();
         ImGui::EndChild();
     });
+    runAction([&] { listRequests(); });
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
     if (!playback_.problem().empty())
         ImGui::TextWrapped("Playing the last version that works. %s", playback_.problem().c_str());

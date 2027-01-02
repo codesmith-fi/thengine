@@ -90,6 +90,31 @@ void liveInstrumentControls() {
         check(additive, edit);
 }
 
+void trackListEdits() {
+    auto project = newProject();
+    const auto original = project.at("tracks").at(0);
+    renameTrack(project, 0, "  Bass  ");
+    CHECK(trackName(project.at("tracks").at(0)) == "Bass");
+    const auto before = project;
+    for (const auto& bad : {std::string("   "), std::string(65, 'a')}) {
+        try {
+            renameTrack(project, 0, bad);
+            CHECK(false);
+        } catch (const std::invalid_argument&) {
+        }
+        CHECK(project == before);
+    }
+    const auto first = duplicateTrack(project, 0);
+    const auto second = duplicateTrack(project, 0);
+    CHECK(first == 1 && second == 2);
+    CHECK(trackName(project.at("tracks").at(1)) == "Bass - copy");
+    CHECK(trackName(project.at("tracks").at(2)) == "Bass - copy 2");
+    // The copy has patterns and a sound of its own.
+    CHECK(project.at("tracks").at(1).at("instrument") != original.at("instrument"));
+    CHECK(project.at("tracks").at(1).at("clips").at(0).at("pattern") != original.at("clips").at(0).at("pattern"));
+    (void)compileScore(project);
+}
+
 void mixerFollowsTracks() {
     auto project = newProject();
     addTrack(project);
@@ -397,6 +422,7 @@ int main(int argc, char** argv) {
         CHECK(project.at("tracks").at(0).at("instrument") == "lead");
         (void)compileScore(project);
     }
+    trackListEdits();
     mixerFollowsTracks();
     loopSetting();
     arrangementChanges();

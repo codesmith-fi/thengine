@@ -257,6 +257,32 @@ std::size_t pasteTrack(Json& project, const Json& clipboard) {
     return tracks.size() - 1;
 }
 
+std::string trackName(const Json& track) {
+    return track.value("name", track.at("instrument").get<std::string>());
+}
+
+std::size_t duplicateTrack(Json& project, std::size_t track) {
+    const auto base = trackName(project.at("tracks").at(track)) + " - copy";
+    const auto copy = pasteTrack(project, copyTrack(project, track));
+    auto& tracks = project.at("tracks");
+    const auto taken = [&](const std::string& name) {
+        return std::any_of(tracks.begin(), tracks.begin() + static_cast<std::ptrdiff_t>(copy),
+                                   [&](const Json& other) { return trackName(other) == name; });
+    };
+    auto name = base;
+    for (int number = 2; taken(name); ++number) name = base + " " + std::to_string(number);
+    tracks.at(copy)["name"] = name;
+    return copy;
+}
+
+void renameTrack(Json& project, std::size_t track, const std::string& name) {
+    const auto first = name.find_first_not_of(" \t");
+    if (first == std::string::npos) throw std::invalid_argument("Enter a name.");
+    const auto trimmed = name.substr(first, name.find_last_not_of(" \t") - first + 1);
+    if (trimmed.size() > 64) throw std::invalid_argument("The name can be up to 64 bytes long.");
+    project.at("tracks").at(track)["name"] = trimmed;
+}
+
 std::size_t placePattern(Json& project, std::size_t track, const std::string& id, double beat) {
     const auto& pattern = project.at("patterns").at(id);
     if (!(beat >= 0 && beat + pattern.at("length").get<double>() <= cycleBeats(project) + 1e-8))

@@ -223,5 +223,44 @@ int main(int argc, char** argv) {
     again.open(path);
     CHECK(again.requestClose());
     CHECK(readDocument(path).at("instruments").at("instrument-1").contains("oscillators"));
+    // The right-click menu of a track name duplicates, renames and deletes the track.
+    writeDocument(path, newProject());
+    Editor menu;
+    menu.open(path);
+    const auto rightClickTrack = [](int row) {
+        return Steps{[row] {
+                         const auto* panel = find("Arrangement scroll");
+                         ImGui::GetIO().AddMousePosEvent(panel->Pos.x + 40,
+                                                         panel->DC.CursorStartPos.y + 23 + 33 * row + 16);
+                     },
+                     [] { ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true); },
+                     [] { ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false); }, [] {}};
+    };
+    const auto choose = [](const char* item) { return Steps{[item] { press("##Popup", item); }, [] {}, [] {}}; };
+    const auto tracks = [&] { return readDocument(path).at("tracks"); };
+
+    run(menu, then(then(then(rightClickTrack(0), choose("Duplicate")), save), Steps{}));
+    CHECK(tracks().size() == 2 && tracks().at(1).at("name") == "Track 1 - copy");
+
+    const auto rename = then(rightClickTrack(1), choose("Rename..."));
+    run(menu, then(then(rename, Steps{
+        [] { CHECK(shown("Rename track") && ImGui::GetIO().WantTextInput); ImGui::GetIO().AddInputCharactersUTF8("Bass"); },
+        [] { key(ImGuiKey_Enter, true); },
+        [] { key(ImGuiKey_Enter, false); },
+        [] { CHECK(!shown("Rename track")); },
+    }), save));
+    CHECK(tracks().at(1).at("name") == "Bass" && tracks().at(0).at("name") == "Track 1");
+
+    const auto remove = then(rightClickTrack(1), choose("Delete..."));
+    run(menu, then(then(remove, Steps{
+        [] { press("Delete track", "Cancel"); }, [] {},
+        [] { CHECK(!shown("Delete track")); },
+    }), save));
+    CHECK(tracks().size() == 2);
+    run(menu, then(then(remove, Steps{[] { press("Delete track", "Delete"); }, [] {}, [] {}}), save));
+    CHECK(tracks().size() == 1 && tracks().at(0).at("name") == "Track 1");
+    run(menu, then({[] { press("MiniDAW", "Undo"); }, [] {}}, save));
+    CHECK(tracks().size() == 2 && tracks().at(1).at("name") == "Bass");
+
     std::cout << "Instrument tests passed\n";
 }
