@@ -37,12 +37,17 @@ struct AutomationTarget {
 struct TrackMixer {
     thengine::audio::MusicTrackMix mix;
     thengine::audio::synth::DelaySettings delay;
+    double delayBeats = 0; ///< Above zero, the delay time follows the tempo.
 };
 struct MixerSettings {
     std::vector<TrackMixer> tracks;
     thengine::audio::synth::ReverbSettings reverb;
 };
 [[nodiscard]] MixerSettings decodeMixer(const Json& project);
+
+/// Where a looping song returns to, in beats. Zero when the project has no intro,
+/// or when the song is now too short for the stored value, which stays unchanged.
+[[nodiscard]] double loopStartBeats(const Json& project);
 
 /** Keeps a playback slot for every track while tracks are added and removed. A new
  * track gets a slot of its own, and a track that undo brings back gets its old one.
@@ -85,6 +90,10 @@ std::string nextId(const Json& objects, const std::string& prefix);
 std::string addPattern(Json& project, double length);
 void addTrack(Json& project);
 Json copyTrack(const Json& project, std::size_t track);
+/// Remove a track and keep the other tracks' ducking pointed at their sources.
+void removeTrack(Json& project, std::size_t track);
+/// Update one track object after the track at `removed` is gone. Ducking from it is dropped.
+void forgetTrack(Json& track, std::size_t removed);
 std::size_t pasteTrack(Json& project, const Json& clipboard);
 std::size_t placePattern(Json& project, std::size_t track, const std::string& id, double beat);
 std::size_t pastePattern(Json& project, std::size_t track, const Json& pattern, double beat);

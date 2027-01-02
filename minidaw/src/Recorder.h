@@ -48,6 +48,10 @@ private:
     void sweep(Json& project, double time);
     void erase(Json& project, double from, double to);
     void add(Json& project, const Open& note, double duration);
+    /// Song position of a take time. Rounds after the first one skip the intro.
+    [[nodiscard]] double position(double time) const;
+    /// Whole rounds to take off before snapping a take time to a grid.
+    [[nodiscard]] double shift(double time) const;
 
     std::vector<Open> open_;
     /// Notes whose snapped end is ahead of the playhead, where they would sound twice.
@@ -60,6 +64,7 @@ private:
     std::size_t track_;
     std::size_t tracks_;
     double length_;
+    double loopStart_;
     double bar_;
     bool overwrite_;
     double previousBeat_ = 0;

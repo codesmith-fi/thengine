@@ -54,6 +54,32 @@ int main() {
         tap(take, project, 60, 6, 7);
         CHECK(project["tracks"][0]["clips"].size() == 1 && near(pattern(project, 0)["length"], 8));
     }
+    // Later rounds of a song with an intro return to the loop start, not to the beginning.
+    {
+        auto project = song();
+        project["loopStartBeat"] = 8;
+        Recorder take(project, 0, false);
+        CHECK(std::abs(take.time(15, 0) - 15) < 1e-9);
+        CHECK(std::abs(take.time(9, 0) - 17) < 1e-9);
+        CHECK(std::abs(take.time(15, 0) - 23) < 1e-9 && std::abs(take.time(8, 0) - 24) < 1e-9);
+        tap(take, project, 60, 25, 26);
+        CHECK(near(clip(project, 0)["beat"], 8) && near(pattern(project, 0)["notes"][0][0], 1));
+        project["loopStartBeat"] = 4;
+        CHECK(!take.matches(project));
+    }
+    // Overwrite erases across the jump and leaves the intro alone.
+    {
+        auto project = song();
+        project["loopStartBeat"] = 8;
+        const auto id = addPattern(project, 16);
+        for (const int beat : {1, 9, 15})
+            project["patterns"][id]["notes"].push_back(Json::array({beat, .5, 60, .8}));
+        placePattern(project, 0, id, 0);
+        Recorder take(project, 0, true);
+        take.advance(project, 14);
+        take.advance(project, 18); // Song positions 14 to 16 and 8 to 10.
+        CHECK(pattern(project, 0)["notes"].size() == 1 && near(pattern(project, 0)["notes"][0][0], 1));
+    }
     // Mix layers loop rounds, and a note held over the loop point keeps its duration.
     {
         auto project = song();

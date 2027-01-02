@@ -172,6 +172,7 @@ std::vector<StereoFrame> renderSong(const Json& project, ExportProgress& progres
     for (const auto& track : song.tracks)
         for (const auto& note : track.notes) end = std::max(end, note.beat + note.duration);
     song.loopBars = 0;
+    song.loopStartBeat = 0; // The export plays the intro and the loop once.
     song.loopBeats = std::max(beats, std::min(end * secondsPerBeat + kMaxTail, kMaxSeconds) / secondsPerBeat);
 
     std::vector<StereoFrame> result(
@@ -187,6 +188,8 @@ std::vector<StereoFrame> renderSong(const Json& project, ExportProgress& progres
     options.reverb = score.effects.reverb;
     options.delays = score.effects.delays;
     options.automation = score.effects.automation;
+    options.delayBeats = score.effects.delayBeats;
+    options.ducking = score.effects.ducking;
     std::unique_ptr<RealtimeMusic> music;
     try {
         music = std::make_unique<RealtimeMusic>(song, std::move(options));

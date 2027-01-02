@@ -48,9 +48,12 @@ void wave(Json& object, const Changed& changed) {
 
 void source(Json& object, const Changed& changed, bool osc) {
     waveCards(object, changed);
-    ImGui::SetNextItemWidth(105);
-    slider(object, "gain", "Level", 1, 0, 1, changed);
     const auto& shape = object.at("waveform");
+    // Only noise may be louder than 1, so another wave takes the level back down.
+    const float loudest = shape == "noise" ? 4.0f : 1.0f;
+    if (object.value("gain", 1.0f) > loudest) object["gain"] = loudest;
+    ImGui::SetNextItemWidth(105);
+    slider(object, "gain", "Level", 1, 0, loudest, changed);
     if (shape != "noise") {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(106);

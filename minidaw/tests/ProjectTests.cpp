@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 
 #define CHECK(condition) do { if (!(condition)) { std::cerr << "Failed line " << __LINE__ << ": " #condition << '\n'; std::exit(1); } } while (0)
@@ -179,9 +180,111 @@ void arrangementChanges() {
     CHECK(!changed("/instruments/sine/filter", {{"lowPassHz", 400}}) && !changed("/volume", 3));
 }
 
+bool refusesExport(const Json& project) {
+    try { (void)exportSoundtrack(project); } catch (const std::invalid_argument&) { return true; }
+    return false;
+}
+bool refusesCompile(const Json& project) {
+    try { (void)compileScore(project); } catch (const std::invalid_argument&) { return true; }
+    return false;
+}
+
+// Ducking, synced delays, a loop start and loud noise.
+void sequencerExtensions() {
+    Json project = newProject();
+    addTrack(project);
+    addTrack(project);
+    for (const auto& item : project["patterns"].items())
+        item.value()["notes"].push_back(Json::array({0, 1, 60, .8}));
+    const auto plain = compileScore(project);
+    CHECK(plain.effects.ducking.empty() && plain.sequence.loopStartBeat == 0);
+    CHECK(plain.effects.delayBeats == std::vector<double>(3, 0.0));
+    const auto game = exportSoundtrack(project);
+
+    project["loopStartBeat"] = 4;
+    project["tracks"][1]["ducking"] = {{"source", 2}};
+    project["tracks"][1]["delay"] = {{"beats", .75}, {"wet", .3}};
+    auto score = compileScore(project);
+    CHECK(score.sequence.loopStartBeat == 4 && score.effects.delayBeats.at(1) == .75);
+    CHECK(score.effects.ducking.size() == 1 && score.effects.ducking[0].track == 1);
+    CHECK(score.effects.ducking[0].source == 2 && score.effects.ducking[0].depth == .6f);
+    CHECK(score.effects.ducking[0].attackSeconds == .005f && score.effects.ducking[0].releaseSeconds == .2f);
+    CHECK(decodeMixer(project).tracks.at(1).delayBeats == .75);
+    CHECK(refusesExport(project));
+
+    // A saved project keeps every field.
+    const auto path = std::filesystem::temp_directory_path() / "minidaw-sequencer-fields.minidaw.json";
+    writeDocument(path, project);
+    CHECK(readDocument(path) == project);
+    std::filesystem::remove(path);
+
+    auto other = project;
+    other.erase("loopStartBeat");
+    CHECK(!sameArrangement(project, other));
+    other = project;
+    other["tracks"][1]["ducking"]["depth"] = 1;
+    CHECK(!sameArrangement(project, other));
+
+    // A song that got too short keeps the value and loops from the start.
+    other = project;
+    other["tracks"][0]["clips"] = other["tracks"][1]["clips"] = other["tracks"][2]["clips"] = Json::array();
+    other["loopBeats"] = 4;
+    CHECK(compileScore(other).sequence.loopStartBeat == 0 && other["loopStartBeat"] == 4);
+    for (const Json& bad : {Json(-1), Json("1"), Json(2000)}) {
+        other = project;
+        other["loopStartBeat"] = bad;
+        CHECK(refusesCompile(other));
+    }
+    for (const Json& bad : {Json{{"source", 3}}, Json{{"depth", .5}}, Json{{"source", 0}, {"depth", 2}},
+                            Json{{"source", 0}, {"attack", 0}}, Json{{"source", 0}, {"release", 3}}}) {
+        other = project;
+        other["tracks"][1]["ducking"] = bad;
+        CHECK(refusesCompile(other));
+    }
+
+    // Ducking follows its source when tracks are removed and pasted.
+    other = project;
+    removeTrack(other, 0);
+    CHECK(other["tracks"][0]["ducking"]["source"] == 1);
+    const auto copied = copyTrack(other, 0);
+    removeTrack(other, 1);
+    CHECK(!other["tracks"][0].contains("ducking"));
+    CHECK(!other["tracks"][pasteTrack(other, copied)].contains("ducking"));
+    (void)compileScore(other);
+
+    // Playback slots stay with their tracks when removal renumbers a source.
+    TrackMap slots(project["tracks"]);
+    other = project;
+    removeTrack(other, 0);
+    slots.follow(other["tracks"]);
+    CHECK(!slots.current()[0] && slots.current()[1] == 0 && slots.current()[2] == 1);
+    slots.follow(project["tracks"]);
+    CHECK(slots.current()[0] == 0 && slots.current()[1] == 1 && slots.current()[2] == 2);
+
+    // Without the new fields the export is the same as before.
+    other = project;
+    other.erase("loopStartBeat");
+    other["tracks"][1].erase("ducking");
+    other["tracks"][1].erase("delay");
+    CHECK(exportSoundtrack(other) == game);
+    other["loop"] = false;
+    other["loopStartBeat"] = 4;
+    CHECK(!refusesExport(other));
+
+    auto& patch = other["instruments"]["sine"];
+    patch["partials"] = Json::array({{{"waveform", "noise"}, {"gain", 4}}});
+    CHECK(compileScore(other).sequence.instruments[0].partials[0].gain == 4);
+    CHECK(refusesExport(other));
+    patch["partials"][0]["waveform"] = "saw";
+    CHECK(refusesCompile(other));
+    patch["partials"] = Json::array({{{"waveform", "noise"}, {"gain", 5}}});
+    CHECK(refusesCompile(other));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    sequencerExtensions();
     Json project = newProject();
     CHECK(project.at("tracks").size() == 1);
     const auto id = project["tracks"][0]["clips"][0]["pattern"].get<std::string>();

@@ -57,9 +57,11 @@ MusicWaveform waveform(const Json& value, const std::string& path) {
 }
 
 MusicPartial waveformSource(const Json& json, const std::string& path) {
+    const auto shape = waveform(json.at("waveform"), path + ".waveform");
+    // Filtered noise is much quieter than a pitched wave, so it may be raised.
     return {.ratio = setting(json, path, "ratio", .1, 16, 1),
-            .gain = setting(json, path, "gain", 0, 1),
-            .waveform = waveform(json.at("waveform"), path + ".waveform"),
+            .gain = setting(json, path, "gain", 0, shape == MusicWaveform::Noise ? 4 : 1),
+            .waveform = shape,
             .pulseWidth = setting(json, path, "pulseWidth", .01, .99, .5f)};
 }
 
@@ -223,6 +225,36 @@ synth::DelaySettings trackDelay(const Json& track) {
             .wet = setting(*echo, "delay", "wet", 0, 1)};
 }
 
+double trackDelayBeats(const Json& track) {
+    const auto echo = track.find("delay");
+    if (echo == track.end()) return 0;
+    const auto beats = echo->find("beats");
+    return beats == echo->end() ? 0 : number(*beats, "delay.beats", 0, 1500);
+}
+
+std::optional<MusicDucking> trackDucking(const Json& track, std::size_t index, std::size_t count) {
+    const auto duck = track.find("ducking");
+    if (duck == track.end()) return {};
+    if (!duck->is_object() || !duck->contains("source")) reject("ducking", "expected a source track");
+    return MusicDucking{
+        .track = index,
+        .source = static_cast<std::size_t>(
+            integer(duck->at("source"), "ducking.source", 0, static_cast<int>(count) - 1)),
+        .depth = setting(*duck, "ducking", "depth", 0, 1, .6f),
+        .attackSeconds = setting(*duck, "ducking", "attack", .001, .5, .005f),
+        .releaseSeconds = setting(*duck, "ducking", "release", .01, 2, .2f)};
+}
+
+// Ducking names another track by index, so it changes when a different track goes.
+bool sameTrack(const Json& a, const Json& b) {
+    if (a == b) return true;
+    if (!a.contains("ducking") && !b.contains("ducking")) return false;
+    auto left = a, right = b;
+    left.erase("ducking");
+    right.erase("ducking");
+    return left == right;
+}
+
 } // namespace
 
 std::span<const AutomationTarget> automationTargets() {
@@ -355,8 +387,12 @@ Score compileScore(const Json& project, bool audition) {
             }
         }
         result.effects.delays.push_back(trackDelay(track));
+        result.effects.delayBeats.push_back(trackDelayBeats(track));
+        if (const auto duck = trackDucking(track, song.tracks.size(), tracks.size()))
+            result.effects.ducking.push_back(*duck);
         song.tracks.push_back(std::move(typed));
     }
+    song.loopStartBeat = loopStartBeats(project);
     return result;
 }
 
@@ -367,16 +403,29 @@ bool loops(const Json& project) {
     return loop->get<bool>();
 }
 
+double loopStartBeats(const Json& project) {
+    const auto start = project.find("loopStartBeat");
+    if (start == project.end()) return 0;
+    const double beat = number(*start, "loopStartBeat", 0, 1500);
+    MusicSequence song;
+    if (const auto meter = project.find("timeSignature"); meter != project.end())
+        song.timeSignature = {meter->value("numerator", 4), meter->value("denominator", 4)};
+    song.loopBars = project.value("loopBars", 0u);
+    song.loopBeats = project.at("loopBeats").get<double>();
+    // The repeated part has to be at least 50 ms long.
+    return (musicLoopBeats(song) - beat) * 60 / project.at("bpm").get<double>() >= .05 ? beat : 0;
+}
+
 bool sameArrangement(const Json& a, const Json& b) {
     const auto same = [](const Json& x, const Json& y, const char* key) {
         const auto left = x.find(key), right = y.find(key);
         if (left == x.end() || right == y.end()) return (left == x.end()) == (right == y.end());
         return *left == *right;
     };
-    for (const char* key : {"bpm", "loopBeats", "loopBars", "timeSignature", "patterns"})
+    for (const char* key : {"bpm", "loopBeats", "loopBars", "timeSignature", "loopStartBeat", "patterns"})
         if (!same(a, b, key)) return false;
     return std::ranges::equal(a.at("tracks"), b.at("tracks"), [&](const Json& x, const Json& y) {
-        return same(x, y, "instrument") && same(x, y, "clips");
+        return same(x, y, "instrument") && same(x, y, "clips") && same(x, y, "ducking");
     });
 }
 
@@ -385,7 +434,8 @@ MixerSettings decodeMixer(const Json& project) {
     const auto& tracks = project.at("tracks");
     const bool solo = anySolo(tracks);
     for (const auto& track : tracks)
-        result.tracks.push_back({{trackGain(track), trackPan(track), silenced(track, solo)}, trackDelay(track)});
+        result.tracks.push_back({{trackGain(track), trackPan(track), silenced(track, solo)}, trackDelay(track),
+                                 trackDelayBeats(track)});
     if (const auto room = project.find("reverb"); room != project.end()) result.reverb = reverb(*room);
     return result;
 }
@@ -398,7 +448,7 @@ void TrackMap::follow(const Json& tracks) {
     if (tracks == tracks_) return;
     const auto firstDifference = [&] {
         std::size_t i = 0;
-        while (i < tracks.size() && i < tracks_.size() && tracks.at(i) == tracks_.at(i)) ++i;
+        while (i < tracks.size() && i < tracks_.size() && sameTrack(tracks.at(i), tracks_.at(i))) ++i;
         return i;
     };
     while (tracks_.size() > tracks.size()) {
@@ -419,7 +469,7 @@ void TrackMap::follow(const Json& tracks) {
         for (auto& index : current_)
             if (index && *index >= added) ++*index;
         std::size_t slot = 0;
-        while (slot < current_.size() && (current_[slot] || removed_[slot] != tracks.at(added))) ++slot;
+        while (slot < current_.size() && (current_[slot] || !sameTrack(removed_[slot], tracks.at(added)))) ++slot;
         if (slot == 32) slot = static_cast<std::size_t>(std::ranges::find_if(current_, [](const auto& index) { return !index; }) - current_.begin());
         if (slot == current_.size()) {
             current_.emplace_back();

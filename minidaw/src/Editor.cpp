@@ -136,6 +136,8 @@ void Editor::open(const std::filesystem::path& path) {
     takes_.clear();
     countingTrack_.reset();
     playback_.stop();
+    // Ducking names a track of the project that it was copied from.
+    if (trackClipboard_) trackClipboard_->at("track").erase("ducking");
     project_ = std::move(document);
     saved_ = project_.dump();
     windows_.clear(); previewInstrument_.clear(); undo_.clear();
@@ -663,6 +665,7 @@ void Editor::toolbar() {
             if (fileAction_ == 1) {
                 takes_.clear(); countingTrack_.reset();
                 playback_.stop(); project_ = newProject(); saved_ = project_.dump();
+                if (trackClipboard_) trackClipboard_->at("track").erase("ducking");
                 windows_.clear(); previewInstrument_.clear(); undo_.clear(); redo_.clear(); path_.clear(); selectClip(0, 0);
             } else if (fileAction_ == 2) open(path_);
         };
@@ -715,7 +718,8 @@ void Editor::arrangement(float footer) {
     ImGui::SameLine();
     if (ImGui::Button("Cut##track")) {
         trackClipboard_ = copyTrack(project_, track_);
-        record(); tracks.erase(tracks.begin() + static_cast<std::ptrdiff_t>(track_)); selectClip(track_, 0);
+        record(); removeTrack(project_, track_); forgetTrack(trackClipboard_->at("track"), track_);
+        selectClip(track_, 0);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();

@@ -72,6 +72,33 @@ int main() {
     project = before;
     CHECK(plays() && playback.problem().empty());
 
+    // Ducking, a synced delay and a loop start follow edits, removals and undo.
+    addTrack(project);
+    addTrack(project);
+    for (const auto& item : project["patterns"].items())
+        if (item.value()["notes"].empty()) item.value()["notes"].push_back(Json::array({0, 1, 48, .5}));
+    project["loopStartBeat"] = 2;
+    project["tracks"][1]["ducking"] = {{"source", 2}};
+    project["tracks"][2]["delay"] = {{"beats", .5}, {"wet", .3}};
+    CHECK(plays() && playback.problem().empty());
+    project["bpm"] = 120;
+    project["tracks"][2]["delay"]["beats"] = 0;
+    CHECK(plays() && playback.problem().empty());
+    const auto ducked = project;
+    removeTrack(project, 0);
+    CHECK(plays() && playback.problem().empty());
+    project = ducked;
+    CHECK(plays() && playback.problem().empty());
+    playback.play(project);
+    CHECK(playback.live() && plays());
+    playback.countIn(project);
+    CHECK(playback.countingIn());
+    playback.stop();
+    project = before;
+    project["bpm"] = 60;
+    playback.play(project);
+    CHECK(playback.live() && plays());
+
     // Turning the loop off during playback ends the song by itself.
     project["bpm"] = 300;
     project["loop"] = false;

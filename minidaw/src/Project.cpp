@@ -41,6 +41,8 @@ Json tracksForExport(const Json& project) {
             }
         }
         if (!notes.empty()) {
+            if (track.contains("ducking") && track.at("ducking").value("depth", .6) != 0.0)
+                throw std::invalid_argument("Emberborn export cannot include ducking.");
             const auto gain = track.value("mute", false) || (solo && !track.value("solo", false))
                 ? Json(0.0) : track.at("gain");
             result.push_back({{"instrument", track.at("instrument")}, {"gain", gain},
@@ -49,6 +51,18 @@ Json tracksForExport(const Json& project) {
     }
     if (result.empty()) throw std::invalid_argument("Add notes before exporting an Emberborn soundtrack.");
     return result;
+}
+
+// Noise may be louder in miniDAW than the game's loader accepts.
+bool loudNoise(const Json& patch) {
+    const auto loud = [](const Json& source) {
+        return source.is_object() && source.value("waveform", "") == std::string("noise") &&
+               source.value("gain", 0.0) > 1;
+    };
+    if (patch.contains("partials") && std::ranges::any_of(patch.at("partials"), loud)) return true;
+    if (!patch.contains("oscillators")) return false;
+    const auto& pair = patch.at("oscillators");
+    return (pair.contains("a") && loud(pair.at("a"))) || (pair.contains("b") && loud(pair.at("b")));
 }
 
 Json filterFields(const Json& object, std::initializer_list<const char*> supported) {
@@ -147,10 +161,14 @@ Json exportSoundtrack(const Json& project) {
     result["loopBeats"] = cycleBeats(project);
     // Only a song that plays once needs the field, so looping songs keep the original format.
     if (!loops(project)) result["loop"] = false;
+    else if (loopStartBeats(project) > 0)
+        throw std::invalid_argument("Emberborn export cannot include a loop start.");
     result["tracks"] = tracksForExport(project);
     result["instruments"] = Json::object();
     for (const auto& entry : project.at("instruments").items()) {
         const auto& patch = entry.value();
+        if (loudNoise(patch))
+            throw std::invalid_argument("Emberborn export cannot include noise louder than 1.");
         if (patch.contains("portamento") && patch.at("portamento").value("enabled", false))
             throw std::invalid_argument("Emberborn export cannot include portamento.");
         if (patch.contains("filter")) {
@@ -198,6 +216,22 @@ Json copyTrack(const Json& project, std::size_t track) {
             {"instrument", project.at("instruments").at(source.at("instrument").get<std::string>())}};
 }
 
+void forgetTrack(Json& track, std::size_t removed) {
+    const auto duck = track.find("ducking");
+    if (duck == track.end() || !duck->is_object()) return;
+    const auto source = duck->find("source");
+    if (source == duck->end() || !source->is_number_integer()) return;
+    const auto index = source->get<std::size_t>();
+    if (index == removed) track.erase(duck);
+    else if (index > removed) *source = index - 1;
+}
+
+void removeTrack(Json& project, std::size_t track) {
+    auto& tracks = project.at("tracks");
+    tracks.erase(tracks.begin() + static_cast<std::ptrdiff_t>(track));
+    for (auto& other : tracks) forgetTrack(other, track);
+}
+
 std::size_t pasteTrack(Json& project, const Json& clipboard) {
     auto& tracks = project.at("tracks");
     auto& patterns = project.at("patterns");
@@ -216,6 +250,9 @@ std::size_t pasteTrack(Json& project, const Json& clipboard) {
         ids[item.key()] = id;
     }
     for (auto& clip : track.at("clips")) clip["pattern"] = ids.at(clip.at("pattern").get<std::string>());
+    // The source of the copied ducking may not exist here.
+    if (track.contains("ducking") && track.at("ducking").value("source", std::size_t{0}) >= tracks.size())
+        track.erase("ducking");
     tracks.push_back(std::move(track));
     return tracks.size() - 1;
 }

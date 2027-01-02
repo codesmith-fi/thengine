@@ -62,6 +62,7 @@ void Playback::countIn(const Json& project) {
     stop();
     song.loopBeats = musicBeatsPerBar(song.timeSignature);
     song.loopBars = 0;
+    song.loopStartBeat = 0;
     song.instruments = {decodeInstrument(clickPatch())};
     song.tracks = {clickTrack(song, 0)};
     RealtimeMusicOptions options;
@@ -90,6 +91,8 @@ void Playback::play(const Json& project) {
     options.reverb = score.effects.reverb;
     options.delays = score.effects.delays;
     options.automation = score.effects.automation;
+    options.delayBeats = score.effects.delayBeats;
+    options.ducking = score.effects.ducking;
     for (const auto& track : mixer.tracks) options.muted.push_back(track.mix.muted);
     options.adjustableEffects = true;
     // The metronome is a silent first track of the live score, when there is room for it.
@@ -102,6 +105,13 @@ void Playback::play(const Json& project) {
         options.muted.insert(options.muted.begin(), true);
         options.delays.insert(options.delays.begin(), synth::DelaySettings{});
         options.automation.insert(options.automation.begin(), MusicTrackAutomation{});
+        options.delayBeats.insert(options.delayBeats.begin(), 0.0);
+        for (auto& duck : options.ducking) {
+            ++duck.track;
+            ++duck.source;
+        }
+        live.effects.delayBeats.insert(live.effects.delayBeats.begin(), 0.0);
+        live.effects.ducking = options.ducking;
         live.effects.delays.insert(live.effects.delays.begin(), synth::DelaySettings{});
         live.effects.automation.insert(live.effects.automation.begin(), MusicTrackAutomation{});
     }
@@ -181,6 +191,8 @@ bool Playback::submitScore(const Json& project) {
     next.effects = compiled.effects;
     next.effects.automation.clear();
     next.effects.delays.clear();
+    next.effects.delayBeats.clear();
+    next.effects.ducking.clear();
     next.loop = score_.loop;
     const auto mixer = decodeMixer(project);
     RealtimeScoreSettings settings;
@@ -188,23 +200,35 @@ bool Playback::submitScore(const Json& project) {
         next.sequence.tracks.push_back(clickTrack(next.sequence, indexOf("")));
         next.effects.automation.emplace_back();
         next.effects.delays.emplace_back();
+        next.effects.delayBeats.push_back(0);
         settings.muted.push_back(!clickAudible_);
     }
+    std::vector<std::size_t> slots(tracks.size()); // Playback slot of each project track.
     for (const auto& index : tracks_.current()) {
         auto& track = next.sequence.tracks.emplace_back();
         auto& automation = next.effects.automation.emplace_back();
         auto& delay = next.effects.delays.emplace_back();
+        auto& delayBeats = next.effects.delayBeats.emplace_back();
         settings.muted.push_back(index && mixer.tracks.at(*index).mix.muted);
         if (!index) continue;
+        slots.at(*index) = next.sequence.tracks.size() - 1;
+        delayBeats = compiled.effects.delayBeats.at(*index);
         track = std::move(compiled.sequence.tracks.at(*index));
         track.instrument = indexOf(tracks.at(*index).at("instrument").get<std::string>());
         automation = std::move(compiled.effects.automation.at(*index));
         delay = compiled.effects.delays.at(*index);
     }
+    for (auto duck : compiled.effects.ducking) {
+        duck.track = slots.at(duck.track);
+        duck.source = slots.at(duck.source);
+        next.effects.ducking.push_back(duck);
+    }
     next.sequence.instruments.clear();
     for (const auto& slot : instruments) next.sequence.instruments.push_back(decodeInstrument(slot.patch));
     settings.automation = next.effects.automation;
     settings.delays = next.effects.delays;
+    settings.delayBeats = next.effects.delayBeats;
+    settings.ducking = next.effects.ducking;
     if (!audio_.setRealtimeMusicScore(next.sequence, std::move(settings))) return false;
     score_ = std::move(next);
     instruments_ = std::move(instruments);
@@ -227,8 +251,13 @@ void Playback::syncMixer(const Json& project) {
         if (silenced_.contains(*index)) mix.muted = true;
         if (!same(playing.mix, mix) && audio_.setRealtimeMusicTrackBaseMix(first_ + i, mix))
             playing.mix = mix;
-        if (!same(playing.delay, track.delay) && audio_.setRealtimeMusicTrackDelay(first_ + i, track.delay))
+        if ((!same(playing.delay, track.delay) || playing.delayBeats != track.delayBeats) &&
+            (track.delayBeats > 0
+                 ? audio_.setRealtimeMusicTrackSyncedDelay(first_ + i, track.delay, track.delayBeats)
+                 : audio_.setRealtimeMusicTrackDelay(first_ + i, track.delay))) {
             playing.delay = track.delay;
+            playing.delayBeats = track.delayBeats;
+        }
     }
     if (!same(mixer_.reverb, wanted.reverb) && audio_.setRealtimeMusicReverb(wanted.reverb))
         mixer_.reverb = wanted.reverb;
@@ -282,8 +311,10 @@ void Playback::update() {
         auto sounding = score_;
         if (live_) {
             sounding.effects.reverb = mixer_.reverb;
-            for (std::size_t i = 0; i < mixer_.tracks.size(); ++i)
+            for (std::size_t i = 0; i < mixer_.tracks.size(); ++i) {
                 sounding.effects.delays.at(first_ + i) = mixer_.tracks[i].delay;
+                sounding.effects.delayBeats.at(first_ + i) = mixer_.tracks[i].delayBeats;
+            }
         }
         const auto tail = std::chrono::duration<double>(musicTailSeconds(sounding.sequence, sounding.effects) + .1);
         tailEnd_ = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(tail);
