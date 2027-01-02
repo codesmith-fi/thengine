@@ -87,6 +87,10 @@ them to restore the default layout. Under Wayland the desktop places the main wi
   of the track named after it (`Bass - copy`), **Rename**, and **Delete**, which
   asks first. Deleting a track keeps its patterns in the pattern list. **Undo**
   reverts all three.
+- Right-click a pattern in the list on the left for the same three. **Duplicate**
+  adds an unplaced copy (`pattern-1 - copy`), **Rename** changes the name in
+  every linked clip, and **Delete** asks first and also removes the clips that
+  play the pattern.
 - A new instrument stays selected in the instrument list, so **Edit instrument**
   reopens it until you select a track or clip. Right-click a name in the list to
   edit that instrument without changing any track. Type in the editor's **Name**

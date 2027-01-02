@@ -104,6 +104,15 @@ std::size_t duplicateTrack(Json& project, std::size_t track);
 /// nothing is left or it is longer than 64 bytes.
 void renameTrack(Json& project, std::size_t track, const std::string& name);
 std::size_t placePattern(Json& project, std::size_t track, const std::string& id, double beat);
+/// Add an unplaced copy of a pattern, named "<id> - copy" and numbered when that
+/// is taken. Returns its ID.
+std::string duplicatePattern(Json& project, const std::string& id);
+/// Change a pattern's ID and point its clips at the new one. The spaces around the
+/// new ID are dropped and the result is returned. Throws, without changes, when it
+/// is empty, taken, longer than 64 bytes or contains '#'.
+std::string renamePattern(Json& project, const std::string& from, const std::string& to);
+/// Remove a pattern and every clip that plays it.
+void removePattern(Json& project, const std::string& id);
 std::size_t pastePattern(Json& project, std::size_t track, const Json& pattern, double beat);
 std::string makeUnique(Json& project, std::size_t track, std::size_t clip);
 

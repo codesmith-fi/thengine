@@ -9,6 +9,7 @@
 #include <cmath>
 #include <string_view>
 #include <tuple>
+#include <utility>
 
 namespace minidaw {
 namespace {
@@ -1014,26 +1015,51 @@ void Editor::deleteTrack(std::size_t track) {
     selectClip(track, 0);
 }
 
+void Editor::deletePattern(const std::string& id) {
+    stopRecording();
+    record();
+    const auto shown = activePattern_;
+    removePattern(project_, id);
+    if (placeSource_ == id) placeSource_.clear();
+    drag_.reset();
+    note_ = -1;
+    // The clips of the track have moved, so look the selection up again.
+    clip_ = -1;
+    if (shown != id && project_.at("patterns").contains(shown)) showPattern(shown);
+    else selectClip(track_, 0);
+}
+
 void Editor::listRequests() {
     using Kind = Request::Kind;
-    if (request_.kind == Kind::None) return;
-    if (request_.track >= project_.at("tracks").size()) {
+    const auto kind = request_.kind;
+    if (kind == Kind::None) return;
+    const bool ofPattern = kind == Kind::DuplicatePattern || kind == Kind::RenamePattern || kind == Kind::DeletePattern;
+    if (ofPattern ? !project_.at("patterns").contains(request_.pattern)
+                  : request_.track >= project_.at("tracks").size()) {
         request_ = {};
         return;
     }
-    if (request_.kind == Kind::DuplicateTrack) {
-        const auto source = request_.track;
-        request_ = {};
+    if (kind == Kind::DuplicateTrack || kind == Kind::DuplicatePattern) {
+        const auto request = std::exchange(request_, {});
         auto next = project_;
-        const auto copy = duplicateTrack(next, source);
-        record();
-        project_ = std::move(next);
-        selectClip(copy, 0);
+        if (ofPattern) {
+            const auto copy = duplicatePattern(next, request.pattern);
+            record();
+            project_ = std::move(next);
+            showPattern(copy);
+        } else {
+            const auto copy = duplicateTrack(next, request.track);
+            record();
+            project_ = std::move(next);
+            selectClip(copy, 0);
+        }
         return;
     }
-    const auto name = trackName(project_.at("tracks").at(request_.track));
-    const bool renaming = request_.kind == Kind::RenameTrack;
-    if (!beginQuestion(renaming ? "Rename track" : "Delete track", request_.opening)) {
+    const auto name = ofPattern ? request_.pattern : trackName(project_.at("tracks").at(request_.track));
+    const bool renaming = kind == Kind::RenameTrack || kind == Kind::RenamePattern;
+    const char* title = renaming ? (ofPattern ? "Rename pattern" : "Rename track")
+                                 : (ofPattern ? "Delete pattern" : "Delete track");
+    if (!beginQuestion(title, request_.opening)) {
         request_ = {};
         return;
     }
@@ -1042,11 +1068,21 @@ void Editor::listRequests() {
         bool cancel = false;
         if (nameField(request_.name, cancel)) {
             try {
+                // A take knows its patterns by their IDs.
+                if (ofPattern) stopRecording();
                 auto next = project_;
-                renameTrack(next, request_.track, request_.name);
-                if (trackName(next.at("tracks").at(request_.track)) != name) {
+                std::string renamed;
+                if (ofPattern) renamed = renamePattern(next, request_.pattern, request_.name);
+                else {
+                    renameTrack(next, request_.track, request_.name);
+                    renamed = trackName(next.at("tracks").at(request_.track));
+                }
+                // The same name again is not an edit.
+                if (renamed != name) {
                     record();
                     project_ = std::move(next);
+                    if (ofPattern && activePattern_ == name) activePattern_ = renamed;
+                    if (ofPattern && placeSource_ == name) placeSource_ = renamed;
                 }
                 done = true;
             } catch (const std::invalid_argument& e) { request_.problem = e.what(); }
@@ -1055,11 +1091,21 @@ void Editor::listRequests() {
         // A refused name keeps the window open with the reason.
         if (!request_.problem.empty()) ImGui::TextUnformatted(request_.problem.c_str());
     } else {
-        ImGui::Text("Delete the track %s?", name.c_str());
+        ImGui::Text("Delete the %s %s?", ofPattern ? "pattern" : "track", name.c_str());
+        if (ofPattern) {
+            int clips = 0;
+            for (const auto& track : project_.at("tracks"))
+                for (const auto& clip : track.at("clips")) clips += clip.at("pattern") == name;
+            if (clips == 1) ImGui::TextUnformatted("The clip that plays it is removed too.");
+            else if (clips > 1) ImGui::Text("The %d clips that play it are removed too.", clips);
+        }
         const bool accept = ImGui::Button("Delete");
         ImGui::SameLine();
         done = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape) || accept;
-        if (accept) deleteTrack(request_.track);
+        if (accept) {
+            if (ofPattern) deletePattern(request_.pattern);
+            else deleteTrack(request_.track);
+        }
     }
     if (done) {
         ImGui::CloseCurrentPopup();
@@ -1106,6 +1152,15 @@ void Editor::patternList() {
             const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
             if (ImGui::Selectable(id.c_str(), selected)) picked = id;
             if (selected && changed && !ImGui::IsItemVisible()) ImGui::SetScrollHereY();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) picked = id;
+            if (ImGui::BeginPopupContextItem()) {
+                using Kind = Request::Kind;
+                if (ImGui::MenuItem("Duplicate")) request_ = {.kind = Kind::DuplicatePattern, .pattern = id};
+                if (ImGui::MenuItem("Rename..."))
+                    request_ = {.kind = Kind::RenamePattern, .name = id, .pattern = id};
+                if (ImGui::MenuItem("Delete...")) request_ = {.kind = Kind::DeletePattern, .pattern = id};
+                ImGui::EndPopup();
+            }
             if (count == 1) continue;
             const auto note = count ? "x" + std::to_string(count) : std::string("unused");
             ImGui::SameLine(right - ImGui::CalcTextSize(note.c_str()).x);

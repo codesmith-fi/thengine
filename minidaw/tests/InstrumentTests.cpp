@@ -262,5 +262,41 @@ int main(int argc, char** argv) {
     run(menu, then({[] { press("MiniDAW", "Undo"); }, [] {}}, save));
     CHECK(tracks().size() == 2 && tracks().at(1).at("name") == "Bass");
 
+    // The pattern list has the same menu. Renaming and deleting reach the clips.
+    writeDocument(path, newProject());
+    Editor list;
+    list.open(path);
+    const auto rightClickPattern = [](int row) {
+        return Steps{[row] {
+                         const auto* names = find("Pattern names");
+                         const float line = ImGui::GetTextLineHeightWithSpacing();
+                         ImGui::GetIO().AddMousePosEvent(names->Pos.x + 20,
+                                                         names->DC.CursorStartPos.y + line * row + line / 2);
+                     },
+                     [] { ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true); },
+                     [] { ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false); }, [] {}};
+    };
+    const auto document = [&] { return readDocument(path); };
+    run(list, then(then(rightClickPattern(0), choose("Duplicate")), save));
+    CHECK(document().at("patterns").contains("pattern-1 - copy"));
+    CHECK(document().at("tracks").at(0).at("clips").size() == 1);
+
+    run(list, then(then(then(rightClickPattern(0), choose("Rename...")), Steps{
+        [] { CHECK(shown("Rename pattern") && ImGui::GetIO().WantTextInput); ImGui::GetIO().AddInputCharactersUTF8("Verse"); },
+        [] { key(ImGuiKey_Enter, true); },
+        [] { key(ImGuiKey_Enter, false); },
+        [] { CHECK(!shown("Rename pattern")); },
+    }), save));
+    CHECK(document().at("patterns").contains("Verse") && !document().at("patterns").contains("pattern-1"));
+    CHECK(document().at("tracks").at(0).at("clips").at(0).at("pattern") == "Verse");
+
+    // "Verse" sorts before "pattern-1 - copy".
+    run(list, then(then(then(rightClickPattern(0), choose("Delete...")),
+                        Steps{[] { press("Delete pattern", "Delete"); }, [] {}, [] {}}), save));
+    CHECK(!document().at("patterns").contains("Verse") && document().at("patterns").size() == 1);
+    CHECK(document().at("tracks").at(0).at("clips").empty());
+    run(list, then({[] { press("MiniDAW", "Undo"); }, [] {}}, save));
+    CHECK(document().at("tracks").at(0).at("clips").at(0).at("pattern") == "Verse");
+
     std::cout << "Instrument tests passed\n";
 }

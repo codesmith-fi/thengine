@@ -98,15 +98,18 @@ private:
     /// What a right-click menu of a list has asked for. Handled after the panels are
     /// drawn, with a window for the questions.
     struct Request {
-        enum class Kind { None, DuplicateTrack, RenameTrack, DeleteTrack };
+        enum class Kind { None, DuplicateTrack, RenameTrack, DeleteTrack, DuplicatePattern, RenamePattern,
+                          DeletePattern };
         Kind kind = Kind::None;
         std::size_t track = 0;
         std::string name{};    ///< Text of the name field.
         std::string problem{}; ///< Why the name was refused.
         bool opening = true;
+        std::string pattern{};
     };
     void listRequests();
     void deleteTrack(std::size_t track);
+    void deletePattern(const std::string& id);
     [[nodiscard]] Json session() const;
     void saveSession();
     void selectClip(std::size_t track, int clip);

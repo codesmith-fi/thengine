@@ -113,6 +113,30 @@ void trackListEdits() {
     CHECK(project.at("tracks").at(1).at("instrument") != original.at("instrument"));
     CHECK(project.at("tracks").at(1).at("clips").at(0).at("pattern") != original.at("clips").at(0).at("pattern"));
     (void)compileScore(project);
+
+    const auto id = project.at("tracks").at(0).at("clips").at(0).at("pattern").get<std::string>();
+    placePattern(project, 0, id, 8); // A linked clip.
+    const auto copy = duplicatePattern(project, id);
+    CHECK(copy == id + " - copy" && duplicatePattern(project, id) == id + " - copy 2");
+    CHECK(project.at("patterns").at(copy) == project.at("patterns").at(id));
+    const auto linked = project;
+    for (const auto& bad : {std::string(" "), copy, std::string("a#b"), std::string(65, 'a')}) {
+        try {
+            (void)renamePattern(project, id, bad);
+            CHECK(false);
+        } catch (const std::invalid_argument&) {
+        }
+        CHECK(project == linked);
+    }
+    CHECK(renamePattern(project, id, " " + id + " ") == id && project == linked);
+    CHECK(renamePattern(project, id, " Verse ") == "Verse");
+    CHECK(!project.at("patterns").contains(id));
+    for (const auto& clip : project.at("tracks").at(0).at("clips")) CHECK(clip.at("pattern") == "Verse");
+    (void)compileScore(project);
+    removePattern(project, "Verse");
+    CHECK(!project.at("patterns").contains("Verse") && project.at("tracks").at(0).at("clips").empty());
+    CHECK(project.at("tracks").at(1).at("clips").size() == 1);
+    (void)compileScore(project);
 }
 
 void mixerFollowsTracks() {

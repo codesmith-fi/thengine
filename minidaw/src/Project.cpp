@@ -83,6 +83,14 @@ std::string nextId(const Json& objects, const std::string& prefix) {
 
 namespace {
 
+std::string cleanName(const std::string& name) {
+    const auto first = name.find_first_not_of(" \t");
+    if (first == std::string::npos) throw std::invalid_argument("Enter a name.");
+    auto trimmed = name.substr(first, name.find_last_not_of(" \t") - first + 1);
+    if (trimmed.size() > 64) throw std::invalid_argument("The name can be up to 64 bytes long.");
+    return trimmed;
+}
+
 void checkNewName(const Json& instruments, const std::string& to) {
     if (to.find_first_not_of(' ') == std::string::npos) throw std::invalid_argument("Enter an instrument name.");
     // '#' is markup in the labels and window titles of the UI.
@@ -276,11 +284,8 @@ std::size_t duplicateTrack(Json& project, std::size_t track) {
 }
 
 void renameTrack(Json& project, std::size_t track, const std::string& name) {
-    const auto first = name.find_first_not_of(" \t");
-    if (first == std::string::npos) throw std::invalid_argument("Enter a name.");
-    const auto trimmed = name.substr(first, name.find_last_not_of(" \t") - first + 1);
-    if (trimmed.size() > 64) throw std::invalid_argument("The name can be up to 64 bytes long.");
-    project.at("tracks").at(track)["name"] = trimmed;
+    const auto cleaned = cleanName(name);
+    project.at("tracks").at(track)["name"] = cleaned;
 }
 
 std::size_t placePattern(Json& project, std::size_t track, const std::string& id, double beat) {
@@ -302,6 +307,40 @@ std::size_t pastePattern(Json& project, std::size_t track, const Json& pattern, 
         patterns.erase(id);
         throw;
     }
+}
+
+std::string duplicatePattern(Json& project, const std::string& id) {
+    auto& patterns = project.at("patterns");
+    auto copy = patterns.at(id);
+    const auto base = id + " - copy";
+    auto name = base;
+    for (int number = 2; patterns.contains(name); ++number) name = base + " " + std::to_string(number);
+    patterns[name] = std::move(copy);
+    return name;
+}
+
+std::string renamePattern(Json& project, const std::string& from, const std::string& to) {
+    auto& patterns = project.at("patterns");
+    auto pattern = patterns.at(from);
+    const auto name = cleanName(to);
+    if (name == from) return name;
+    if (name.find('#') != std::string::npos) throw std::invalid_argument("A pattern name cannot contain '#'.");
+    if (patterns.contains(name)) throw std::invalid_argument("Another pattern has that name.");
+    patterns.erase(from);
+    patterns[name] = std::move(pattern);
+    for (auto& track : project.at("tracks"))
+        for (auto& clip : track.at("clips"))
+            if (clip.at("pattern") == from) clip["pattern"] = name;
+    return name;
+}
+
+void removePattern(Json& project, const std::string& id) {
+    for (auto& track : project.at("tracks")) {
+        auto& clips = track.at("clips");
+        for (auto clip = clips.begin(); clip != clips.end();)
+            clip = clip->at("pattern") == id ? clips.erase(clip) : std::next(clip);
+    }
+    project.at("patterns").erase(id);
 }
 
 std::string makeUnique(Json& project, std::size_t track, std::size_t clip) {
