@@ -1,0 +1,424 @@
+{
+  "formatVersion": 1,
+  "bpm": 80.0,
+  "loopBeats": 6.0,
+  "timeSignature": {
+    "numerator": 4,
+    "denominator": 4
+  },
+  "volume": 100,
+  "loop": false,
+  "noiseSeed": 1,
+  "reverb": {
+    "size": 1.600000023841858,
+    "decaySeconds": 3.200000047683716,
+    "dampingHz": 3800.0,
+    "wet": 0.23999999463558197
+  },
+  "instruments": {
+    "bass": {
+      "envelope": {
+        "attack": 0.07999999821186066,
+        "decay": 0.4000000059604645,
+        "sustain": 0.75,
+        "release": 0.5,
+        "delay": 0.0
+      },
+      "oscillators": {
+        "a": {
+          "ratio": 1.0,
+          "gain": 0.75,
+          "waveform": "sine",
+          "pulseWidth": 0.5,
+          "detuneCents": 0.0,
+          "pwmHz": 2.0,
+          "pwmDepth": 0.0,
+          "filterRouting": {
+            "enabled": true,
+            "resonance": true,
+            "keyTrack": true,
+            "velocityCutoff": true,
+            "velocityResonance": true,
+            "lfo": true
+          }
+        },
+        "b": {
+          "ratio": 2.0,
+          "gain": 0.2199999988079071,
+          "waveform": "triangle",
+          "pulseWidth": 0.5,
+          "detuneCents": 5.0,
+          "pwmHz": 2.0,
+          "pwmDepth": 0.0,
+          "filterRouting": {
+            "enabled": true,
+            "resonance": true,
+            "keyTrack": true,
+            "velocityCutoff": true,
+            "velocityResonance": true,
+            "lfo": true
+          }
+        },
+        "hardSync": false,
+        "ringMod": false,
+        "bVelocityAmount": 0.0
+      },
+      "filter": {
+        "highPassHz": 0.0,
+        "lowPassHz": 500.0,
+        "lowPassPeakHz": 0.0,
+        "highPassPeakHz": 0.0,
+        "resonance": 0.0,
+        "keyTrack": 0.0,
+        "velocityOctaves": 0.0,
+        "velocityResonance": 0.0,
+        "lfoHz": 2.0,
+        "lfoOctaves": 0.0,
+        "bandPassHz": 0.0,
+        "bandPassPeakHz": 0.0
+      },
+      "portamento": {
+        "enabled": true,
+        "seconds": 0.18000000715255737
+      }
+    },
+    "arp": {
+      "envelope": {
+        "attack": 0.0020000000949949026,
+        "decay": 0.3499999940395355,
+        "sustain": 0.10000000149011612,
+        "release": 0.30000001192092896,
+        "delay": 0.0
+      },
+      "oscillators": {
+        "a": {
+          "ratio": 1.0,
+          "gain": 0.699999988079071,
+          "waveform": "pulse",
+          "pulseWidth": 0.25,
+          "detuneCents": 0.0,
+          "pwmHz": 0.7423423528671265,
+          "pwmDepth": 0.18000000715255737,
+          "filterRouting": {
+            "enabled": true,
+            "resonance": true,
+            "keyTrack": true,
+            "velocityCutoff": true,
+            "velocityResonance": true,
+            "lfo": true
+          }
+        },
+        "b": {
+          "ratio": 3.0,
+          "gain": 0.11999999731779099,
+          "waveform": "triangle",
+          "pulseWidth": 0.5,
+          "detuneCents": 0.0,
+          "pwmHz": 2.0,
+          "pwmDepth": 0.0,
+          "filterRouting": {
+            "enabled": true,
+            "resonance": true,
+            "keyTrack": true,
+            "velocityCutoff": true,
+            "velocityResonance": true,
+            "lfo": true
+          }
+        },
+        "hardSync": false,
+        "ringMod": false,
+        "bVelocityAmount": 0.0
+      },
+      "filter": {
+        "highPassHz": 300.0,
+        "lowPassHz": 2600.0,
+        "lowPassPeakHz": 0.0,
+        "highPassPeakHz": 0.0,
+        "resonance": 0.44999998807907104,
+        "keyTrack": 0.0,
+        "velocityOctaves": 0.0,
+        "velocityResonance": 0.0,
+        "lfoHz": 2.0,
+        "lfoOctaves": 0.0,
+        "bandPassHz": 0.0,
+        "bandPassPeakHz": 0.0
+      },
+      "pitchSequencer": {
+        "enabled": true,
+        "keySync": true,
+        "loop": true,
+        "rateHz": 25.0,
+        "steps": [
+          0,
+          12
+        ]
+      },
+      "portamento": {
+        "enabled": false,
+        "seconds": 0.07999999821186066
+      }
+    },
+    "pad": {
+      "envelope": {
+        "attack": 0.8999999761581421,
+        "decay": 0.800000011920929,
+        "sustain": 0.800000011920929,
+        "release": 1.399999976158142,
+        "delay": 0.0
+      },
+      "oscillators": {
+        "a": {
+          "ratio": 1.0,
+          "gain": 0.5,
+          "waveform": "saw",
+          "pulseWidth": 0.5,
+          "detuneCents": -8.0,
+          "pwmHz": 2.0,
+          "pwmDepth": 0.0,
+          "filterRouting": {
+            "enabled": true,
+            "resonance": true,
+            "keyTrack": true,
+            "velocityCutoff": true,
+            "velocityResonance": true,
+            "lfo": true
+          },
+          "vibrato": {
+            "waveform": "sine",
+            "rateHz": 0.44999998807907104,
+            "depthCents": 9.0,
+            "pulseWidth": 0.5
+          }
+        },
+        "b": {
+          "ratio": 1.0,
+          "gain": 0.44999998807907104,
+          "waveform": "pulse",
+          "pulseWidth": 0.44999998807907104,
+          "detuneCents": 8.0,
+          "pwmHz": 0.18000000715255737,
+          "pwmDepth": 0.30000001192092896,
+          "filterRouting": {
+            "enabled": true,
+            "resonance": true,
+            "keyTrack": true,
+            "velocityCutoff": true,
+            "velocityResonance": true,
+            "lfo": true
+          },
+          "vibrato": {
+            "waveform": "triangle",
+            "rateHz": 0.699999988079071,
+            "depthCents": 6.0,
+            "pulseWidth": 0.5
+          }
+        },
+        "hardSync": false,
+        "ringMod": false,
+        "bVelocityAmount": 0.0
+      },
+      "filter": {
+        "highPassHz": 140.0,
+        "lowPassHz": 600.0,
+        "lowPassPeakHz": 1900.0,
+        "highPassPeakHz": 0.0,
+        "resonance": 0.15000000596046448,
+        "keyTrack": 0.0,
+        "velocityOctaves": 0.0,
+        "velocityResonance": 0.0,
+        "lfoHz": 2.0,
+        "lfoOctaves": 0.0,
+        "bandPassHz": 0.0,
+        "bandPassPeakHz": 0.0
+      },
+      "filterEnvelope": {
+        "attack": 2.200000047683716,
+        "decay": 2.0,
+        "sustain": 0.44999998807907104,
+        "release": 1.399999976158142,
+        "delay": 0.0
+      },
+      "portamento": {
+        "enabled": false,
+        "seconds": 0.07999999821186066
+      }
+    }
+  },
+  "patterns": {
+    "bass": {
+      "length": 6.0,
+      "notes": [
+        [
+          0.0,
+          1.875,
+          29,
+          0.800000011920929
+        ],
+        [
+          2.0,
+          1.875,
+          38,
+          0.6499999761581421
+        ],
+        [
+          4.0,
+          2.0,
+          33,
+          0.5
+        ]
+      ],
+      "automation": []
+    },
+    "arp": {
+      "length": 6.0,
+      "notes": [
+        [
+          0.0,
+          0.375,
+          81,
+          0.75
+        ],
+        [
+          0.5,
+          0.375,
+          76,
+          0.6599999666213989
+        ],
+        [
+          1.0,
+          0.375,
+          72,
+          0.5699999928474426
+        ],
+        [
+          1.75,
+          0.375,
+          69,
+          0.47999998927116394
+        ],
+        [
+          2.5,
+          0.375,
+          64,
+          0.38999998569488525
+        ],
+        [
+          3.5,
+          0.375,
+          60,
+          0.29999998211860657
+        ],
+        [
+          4.5,
+          0.375,
+          57,
+          0.20999997854232788
+        ]
+      ],
+      "automation": []
+    },
+    "pad": {
+      "length": 6.0,
+      "notes": [
+        [
+          0.0,
+          1.875,
+          53,
+          0.699999988079071
+        ],
+        [
+          0.0,
+          1.875,
+          57,
+          0.699999988079071
+        ],
+        [
+          0.0,
+          1.875,
+          60,
+          0.699999988079071
+        ],
+        [
+          2.0,
+          1.875,
+          62,
+          0.5799999833106995
+        ],
+        [
+          2.0,
+          1.875,
+          53,
+          0.5799999833106995
+        ],
+        [
+          2.0,
+          1.875,
+          57,
+          0.5799999833106995
+        ],
+        [
+          4.0,
+          2.0,
+          57,
+          0.4599999785423279
+        ],
+        [
+          4.0,
+          2.0,
+          60,
+          0.4599999785423279
+        ],
+        [
+          4.0,
+          2.0,
+          52,
+          0.4599999785423279
+        ]
+      ],
+      "automation": []
+    }
+  },
+  "tracks": [
+    {
+      "name": "bass",
+      "instrument": "bass",
+      "gain": 0.17000000178813934,
+      "pan": 0.0,
+      "clips": [
+        {
+          "pattern": "bass",
+          "beat": 0.0
+        }
+      ]
+    },
+    {
+      "name": "arp",
+      "instrument": "arp",
+      "gain": 0.14000000059604645,
+      "pan": -0.30000001192092896,
+      "clips": [
+        {
+          "pattern": "arp",
+          "beat": 0.0
+        }
+      ],
+      "delay": {
+        "seconds": 0.5625,
+        "feedback": 0.5,
+        "wet": 0.4000000059604645
+      }
+    },
+    {
+      "name": "pad",
+      "instrument": "pad",
+      "gain": 0.07199999690055847,
+      "pan": 0.0,
+      "clips": [
+        {
+          "pattern": "pad",
+          "beat": 0.0
+        }
+      ]
+    }
+  ]
+}
