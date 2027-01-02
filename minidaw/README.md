@@ -211,15 +211,10 @@ release horizontally within their individual time ranges, and sustain
 vertically. The graph uses a separate nonlinear scale per stage. Drag knobs
 vertically with Shift for fine adjustment. Times are seconds.
 
-MiniDAW projects preserve JSON fields that the editor does not use. Emberborn
-schema-1 export flattens pattern placements into ordered notes per track.
-A song with **Loop** off gets the field `"loop": false`. Other exports do not have
-the field, so their format is unchanged. A game must support the field to load
-such a song, and can render it with `renderMusicOnce`.
-Export reports features that Emberborn's current format cannot represent,
-including pattern automation, track delay, enabled portamento, hard sync, ring
-modulation, PWM, band-pass, resonance, modulation and per-oscillator filter bypass.
-Use the editable MiniDAW project or a preset to preserve those settings.
+The [file format reference](docs/FileFormat.md) describes the project, the
+Emberborn soundtrack and the preset bank. Emberborn export refuses features that
+the soundtrack cannot hold, such as pattern automation and track delay. Use the
+editable MiniDAW project or a preset to preserve those settings.
 
 ## Encoder libraries
 
